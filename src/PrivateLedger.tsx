@@ -1,14 +1,16 @@
 import { nativeStorage } from './vaultStorage'
 import { prepareHistory } from './historyImport'
 import { LocalCopilot } from './LocalCopilot'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
 import type { Ledger, Movement } from './ledgerVault'
+import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
-const money = (cents: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(cents / 100)
+const eurFormat = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
+const money = (cents: number) => eurFormat.format(cents / 100)
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 function cents(value: string) {
   const normalized = value.replace(',', '.')
@@ -27,10 +29,14 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const ledger = vault?.ledger
-  const accountName = (id: string) => ledger?.accounts.find(a => a.id === id)?.name ?? 'Conto'
-  const balance = (id: string, opening: number) => opening + (ledger?.movements ?? []).filter(m => m.account === id).reduce((sum, m) => sum + m.cents, 0)
-  const period = (ledger?.movements ?? []).filter(m => (!from || m.date >= from) && (!through || m.date <= through))
-  const periodExpenses = period.filter(m => m.kind === 'expense').reduce((sum, m) => sum - m.cents, 0)
+  const accountNames = useMemo(() => buildAccountNames(ledger?.accounts), [ledger?.accounts])
+  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger?.movements), [ledger?.movements])
+  const { period, periodExpenses, sortedPeriod } = useMemo(
+    () => derivePeriodMovements(ledger?.movements, from, through),
+    [ledger?.movements, from, through],
+  )
+  const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
+  const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   async function run(action: () => Promise<void>) {
     if (locked.current) return
     locked.current = true
@@ -145,7 +151,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           <label>Data<input name="date" type="date" required /></label><label>Descrizione<input name="label" required maxLength={120} /></label>
           <label>Importo in EUR<input name="amount" required inputMode="decimal" /></label><button className="connect" disabled={busy}>Registra movimento</button></form>}
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
-        <ul>{[...period].sort((a,b) => b.date.localeCompare(a.date)).map(m => <li key={m.id}>{m.date} · {m.label} · {accountName(m.account)} · {money(m.cents)}</li>)}</ul>
+        <ul>{sortedPeriod.map(m => <li key={m.id}>{m.date} · {m.label} · {accountName(m.account)} · {money(m.cents)}</li>)}</ul>
       </article>}
       {page === 'Condivisi' && <>
         <article className="panel investment-panel"><h2>Spazi condivisi locali</h2><p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
@@ -168,12 +174,18 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           </article>
         })}
       </>}
-      {page !== 'Profilo' && <LocalCopilot context={JSON.stringify(page === 'Condivisi'
-        ? { spazi: ledger.spaces }
-        : {
-          conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
-          ...(page !== 'Conti' && { periodo: { dal: from || null, al: through || null, numeroMovimenti: period.length, uscite: money(periodExpenses) }, movimentiRecenti: [...period].sort((a,b) => b.date.localeCompare(a.date)).slice(0, 12).map(m => ({ data: m.date, descrizione: m.label, conto: accountName(m.account), importo: money(m.cents), tipo: m.kind })) }),
-        })} />}
+      {page !== 'Profilo' && <LocalCopilot context={() => buildPrivateLedgerCopilotContext({
+        page,
+        ledger,
+        from,
+        through,
+        periodCount: period.length,
+        periodExpenses,
+        sortedPeriod,
+        accountName,
+        balance,
+        money,
+      })} />}
       {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
         <button className="quiet-button" disabled={busy} onClick={() => {

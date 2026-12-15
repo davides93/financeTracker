@@ -1,0 +1,74 @@
+import type { Account, Ledger, Movement } from './ledgerVault.ts'
+
+export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const account of accounts) {
+    if (!names.has(account.id)) names.set(account.id, account.name)
+  }
+  return names
+}
+
+export function buildAccountMovementTotals(movements: readonly Movement[] = []): Map<string, number> {
+  const totals = new Map<string, number>()
+  for (const movement of movements) {
+    totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
+  }
+  return totals
+}
+
+export function derivePeriodMovements(
+  movements: readonly Movement[] = [],
+  from: string,
+  through: string,
+): { period: Movement[]; periodExpenses: number; sortedPeriod: Movement[] } {
+  const period: Movement[] = []
+  let periodExpenses = 0
+  for (const movement of movements) {
+    if ((!from || movement.date >= from) && (!through || movement.date <= through)) {
+      period.push(movement)
+      if (movement.kind === 'expense') periodExpenses -= movement.cents
+    }
+  }
+  const sortedPeriod = [...period].sort((a, b) => b.date.localeCompare(a.date))
+  return { period, periodExpenses, sortedPeriod }
+}
+
+export function buildPrivateLedgerCopilotContext({
+  page,
+  ledger,
+  from,
+  through,
+  periodCount,
+  periodExpenses,
+  sortedPeriod,
+  accountName,
+  balance,
+  money,
+}: {
+  page: string
+  ledger: Ledger
+  from: string
+  through: string
+  periodCount: number
+  periodExpenses: number
+  sortedPeriod: readonly Movement[]
+  accountName: (id: string) => string
+  balance: (id: string, opening: number) => number
+  money: (cents: number) => string
+}): string {
+  return JSON.stringify(page === 'Condivisi'
+    ? { spazi: ledger.spaces }
+    : {
+      conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
+      ...(page !== 'Conti' && {
+        periodo: { dal: from || null, al: through || null, numeroMovimenti: periodCount, uscite: money(periodExpenses) },
+        movimentiRecenti: sortedPeriod.slice(0, 12).map(m => ({
+          data: m.date,
+          descrizione: m.label,
+          conto: accountName(m.account),
+          importo: money(m.cents),
+          tipo: m.kind,
+        })),
+      }),
+    })
+}
