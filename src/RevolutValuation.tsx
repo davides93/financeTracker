@@ -3,8 +3,11 @@ import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
 import type { Valuation } from './revolutPricing'
+import { FormErrorSummary, FormField } from './FormField'
+import { useFieldErrors } from './useFieldErrors'
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
 const eur = (n: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(n)
+const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
 export function RevolutValuation({ snapshot, report, saved, save }: {
   snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
   save: (report: Report, saved: SavedValuation) => Promise<void>
@@ -13,27 +16,60 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
   const [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const valuationErrors = useFieldErrors()
   const stale = preview && (preview.snapshot !== snapshot || preview.report !== report)
   return <article className="panel investment-panel">
     <h2>Valorizza le posizioni Revolut</h2>
     <p>Import offline di quotazioni JSON in EUR. Ogni prezzo deve avere data, ISIN, ticker, mercato MIC e fonte HTTPS. Nessuna richiesta di mercato automatica. Prezzi di oltre sette giorni e anomalie nello storico bloccano la conferma.</p>
-    {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form onSubmit={event => {
+    {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form noValidate onSubmit={event => {
       event.preventDefault()
       const file = new FormData(event.currentTarget).get('quotes')
-      setPreview(undefined); setChecked(false); setError(''); setBusy(true)
+      setPreview(undefined); setChecked(false); setError('')
+      if (!(file instanceof File) || !file.size) {
+        valuationErrors.setFieldError('quotes', 'Seleziona un file JSON di quotazioni.')
+        return
+      }
+      if (file.size > 500000) {
+        valuationErrors.setFieldError('quotes', 'Seleziona un JSON fino a 500 KB.')
+        return
+      }
+      valuationErrors.clearErrors()
+      setBusy(true)
       void (async () => {
         try {
-          if (!(file instanceof File) || !file.size || file.size > 500000) throw new Error('Seleziona un JSON fino a 500 KB.')
           const value = valueRevolut(snapshot, parseQuotes(await file.text()))
           setPreview({ value, snapshot, report })
-        } catch (e) { setError(e instanceof Error ? e.message : 'File non valido.') }
+        } catch (e) {
+          valuationErrors.setFieldError('quotes', e instanceof Error ? e.message : 'File non valido.')
+        }
         finally { setBusy(false) }
       })()
     }}>
-      <label>Quotazioni JSON <input name="quotes" type="file" accept=".json,application/json" required disabled={busy} /></label>
-      <button className="connect" disabled={busy}>Anteprima valorizzazione</button>
+      <FormErrorSummary
+        errors={valuationErrors.errors}
+        fieldLabels={valuationFieldLabels}
+        fieldId={valuationErrors.fieldId}
+        submitCount={valuationErrors.submitCount}
+        actionLabel="continuare"
+      />
+      <FormField label="Quotazioni JSON" id={valuationErrors.fieldId('quotes')} error={valuationErrors.errors.quotes}>
+        {props => (
+          <input
+            {...props}
+            name="quotes"
+            type="file"
+            accept=".json,application/json"
+            required
+            disabled={busy}
+            onChange={() => valuationErrors.clearField('quotes')}
+          />
+        )}
+      </FormField>
+      <div className="form-submit-slot">
+        <button className="connect" disabled={busy}>Anteprima valorizzazione</button>
+      </div>
     </form>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="operational-alert">{error}</p>}
     {preview && <>
       <h3>Anteprima · {preview.value.as_of}</h3>
       <p>Copertura {preview.value.rows.length}/{preview.snapshot.positions.filter(p => p.open).length} posizioni · cassa {eur(preview.value.cash_eur)} · {preview.value.blockers.length ? 'Subtotale coperto' : 'Totale'} {eur(preview.value.total_eur)}</p>
