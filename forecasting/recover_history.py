@@ -7,22 +7,54 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 
 from .core import read_series
 
+TICKER_PATTERN = re.compile(r"[A-Z0-9^][A-Z0-9.^=\-]{0,39}")
 
-def main():
+
+def validate_ticker(ticker):
+    if not isinstance(ticker, str) or not ticker:
+        raise ValueError(f'Invalid ticker: {ticker!r}')
+    if '/' in ticker or '\\' in ticker or '..' in ticker or '\x00' in ticker:
+        raise ValueError(f'Invalid ticker: {ticker!r}')
+    if not TICKER_PATTERN.fullmatch(ticker):
+        raise ValueError(f'Invalid ticker: {ticker!r}')
+    return ticker
+
+
+def resolve_source_path(source_root, index, ticker):
+    raw = (source_root / f"{index:03d}-{ticker}" / 'provider-history.csv').resolve()
+    if not raw.is_relative_to(source_root) or raw == source_root:
+        raise ValueError(f'Source path escapes source directory: {ticker!r}')
+    return raw
+
+
+def resolve_output_path(output_root, ticker):
+    path = (output_root / f"{ticker}.csv").resolve()
+    if not path.is_relative_to(output_root) or path.parent != output_root:
+        raise ValueError(f'Output path escapes output directory: {ticker!r}')
+    return path
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True)
     parser.add_argument('--output', required=True)
     parser.add_argument('--recent-contiguous', action='store_true', help='Trim history through the last calendar gap, recording all exclusions')
-    args = parser.parse_args()
-    source, output = Path(args.source), Path(args.output)
-    output.mkdir(parents=True, exist_ok=False)
-    original = json.loads((source / 'manifest.json').read_text())
+    args = parser.parse_args(argv)
+    source_root, output_root = Path(args.source).resolve(), Path(args.output).resolve()
+    output_root.mkdir(parents=True, exist_ok=False)
+    original = json.loads((source_root / 'manifest.json').read_text())
     results, excluded = [], []
     for index, item in enumerate(original['assets']):
-        raw = source / f"{index:03d}-{item['ticker']}" / 'provider-history.csv'
+        try:
+            ticker = validate_ticker(item.get('ticker'))
+            raw = resolve_source_path(source_root, index, ticker)
+        except ValueError as error:
+            excluded.append({**item, 'reason': str(error)})
+            continue
         if not raw.exists():
             excluded.append({**item, 'reason': 'No cached daily history'})
             continue
@@ -49,9 +81,11 @@ def main():
                              'discarded_earlier_rows': len(rows) - len(retained),
                              'policy': 'Keep only the final complete session segment; no interpolation'}
                 rows = retained
-        path = output / f"{item['ticker']}.csv"
+        created_path = None
         try:
+            path = resolve_output_path(output_root, ticker)
             with path.open('x', newline='') as stream:
+                created_path = path
                 writer = csv.writer(stream)
                 writer.writerow(['timestamp', 'target'])
                 for row in rows:
@@ -78,11 +112,13 @@ def main():
                             'calendar_trim': gap_audit,
                             'currency_verified': item['currency'], 'adjustment_vintage': 'latest_snapshot_not_point_in_time'})
         except (ValueError, KeyError) as error:
+            if created_path is not None and created_path.is_relative_to(output_root) and created_path.parent == output_root:
+                created_path.unlink(missing_ok=True)
             excluded.append({**item, 'reason': str(error)})
     report = {'assets': results, 'excluded_assets': excluded, 'original_asset_count': len(original['assets']),
               'partial_portfolio': bool(excluded), 'policy': 'Drop at most two unfinished tail rows; never fill missing interior sessions'}
-    (output / 'manifest.json').write_text(json.dumps(report, indent=2, allow_nan=False))
-    print(json.dumps({'accepted': len(results), 'excluded': [(x['ticker'], x['reason']) for x in excluded]}, indent=2))
+    (output_root / 'manifest.json').write_text(json.dumps(report, indent=2, allow_nan=False))
+    print(json.dumps({'accepted': len(results), 'excluded': [(x.get('ticker'), x['reason']) for x in excluded]}, indent=2))
 
 
 if __name__ == '__main__':
