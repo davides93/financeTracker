@@ -34,18 +34,35 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0)
 
     def test_private_paths(self):
-        for name in ('.env.production', 'forecasting/data/report.json', 'backup.vault.json', 'statement.csv'):
+        for name in (
+            '.env.production',
+            'forecasting/data/report.json',
+            'backup.vault.json',
+            'statement.csv',
+            'Backups/canary.json',
+            'Design/canary.json',
+            'Forecasting/Models/canary.json',
+            'Forecasting/portfolio.example.csv',
+        ):
             with self.subTest(name=name):
                 self.stage(name, 'synthetic')
                 self.assertNotEqual(self.check().returncode, 0)
                 self.git('rm', '--cached', name)
 
     def test_personal_email_and_iban(self):
-        for value in ('alice' + '@' + 'private-mail.test', 'DE89' + '370400440532013000'):
-            self.stage('notes.txt', value)
-            result = self.check()
-            self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn(value, result.stderr)
+        for value in (
+            'alice' + '@' + 'private-mail.test',
+            'DE89' + '370400440532013000',
+            'de89' + '370400440532013000',
+            'De89' + '370400440532013000',
+            'rssmra' + '85m01h501z',
+            'RssMra' + '85m01h501Z',
+        ):
+            with self.subTest(value=value):
+                self.stage('notes.txt', value)
+                result = self.check()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(value, result.stderr)
 
     def test_secret_and_staged_content(self):
         token = 'ghp_' + 'aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xYzABC'
