@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import type { IncomingMessage } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import react from '@vitejs/plugin-react'
@@ -10,12 +11,19 @@ function localPortfolio(): Plugin {
   return {
     name: 'local-portfolio',
     configureServer(server) {
+      const isSameOriginRequest = (req: IncomingMessage, requireOrigin: boolean) => {
+        const host = req.headers.host
+        if (!host || !/^127\.0\.0\.1:\d+$/.test(host)) return false
+        const origin = req.headers.origin
+        if (origin !== undefined ? origin !== `http://${host}` : requireOrigin) return false
+        const fetchSite = req.headers['sec-fetch-site']
+        if (fetchSite !== undefined && fetchSite !== 'same-origin') return false
+        return true
+      }
       let generating = false
       server.middlewares.use('/api/local-copilot', async (req, res) => {
-        const origin = req.headers.origin
-        const host = req.headers.host
-        if (req.method !== 'POST' || !host?.startsWith('127.0.0.1:') ||
-            origin !== `http://${host}` || req.headers['content-type'] !== 'application/json') {
+        if (req.method !== 'POST' || !isSameOriginRequest(req, true) ||
+            req.headers['content-type'] !== 'application/json') {
           res.writeHead(403).end()
           return
         }
@@ -55,9 +63,8 @@ function localPortfolio(): Plugin {
       })
       const previewImport = (route: string, module: string, contentType: string, limit: number) => {
         server.middlewares.use(route, async (req, res) => {
-          const host = req.headers.host
-          if (req.method !== 'POST' || !host?.startsWith('127.0.0.1:') ||
-              req.headers.origin !== `http://${host}` || req.headers['content-type'] !== contentType) {
+          if (req.method !== 'POST' || !isSameOriginRequest(req, true) ||
+              req.headers['content-type'] !== contentType) {
             res.writeHead(403).end()
             return
           }
@@ -91,6 +98,10 @@ function localPortfolio(): Plugin {
           res.writeHead(405, { Allow: 'GET' }).end()
           return
         }
+        if (!isSameOriginRequest(req, false)) {
+          res.writeHead(403).end()
+          return
+        }
         res.setHeader('Cache-Control', 'no-store')
         res.setHeader('Content-Type', 'application/json')
         try {
@@ -105,5 +116,9 @@ function localPortfolio(): Plugin {
 
 export default defineConfig({
   plugins: [react(), localPortfolio()],
-  server: { host: '127.0.0.1', fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/forecasting/**'] } },
+  server: {
+    host: '127.0.0.1',
+    cors: false,
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/forecasting/**'] },
+  },
 })
