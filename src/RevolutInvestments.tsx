@@ -1,5 +1,6 @@
 import { nativeStorage } from './vaultStorage'
 import { useRef, useState } from 'react'
+import { PaginatedList } from './PaginatedList'
 
 export type RevolutSnapshot = {
   first_transaction: string
@@ -19,6 +20,8 @@ export function RevolutInvestments({ snapshot, save }: {
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const [error, setError] = useState('')
+  const [positionsOpen, setPositionsOpen] = useState(false)
+  const [movementsOpen, setMovementsOpen] = useState(false)
   async function run(action: () => Promise<void>) {
     if (pending.current) return
     pending.current = true
@@ -29,6 +32,14 @@ export function RevolutInvestments({ snapshot, save }: {
     finally { pending.current = false; setBusy(false) }
   }
   const visible = preview ?? snapshot
+  const [hasVisible, setHasVisible] = useState(Boolean(visible))
+  if (hasVisible !== Boolean(visible)) {
+    setHasVisible(Boolean(visible))
+    if (!visible) {
+      setPositionsOpen(false)
+      setMovementsOpen(false)
+    }
+  }
   return <article className="panel investment-panel">
     <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>Motore Trading non ancora incluso nel pacchetto. Ripristina un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
     <p>Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo. Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale a zero.</p>
@@ -59,8 +70,13 @@ export function RevolutInvestments({ snapshot, save }: {
       <p>{preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti · {visible.positions.filter(p => p.open).length} posizioni aperte · {visible.realized_pnl_lots} lotti venduti riconciliati</p>
       <p>Dal {visible.first_transaction.slice(0, 10)} al {visible.last_transaction.slice(0, 10)} · cassa ricostruita {Object.entries(visible.cash).map(([currency, amount]) => `${amount} ${currency}`).join(', ') || '—'}</p>
       {visible.warnings.length > 0 && <p>{visible.warnings.length} variazioni di prezzo anomale da verificare, ad esempio per frazionamenti.</p>}
-      <details><summary>Posizioni aperte</summary><ul>{visible.positions.filter(p => p.open).map(p => <li key={`${p.broker_ticker}-${p.currency}`}>{p.broker_ticker} · {p.quantity} quote · {p.currency}</li>)}</ul></details>
-      <details><summary>Movimenti Revolut Investimenti</summary><ul>{visible.movements.map((m, i) => <li key={i}>{m.date.slice(0, 10)} · {m.type} {m.ticker} · {m.amount} {m.currency}</li>)}</ul></details>
+      <details onToggle={event => setPositionsOpen(event.currentTarget.open)}><summary>Posizioni aperte</summary>{positionsOpen && <ul>{visible.positions.filter(p => p.open).map(p => <li key={`${p.broker_ticker}-${p.currency}`}>{p.broker_ticker} · {p.quantity} quote · {p.currency}</li>)}</ul>}</details>
+      <details onToggle={event => setMovementsOpen(event.currentTarget.open)}><summary>Movimenti Revolut Investimenti</summary>{movementsOpen && <PaginatedList
+        items={visible.movements}
+        resetKey={visible}
+        getKey={(_, index) => index}
+        renderItem={m => <>{m.date.slice(0, 10)} · {m.type} {m.ticker} · {m.amount} {m.currency}</>}
+      />}</details>
       <p>Questo import salva lo storico Trading separatamente. Per aggiornare il rapporto e gli scenari usa “Valorizza le posizioni Revolut” e conferma l’anteprima delle quotazioni.</p>
     </>}
     {preview && <>

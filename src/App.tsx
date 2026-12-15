@@ -37,7 +37,7 @@ function App() {
       <button className="profile" onClick={() => setActiveNav('Profilo')}><Icon name="lock" /><span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span></button>
     </aside>
     <section className="workspace">{vault && (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-      ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
+      ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
           const ledger = { ...vault.ledger, portfolio: report }
           await vault.save(ledger, vault.ledger)
           setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -53,7 +53,7 @@ function App() {
           setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
         }} />}
       </>
-      : <PrivateLedger key={activeNav} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
+      : <PrivateLedger key={vault ? 'unlocked' : 'locked'} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
     </section>
   </main>
 }

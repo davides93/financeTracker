@@ -1,5 +1,6 @@
 import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
+import { PaginatedList } from './PaginatedList'
 import { useRef, useState } from 'react'
 import { parsePortfolioReport } from './portfolioReport'
 import type { Report } from './portfolioReport'
@@ -18,6 +19,13 @@ export function Portfolio({ showForecast, report, save }: {
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const [selected, setSelected] = useState('esempio')
+  const [directaOpen, setDirectaOpen] = useState(false)
+  const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
+  if (prevShowForecast !== showForecast) {
+    setPrevShowForecast(showForecast)
+    setError('')
+    setDirectaOpen(false)
+  }
   async function importReport(read: () => Promise<string>, previewOnly = false) {
     if (saving.current) return
     saving.current = true
@@ -101,10 +109,15 @@ export function Portfolio({ showForecast, report, save }: {
           <p>{key === 'revolut' ? 'Stima' : 'Valorizzazione'} al {date(account.as_of)}</p>
           <p>PAC di {eur.format(account.monthly_eur ?? account.weekly_eur ?? 0)} {account.monthly_eur !== undefined ? 'al mese' : 'alla settimana'}</p>
         </article>)}</div>
-        {report.directa_history && <details className="panel investment-panel">
+        {report.directa_history && <details className="panel investment-panel" onToggle={event => setDirectaOpen(event.currentTarget.open)}>
           <summary>Storico Directa · {report.directa_history.movements.length} movimenti</summary>
           <p>Valorizzazioni dal {date(report.directa_history.from)} al {date(report.directa_history.through)}.</p>
-          <ul>{report.directa_history.movements.map((m, index) => <li key={index}>{date(m.date)} · {m.description} · {eur.format(m.amount)}</li>)}</ul>
+          {directaOpen && <PaginatedList
+            items={report.directa_history.movements}
+            resetKey={report.directa_history}
+            getKey={(_, index) => index}
+            renderItem={m => <>{date(m.date)} · {m.description} · {eur.format(m.amount)}</>}
+          />}
         </details>}
         {report.audit.snapshot_cash_difference_eur !== null && report.audit.snapshot_cash_difference_eur !== 0 && <p>Da riconciliare: {eur.format(report.audit.snapshot_cash_difference_eur)} di differenza di liquidità tra PDF e CSV Directa.</p>}
     </>}
@@ -120,7 +133,7 @@ export function Portfolio({ showForecast, report, save }: {
         <p>Linea tratteggiata · Capitale iniziale e versamenti senza rendimento ({eur.format(scenario.final.capital_without_returns_eur)})</p>
         <p>Scenari deterministici prima delle imposte personali. Il modello AI rimane in sperimentazione.</p>
       </article>}
-      <LocalCopilot context={JSON.stringify({
+      <LocalCopilot key={showForecast ? 'forecast' : 'portfolio'} context={JSON.stringify({
         ...(!showForecast && { conti: accounts, totale: initial }),
         scenario: scenarioKey,
         ipotesi: scenario?.rates,
