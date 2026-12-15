@@ -4,7 +4,7 @@ import { initializeStorage } from '../src/vaultStorage.ts'
 import { emptyLedger, encryptedBackup, hasVault, unlockVault } from '../src/ledgerVault.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 
-const STORAGE_KEY = 'orizzonte.private-ledger.v1'
+const STORAGE_KEY = 'orizzonte.private-ledger.v1' // Public localStorage identifier, not a credential. gitleaks:allow
 const PASSPHRASE = 'passphrase-di-test-molto-lunga'
 const encoder = new TextEncoder()
 
