@@ -1,3 +1,4 @@
+import { isValidIsoDate, parseEurCents } from './formatters.ts'
 import type { Movement } from './ledgerVault'
 
 function records(text: string, delimiter: string): string[][] {
@@ -52,14 +53,9 @@ export async function prepareHistory(text: string, account: string, existing: Mo
     const italian = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(rawDate)
     const date = italian ? `${italian[3]}-${italian[2]}-${italian[1]}` : rawDate
     const label = row[labelIndex]
-    const parseMoney = (value: string) => {
-      const normalized = value.replace(',', '.')
-      return /^-?\d{1,9}(\.\d{1,2})?$/.test(normalized) ? Math.round(Number(normalized) * 100) : NaN
-    }
-    const fee = feeIndex < 0 || !row[feeIndex] ? 0 : parseMoney(row[feeIndex])
-    const cents = parseMoney(row[amountIndex]) - fee
-    const parsedDate = new Date(date)
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(+parsedDate) || parsedDate.toISOString().slice(0, 10) !== date ||
+    const fee = feeIndex < 0 || !row[feeIndex] ? 0 : parseEurCents(row[feeIndex])
+    const cents = parseEurCents(row[amountIndex]) - fee
+    if (!isValidIsoDate(date) ||
         !label || label.length > 500 || !Number.isSafeInteger(cents) || fee < 0) throw new Error(`Dati non validi alla riga ${i + 2}.`)
     const fingerprint = JSON.stringify([row[dateIndex], label, cents, row[typeIndex] ?? ''])
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1

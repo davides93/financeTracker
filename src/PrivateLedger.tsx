@@ -3,19 +3,18 @@ import { prepareHistory } from './historyImport'
 import { LocalCopilot } from './LocalCopilot'
 import { useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import { formatCents, parseEurCents } from './formatters'
 import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
 import type { Ledger, Movement } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
-const eurFormat = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
-const money = (cents: number) => eurFormat.format(cents / 100)
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 function cents(value: string) {
-  const normalized = value.replace(',', '.')
-  if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) throw new Error('Inserisci un importo con al massimo due decimali.')
-  return Math.round(Number(normalized) * 100)
+  const parsed = parseEurCents(value)
+  if (Number.isNaN(parsed)) throw new Error('Inserisci un importo con al massimo due decimali.')
+  return parsed
 }
 
 export function PrivateLedger({ page, vault, onUnlock, onLock }: {
@@ -81,7 +80,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
       }}><label>Passphrase<input type="password" name="password" minLength={12} required autoComplete={hasVault() ? 'current-password' : 'new-password'} /></label>{!hasVault() && <label>Ripristina da copia cifrata (facoltativo)<input type="file" name="backup" accept=".json,application/json" /></label>}<button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button></form>
     </article> : <>
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
-        {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{money(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
+        {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{formatCents(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
       </div>}
       {page === 'Conti' && <article className="panel investment-panel"><h2>Aggiungi conto o carta</h2><form onSubmit={e => submit(e, (d, current) => {
@@ -112,8 +111,8 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
         {preview && <div>
           <p>{preview.rows} righe · {preview.movements.length} nuovi movimenti · {preview.duplicates} già presenti · {preview.skipped} non contabilizzati</p>
           {preview.movements.length > 0 && <>
-            <p>Destinazione {accountName(preview.movements[0].account)} · dal {preview.movements[0].date} al {preview.movements.at(-1)?.date} · variazione {money(preview.movements.reduce((sum, m) => sum + m.cents, 0))}</p>
-            <ul>{preview.movements.slice(0, 8).map(m => <li key={m.id}>{m.date} · {m.label} · {money(m.cents)}</li>)}</ul>
+            <p>Destinazione {accountName(preview.movements[0].account)} · dal {preview.movements[0].date} al {preview.movements.at(-1)?.date} · variazione {formatCents(preview.movements.reduce((sum, m) => sum + m.cents, 0))}</p>
+            <ul>{preview.movements.slice(0, 8).map(m => <li key={m.id}>{m.date} · {m.label} · {formatCents(m.cents)}</li>)}</ul>
             <button className="connect" disabled={busy} onClick={() => void run(async () => {
               if (!vault) return
               const next = { ...vault.ledger, movements: [...vault.ledger.movements, ...preview.movements] }
@@ -128,7 +127,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
         <p>Verifica la copertura e i saldi con l’estratto originale. I trasferimenti importati richiedono riconciliazione.</p>
       </article>}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
-        <p>Uscite nel periodo {money(periodExpenses)} · {period.length} movimenti</p>
+        <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>
         <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label></div>
         {page === 'Spese' && ledger.accounts.length > 0 && <form onSubmit={e => submit(e, (d, current) => {
           const amount = cents(field(d, 'amount'))
@@ -151,7 +150,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           <label>Data<input name="date" type="date" required /></label><label>Descrizione<input name="label" required maxLength={120} /></label>
           <label>Importo in EUR<input name="amount" required inputMode="decimal" /></label><button className="connect" disabled={busy}>Registra movimento</button></form>}
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
-        <ul>{sortedPeriod.map(m => <li key={m.id}>{m.date} · {m.label} · {accountName(m.account)} · {money(m.cents)}</li>)}</ul>
+        <ul>{sortedPeriod.map(m => <li key={m.id}>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</li>)}</ul>
       </article>}
       {page === 'Condivisi' && <>
         <article className="panel investment-panel"><h2>Spazi condivisi locali</h2><p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
@@ -163,14 +162,14 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
         </article>
         {ledger.spaces.map(space => {
           const net = space.expenses.reduce((sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)), 0)
-          return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
+          return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${formatCents(net)}` : `Devi ${formatCents(-net)} a ${space.member}`}</p>
             <form onSubmit={e => submit(e, (d, current) => {
               const amount = cents(field(d, 'amount')), label = field(d, 'label')
               if (!label || amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
               const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
               return { ...current, spaces: current.spaces.map(s => s.id === space.id ? { ...s, expenses: [...s.expenses, { id: crypto.randomUUID(), label, cents: amount, payer }] } : s) }
             })}><label>Spesa<input name="label" maxLength={120} required /></label><label>Importo in EUR<input name="amount" required inputMode="decimal" /></label><label>Pagato da<select name="payer"><option value="me">Io</option><option value="other">{space.member}</option></select></label><button className="connect" disabled={busy}>Aggiungi spesa</button></form>
-            <ul>{space.expenses.map(item => <li key={item.id}>{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
+            <ul>{space.expenses.map(item => <li key={item.id}>{item.label} · {formatCents(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
           </article>
         })}
       </>}
@@ -184,7 +183,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
         sortedPeriod,
         accountName,
         balance,
-        money,
+        money: formatCents,
       })} />}
       {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>

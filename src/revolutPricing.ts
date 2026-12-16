@@ -1,3 +1,4 @@
+import { isValidIsoDate } from './formatters.ts'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 
@@ -5,13 +6,10 @@ export type Quote = { broker_ticker: string; isin: string; ticker: string; marke
 export type QuoteFile = { as_of: string; quotes: Quote[] }
 export type Valuation = { as_of: string; total_eur: number; rows: (Quote & { quantity: number; value_eur: number })[]; cash_eur: number; missing: string[]; blockers: string[] }
 const day = 86400000
-function validDate(value: string) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
-}
 export function parseQuotes(text: string, today = new Date().toISOString().slice(0, 10)): QuoteFile {
   if (text.length > 500000) throw new Error('File quotazioni troppo grande.')
   const file = JSON.parse(text) as QuoteFile
-  if (!file || typeof file.as_of !== 'string' || !validDate(file.as_of) || file.as_of > today || !Array.isArray(file.quotes) || file.quotes.length > 500) throw new Error('Data o elenco quotazioni non valido.')
+  if (!file || !isValidIsoDate(file.as_of) || file.as_of > today || !Array.isArray(file.quotes) || file.quotes.length > 500) throw new Error('Data o elenco quotazioni non valido.')
   const keys = new Set<string>()
   for (const q of file.quotes) {
     if (!q || ['broker_ticker', 'isin', 'ticker', 'market', 'currency', 'source'].some(k => typeof q[k as keyof Quote] !== 'string' || !String(q[k as keyof Quote]).trim() || String(q[k as keyof Quote]).length > 500) || !/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(q.isin) || !/^[A-Z0-9]{4}$/.test(q.market) || q.currency !== 'EUR' || !Number.isFinite(q.price) || q.price <= 0) throw new Error('Quotazione non valida: servono ISIN, ticker, MIC, prezzo positivo e valuta EUR.')
