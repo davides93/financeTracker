@@ -1,0 +1,109 @@
+import type { Ledger, Space } from './ledgerVault'
+
+const investmentLabels: Record<string, string> = {
+  directa: 'Directa',
+  revolut: 'Revolut',
+}
+
+export type InvestmentAccountSummary = {
+  key: string
+  label: string
+  cents: number
+  asOf: string
+}
+
+export type NetWorthAllocation = {
+  bankPct: number
+  investmentsPct: number
+  sharedPct: number
+}
+
+export type NetWorthSummary = {
+  bankCashCents: number
+  investmentsCents: number
+  sharedNetCents: number
+  totalNetWorthCents: number
+  bankAccountCount: number
+  sharedSpaceCount: number
+  hasPortfolio: boolean
+  investmentAccounts: InvestmentAccountSummary[]
+  latestInvestmentAsOf: string | null
+  allocation: NetWorthAllocation
+}
+
+export function formatIsoDateIt(iso: string): string {
+  return iso.split('-').reverse().join('/')
+}
+
+export function accountBalanceCents(ledger: Ledger, accountId: string): number {
+  const account = ledger.accounts.find(a => a.id === accountId)
+  if (!account) return 0
+  return account.opening + ledger.movements
+    .filter(m => m.account === accountId)
+    .reduce((sum, m) => sum + m.cents, 0)
+}
+
+export function spaceNetBalanceCents(space: Space): number {
+  return space.expenses.reduce(
+    (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
+    0,
+  )
+}
+
+export function computeNetWorth(ledger: Ledger): NetWorthSummary {
+  const movementsByAccount = new Map<string, number>()
+  for (const movement of ledger.movements) {
+    movementsByAccount.set(movement.account, (movementsByAccount.get(movement.account) ?? 0) + movement.cents)
+  }
+
+  const bankCashCents = ledger.accounts.reduce(
+    (sum, account) => sum + account.opening + (movementsByAccount.get(account.id) ?? 0),
+    0,
+  )
+
+  const investmentAccounts: InvestmentAccountSummary[] = Object.entries(ledger.portfolio?.config.accounts ?? {}).map(
+    ([key, account]) => ({
+      key,
+      label: investmentLabels[key] ?? key,
+      cents: Math.round(account.initial_eur * 100),
+      asOf: account.as_of,
+    }),
+  )
+
+  const investmentsCents = investmentAccounts.reduce((sum, account) => sum + account.cents, 0)
+
+  const latestInvestmentAsOf = investmentAccounts.reduce<string | null>(
+    (latest, account) => (latest === null || account.asOf > latest ? account.asOf : latest),
+    null,
+  )
+
+  const sharedNetCents = ledger.spaces.reduce((sum, space) => sum + spaceNetBalanceCents(space), 0)
+
+  const totalNetWorthCents = bankCashCents + investmentsCents + sharedNetCents
+
+  const positiveBank = Math.max(0, bankCashCents)
+  const positiveInvestments = Math.max(0, investmentsCents)
+  const positiveShared = Math.max(0, sharedNetCents)
+  const positiveTotal = positiveBank + positiveInvestments + positiveShared
+
+  const allocation: NetWorthAllocation = positiveTotal > 0
+    ? {
+        bankPct: (positiveBank / positiveTotal) * 100,
+        investmentsPct: (positiveInvestments / positiveTotal) * 100,
+        sharedPct: (positiveShared / positiveTotal) * 100,
+      }
+    : { bankPct: 0, investmentsPct: 0, sharedPct: 0 }
+
+  return {
+    bankCashCents,
+    investmentsCents,
+    sharedNetCents,
+    totalNetWorthCents,
+    bankAccountCount: ledger.accounts.length,
+    sharedSpaceCount: ledger.spaces.length,
+    hasPortfolio: investmentAccounts.length > 0,
+    investmentAccounts,
+    latestInvestmentAsOf,
+    allocation,
+  }
+}
