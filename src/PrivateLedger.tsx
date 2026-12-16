@@ -1,5 +1,6 @@
 import { nativeStorage } from './vaultStorage'
-import { prepareHistory } from './historyImport'
+import { applyImportBatch, rollbackImportBatch } from './historyImport'
+import { CsvImportWizard } from './CsvImportWizard'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
@@ -17,6 +18,12 @@ import './PrivateLedger.css'
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 const money = formatCents
 const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
+const formatTimestamp = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isFinite(+date)
+    ? new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short' }).format(date)
+    : iso
+}
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
   if (accounts.length === 0) return ''
@@ -45,10 +52,6 @@ const unlockFieldLabels: Record<string, string> = {
 const accountFieldLabels: Record<string, string> = {
   name: 'Nome',
   opening: 'Saldo iniziale in EUR',
-}
-
-const historyFieldLabels: Record<string, string> = {
-  history: 'Estratto CSV',
 }
 
 const movementFieldLabels: Record<string, string> = {
@@ -163,7 +166,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const locked = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [preview, setPreview] = useState<Awaited<ReturnType<typeof prepareHistory>>>()
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const [prevPage, setPrevPage] = useState(page)
@@ -178,7 +180,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     if (!vault) {
       setError('')
       setNotice('')
-      setPreview(undefined)
       setFrom('')
       setThrough('')
     }
@@ -186,14 +187,12 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   function handleLock() {
     setError('')
     setNotice('')
-    setPreview(undefined)
     setFrom('')
     setThrough('')
     onLock()
   }
   const unlockErrors = useFieldErrors()
   const accountErrors = useFieldErrors()
-  const historyErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
   const ledger = vault?.ledger
@@ -445,80 +444,48 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           <button className="connect" disabled={busy}>Salva conto</button>
         </div>
       </form><p>Registrazione manuale. Il collegamento agli istituti richiede un provider Open Banking configurato.</p></article>}
-      {page === 'Conti' && ledger.accounts.length > 0 && <article className="panel investment-panel">
-        <h2>Importa storico movimenti</h2>
-        <p>CSV in EUR. Usa Data, Descrizione, Importo con segno e Valuta, oppure un estratto Revolut con intestazioni inglesi. Il saldo iniziale deve precedere i movimenti importati.</p>
-        <form noValidate onSubmit={event => {
-          event.preventDefault()
-          const data = new FormData(event.currentTarget)
-          const file = data.get('history')
-          setPreview(undefined)
-          if (!(file instanceof File) || !file.size) {
-            setError('')
-            historyErrors.setFieldError('history', 'Seleziona un file CSV.')
-            return
-          }
-          if (file.size > 5_000_000) {
-            setError('')
-            historyErrors.setFieldError('history', 'Seleziona un CSV fino a 5 MB.')
-            return
-          }
-          historyErrors.clearErrors()
-          void run(async () => {
-            try {
-              setPreview(await prepareHistory(await file.text(), field(data, 'account'), ledger.movements))
-            } catch (err) {
-              historyErrors.setFieldError('history', err instanceof Error ? err.message : 'Estratto CSV non valido.')
-            }
-          })
-        }}>
-          <FormErrorSummary
-            errors={historyErrors.errors}
-            fieldLabels={historyFieldLabels}
-            fieldId={historyErrors.fieldId}
-            submitCount={historyErrors.submitCount}
-            actionLabel="continuare"
-          />
-          <FormField label="Conto di importazione" id={historyErrors.fieldId('account')}>
-            {props => (
-              <select {...props} name="account">
-                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-              </select>
-            )}
-          </FormField>
-          <FormField label="Estratto CSV" id={historyErrors.fieldId('history')} error={historyErrors.errors.history}>
-            {props => (
-              <input
-                {...props}
-                type="file"
-                name="history"
-                accept=".csv,text/csv"
-                required
-                onChange={() => historyErrors.clearField('history')}
-              />
-            )}
-          </FormField>
-          <div className="form-submit-slot">
-            <button className="connect" disabled={busy}>Analizza estratto</button>
-          </div>
-        </form>
-        {preview && <div>
-          <p>{preview.rows} righe · {preview.movements.length} nuovi movimenti · {preview.duplicates} già presenti · {preview.skipped} non contabilizzati</p>
-          {preview.movements.length > 0 && <>
-            <p>Destinazione {accountName(preview.movements[0].account)} · dal {preview.movements[0].date} al {preview.movements.at(-1)?.date} · variazione {formatCents(preview.movements.reduce((sum, m) => sum + m.cents, 0))}</p>
-            <ul>{preview.movements.slice(0, 8).map(m => <li key={m.id}>{m.date} · {m.label} · {formatCents(m.cents)}</li>)}</ul>
-            <button className="connect" disabled={busy} onClick={() => void run(async () => {
-              if (!vault) return
-              const next = { ...vault.ledger, movements: [...vault.ledger.movements, ...preview.movements] }
-              await vault.save(next, vault.ledger)
-              onUnlock({ ...vault, ledger: next })
-              setPreview(undefined)
-              setNotice('Storico salvato nell’archivio privato.')
-            })}>Conferma importazione</button>
-          </>}
-          <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Chiudi anteprima</button>
-        </div>}
-        <p>Verifica la copertura e i saldi con l’estratto originale. I trasferimenti importati richiedono riconciliazione.</p>
+      {page === 'Conti' && ledger.accounts.length > 0 && <CsvImportWizard
+        accounts={ledger.accounts}
+        existingMovements={ledger.movements}
+        savedMappings={ledger.importMappings}
+        busy={busy}
+        onConfirmImport={params => run(async () => {
+          if (!vault) return
+          const next = applyImportBatch(vault.ledger, params)
+          await vault.save(next, vault.ledger)
+          onUnlock({ ...vault, ledger: next })
+          setNotice(`Importati ${params.movements.length} movimenti da ${params.fileName} nell’archivio privato.`)
+        })}
+      />}
+      {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
+        <h2>Importazioni recenti</h2>
+        <p>Ogni importazione CSV è tracciata come batch cifrato. Puoi annullare un batch in un clic per rimuovere tutti i suoi movimenti e ripristinare il saldo precedente.</p>
+        <ul className="batch-list">
+          {(ledger.importBatches ?? []).map(batch => (
+            <li key={batch.id} className="batch-item">
+              <div className="batch-meta">
+                <strong>{batch.fileName}</strong>
+                <span>
+                  {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="rollback-button"
+                disabled={busy}
+                onClick={() => void run(async () => {
+                  if (!vault) return
+                  const next = rollbackImportBatch(vault.ledger, batch.id)
+                  await vault.save(next, vault.ledger)
+                  onUnlock({ ...vault, ledger: next })
+                  setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
+                })}
+              >
+                Annulla importazione
+              </button>
+            </li>
+          ))}
+        </ul>
       </article>}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
         <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>

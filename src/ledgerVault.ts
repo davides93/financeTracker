@@ -2,11 +2,52 @@ import { readStorage, writeStorage } from './vaultStorage.ts'
 import type { SavedValuation } from './RevolutValuation'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
+export type CsvDelimiter = ',' | ';' | '\t'
+export type CsvDateFormat = 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY'
+export type CsvNumberFormat = '1.234,56' | '1,234.56'
+export type CsvColumnMapping = {
+  date: string
+  label: string
+  amount?: string
+  debit?: string
+  credit?: string
+  currency?: string
+  fee?: string
+  state?: string
+  type?: string
+  externalId?: string
+}
+export type SavedImportProfile = {
+  delimiter: CsvDelimiter
+  headerRow: number
+  dateFormat: CsvDateFormat
+  numberFormat: CsvNumberFormat
+  defaultCurrency: 'EUR' | ''
+  skipInvalidRows: boolean
+  columns: CsvColumnMapping
+}
+export type ImportBatch = {
+  id: string
+  importedAt: string
+  account: string
+  fileName: string
+  rowCount: number
+  netCents: number
+}
 export type Account = { id: string; name: string; provider: string; opening: number }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer' }
+export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; importBatchId?: string }
 export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
-export type Ledger = { accounts: Account[]; movements: Movement[]; spaces: Space[]; portfolio?: Report; revolutInvestments?: RevolutSnapshot; revolutValuation?: SavedValuation }
+export type Ledger = {
+  accounts: Account[]
+  movements: Movement[]
+  spaces: Space[]
+  portfolio?: Report
+  revolutInvestments?: RevolutSnapshot
+  revolutValuation?: SavedValuation
+  importMappings?: Record<string, SavedImportProfile>
+  importBatches?: ImportBatch[]
+}
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()

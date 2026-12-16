@@ -1,72 +1,731 @@
-import { isValidIsoDate, parseEurCents } from './formatters.ts'
-import type { Movement } from './ledgerVault'
+import type {
+  CsvColumnMapping,
+  CsvDateFormat,
+  CsvDelimiter,
+  CsvNumberFormat,
+  ImportBatch,
+  Ledger,
+  Movement,
+  SavedImportProfile,
+} from './ledgerVault'
 
-function records(text: string, delimiter: string): string[][] {
-  const result: string[][] = []
-  let row: string[] = [], value = '', quoted = false
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]
+export type RawCsvRow = {
+  lineNumber: number
+  cells: string[]
+}
+
+export type CsvColumnIndices = {
+  date: number
+  label: number
+  amount: number
+  debit: number
+  credit: number
+  currency: number
+  fee: number
+  state: number
+  type: number
+  externalId: number
+}
+
+export type CsvRowError = {
+  rowNumber: number
+  column: string
+  reason: string
+  kind: 'non_eur' | 'malformed'
+  rawValue: string
+}
+
+export type CsvImportOptions = {
+  delimiter?: CsvDelimiter
+  headerRow?: number
+  dateFormat?: CsvDateFormat
+  numberFormat?: CsvNumberFormat
+  defaultCurrency?: 'EUR' | ''
+  columns?: Partial<CsvColumnIndices>
+}
+
+export type CsvImportResult = {
+  movements: Movement[]
+  errors: CsvRowError[]
+  nonEurCount: number
+  malformedCount: number
+  skipped: number
+  duplicates: number
+  rows: number
+  netCents: number
+  dateRange: { from: string; to: string } | null
+}
+
+const DELIMITERS: CsvDelimiter[] = [';', ',', '\t']
+
+const HEADER_SYNONYMS: Record<keyof CsvColumnMapping, string[]> = {
+  date: [
+    'data', 'date', 'completed date', 'started date', 'data contabile', 'data valuta',
+    'data operazione', 'data movimento', 'booking date', 'value date', 'transaction date',
+  ],
+  label: [
+    'descrizione', 'description', 'causale', 'dettagli', 'details', 'merchant',
+    'beneficiario', 'descrizione operazione', 'memo', 'payee', 'narrative', 'motivo',
+  ],
+  amount: [
+    'importo', 'amount', 'importo eur', 'importo (eur)', 'valore', 'totale', 'amount (eur)',
+  ],
+  debit: [
+    'addebito', 'addebiti', 'dare', 'uscite', 'uscita', 'debit', 'outflow', 'spesa',
+  ],
+  credit: [
+    'accredito', 'accrediti', 'avere', 'entrate', 'entrata', 'credit', 'inflow', 'incasso',
+  ],
+  currency: ['valuta', 'currency', 'divisa', 'curr'],
+  fee: ['commissione', 'commissioni', 'fee', 'fees', 'spese bancarie'],
+  state: ['state', 'stato', 'status'],
+  type: ['type', 'tipo', 'tipologia', 'categoria'],
+  externalId: ['id', 'transaction id', 'id transazione', 'riferimento', 'reference', 'cro', 'trn'],
+}
+
+export function stripBom(text: string): string {
+  return text.replace(/^\uFEFF/, '')
+}
+
+export function parseCsvRows(text: string, delimiter: CsvDelimiter): RawCsvRow[] {
+  const clean = stripBom(text)
+  const result: RawCsvRow[] = []
+  let row: string[] = []
+  let value = ''
+  let quoted = false
+  let lineNumber = 1
+  let rowStartLine = 1
+
+  for (let i = 0; i < clean.length; i++) {
+    const c = clean[i]
     if (c === '"') {
-      if (quoted && text[i + 1] === '"') { value += '"'; i++ }
-      else if (quoted || !value) quoted = !quoted
-      else throw new Error('Virgolette non valide nel CSV.')
-    } else if (!quoted && (c === delimiter || c === '\n' || c === '\r')) {
-      row.push(value.trim()); value = ''
-      if (c !== delimiter) {
-        if (row.some(Boolean)) result.push(row)
-        row = []
-        if (c === '\r' && text[i + 1] === '\n') i++
+      if (quoted && clean[i + 1] === '"') {
+        value += '"'
+        i++
+      } else if (quoted || !value) {
+        quoted = !quoted
+      } else {
+        throw new Error(`Virgolette non valide alla riga ${lineNumber} del CSV.`)
       }
-    } else value += c
+    } else if (!quoted && (c === delimiter || c === '\n' || c === '\r')) {
+      row.push(value.trim())
+      value = ''
+      if (c !== delimiter) {
+        if (row.some(Boolean)) {
+          result.push({ lineNumber: rowStartLine, cells: row })
+        }
+        row = []
+        if (c === '\r' && clean[i + 1] === '\n') i++
+        lineNumber++
+        rowStartLine = lineNumber
+      }
+    } else {
+      if (c === '\n') lineNumber++
+      value += c
+    }
   }
-  if (quoted) throw new Error('Campo CSV non chiuso.')
+  if (quoted) throw new Error(`Campo CSV con virgolette non chiuse alla riga ${rowStartLine}.`)
   row.push(value.trim())
-  if (row.some(Boolean)) result.push(row)
+  if (row.some(Boolean)) {
+    result.push({ lineNumber: rowStartLine, cells: row })
+  }
   return result
 }
 
-export async function prepareHistory(text: string, account: string, existing: Movement[]) {
-  const clean = text.replace(/^\uFEFF/, '')
-  const rows = records(clean, clean.split(/\r?\n/, 1)[0].includes(';') ? ';' : ',')
-  const header = rows.shift()?.map(value => value.toLowerCase()) ?? []
-  const index = (...names: string[]) => header.findIndex(value => names.includes(value))
-  const dateIndex = index('data', 'date', 'completed date')
-  const labelIndex = index('descrizione', 'description')
-  const amountIndex = index('importo', 'amount')
-  const currencyIndex = index('valuta', 'currency')
-  const stateIndex = index('state')
-  const feeIndex = index('fee')
-  const typeIndex = index('type')
-  const idIndex = index('id', 'transaction id')
-  if ([dateIndex, labelIndex, amountIndex, currencyIndex].includes(-1)) {
-    throw new Error('Servono le colonne Data, Descrizione, Importo e Valuta, oppure le intestazioni inglesi equivalenti.')
+export function detectDelimiter(text: string): CsvDelimiter {
+  const clean = stripBom(text)
+  const sampleLines = clean.split(/\r?\n/).filter(line => line.trim().length > 0).slice(0, 30)
+  if (sampleLines.length === 0) return ','
+
+  let bestDelimiter: CsvDelimiter = ','
+  let bestScore = -1
+
+  for (const delimiter of DELIMITERS) {
+    const counts: number[] = []
+    for (const line of sampleLines) {
+      let inQuotes = false
+      let count = 0
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i]
+        if (c === '"') inQuotes = !inQuotes
+        else if (!inQuotes && c === delimiter) count++
+      }
+      if (count > 0) counts.push(count)
+    }
+    if (counts.length === 0) continue
+    // Find the most frequent column count (handles preamble lines with fewer delimiters)
+    const freq = new Map<number, number>()
+    for (const n of counts) freq.set(n, (freq.get(n) ?? 0) + 1)
+    let modeCount = 0
+    let modeCols = 0
+    for (const [cols, occurrences] of freq.entries()) {
+      if (occurrences > modeCount || (occurrences === modeCount && cols > modeCols)) {
+        modeCount = occurrences
+        modeCols = cols
+      }
+    }
+    const score = modeCount * (modeCols + 1)
+    if (score > bestScore) {
+      bestScore = score
+      bestDelimiter = delimiter
+    }
   }
+  return bestDelimiter
+}
+
+function normalizeHeader(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function headerMatchesSynonyms(cell: string, synonyms: string[]): boolean {
+  const norm = normalizeHeader(cell)
+  if (!norm) return false
+  return synonyms.some(s => norm === s || norm.includes(s))
+}
+
+export function detectHeaderRow(rows: RawCsvRow[]): number {
+  if (rows.length === 0) return 0
+  const maxScan = Math.min(rows.length, 25)
+  const allSynonyms = Object.values(HEADER_SYNONYMS).flat()
+
+  let bestIndex = 0
+  let bestScore = -1
+
+  for (let i = 0; i < maxScan; i++) {
+    const cells = rows[i].cells
+    if (cells.length < 2) continue
+
+    let keywordMatches = 0
+    for (const cell of cells) {
+      if (headerMatchesSynonyms(cell, allSynonyms)) keywordMatches++
+    }
+
+    // Check how many subsequent rows share the same column count
+    let matchingFollowing = 0
+    const lookAhead = Math.min(rows.length, i + 8)
+    for (let j = i + 1; j < lookAhead; j++) {
+      if (rows[j].cells.length === cells.length) matchingFollowing++
+    }
+
+    // Penalize rows that look like data (containing dates or pure numbers)
+    let dataLikeCells = 0
+    for (const cell of cells) {
+      if (/^\d{4}-\d{2}-\d{2}/.test(cell) || /^\d{1,2}\/\d{1,2}\/\d{4}/.test(cell) || /^[+-]?\d+[.,]\d{2}$/.test(cell)) {
+        dataLikeCells++
+      }
+    }
+
+    const score = keywordMatches * 10 + matchingFollowing * 2 + (cells.length >= 3 ? 2 : 0) - dataLikeCells * 5
+    if (score > bestScore) {
+      bestScore = score
+      bestIndex = i
+    }
+  }
+  return bestIndex
+}
+
+export function guessColumnIndices(headers: string[]): CsvColumnIndices {
+  const normalized = headers.map(normalizeHeader)
+  const used = new Set<number>()
+
+  const findMatch = (field: keyof CsvColumnMapping): number => {
+    const synonyms = HEADER_SYNONYMS[field]
+    // First pass: exact match
+    for (const syn of synonyms) {
+      const idx = normalized.findIndex((h, i) => !used.has(i) && h === syn)
+      if (idx >= 0) {
+        used.add(idx)
+        return idx
+      }
+    }
+    // Second pass: substring match
+    for (const syn of synonyms) {
+      if (syn.length < 4) continue
+      const idx = normalized.findIndex((h, i) => !used.has(i) && h.includes(syn))
+      if (idx >= 0) {
+        used.add(idx)
+        return idx
+      }
+    }
+    return -1
+  }
+
+  return {
+    date: findMatch('date'),
+    label: findMatch('label'),
+    amount: findMatch('amount'),
+    debit: findMatch('debit'),
+    credit: findMatch('credit'),
+    currency: findMatch('currency'),
+    fee: findMatch('fee'),
+    state: findMatch('state'),
+    type: findMatch('type'),
+    externalId: findMatch('externalId'),
+  }
+}
+
+export function indicesToColumnMapping(headers: string[], indices: CsvColumnIndices): CsvColumnMapping {
+  const nameAt = (idx: number) => (idx >= 0 && idx < headers.length ? headers[idx] : undefined)
+  return {
+    date: nameAt(indices.date) ?? '',
+    label: nameAt(indices.label) ?? '',
+    amount: nameAt(indices.amount),
+    debit: nameAt(indices.debit),
+    credit: nameAt(indices.credit),
+    currency: nameAt(indices.currency),
+    fee: nameAt(indices.fee),
+    state: nameAt(indices.state),
+    type: nameAt(indices.type),
+    externalId: nameAt(indices.externalId),
+  }
+}
+
+export function applySavedColumnMapping(headers: string[], saved: CsvColumnMapping): CsvColumnIndices {
+  const guessed = guessColumnIndices(headers)
+  const normalized = headers.map(normalizeHeader)
+
+  const resolve = (savedName: string | undefined, fallback: number): number => {
+    if (savedName === undefined) return -1
+    if (!savedName) return fallback
+    const target = normalizeHeader(savedName)
+    const exact = normalized.findIndex(h => h === target)
+    return exact >= 0 ? exact : fallback
+  }
+
+  return {
+    date: resolve(saved.date, guessed.date),
+    label: resolve(saved.label, guessed.label),
+    amount: resolve(saved.amount, guessed.amount),
+    debit: resolve(saved.debit, guessed.debit),
+    credit: resolve(saved.credit, guessed.credit),
+    currency: resolve(saved.currency, guessed.currency),
+    fee: resolve(saved.fee, guessed.fee),
+    state: resolve(saved.state, guessed.state),
+    type: resolve(saved.type, guessed.type),
+    externalId: resolve(saved.externalId, guessed.externalId),
+  }
+}
+
+export function detectDateFormat(sampleValues: string[]): CsvDateFormat {
+  let isoHits = 0
+  let dmyHits = 0
+  let mdyHits = 0
+
+  for (const raw of sampleValues.slice(0, 30)) {
+    const token = raw.trim().split(/[ T]/, 1)[0]
+    if (!token) continue
+    if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(token)) {
+      isoHits++
+      continue
+    }
+    const slash = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(token)
+    if (slash) {
+      const a = Number(slash[1])
+      const b = Number(slash[2])
+      if (a > 12 && b <= 12) dmyHits += 3
+      else if (b > 12 && a <= 12) mdyHits += 3
+      else dmyHits += 1
+    }
+  }
+
+  if (isoHits >= dmyHits && isoHits >= mdyHits && isoHits > 0) return 'YYYY-MM-DD'
+  if (mdyHits > dmyHits) return 'MM/DD/YYYY'
+  if (dmyHits > 0) return 'DD/MM/YYYY'
+  return 'YYYY-MM-DD'
+}
+
+export function detectNumberFormat(sampleValues: string[]): CsvNumberFormat {
+  let euScore = 0
+  let usScore = 0
+
+  for (const raw of sampleValues.slice(0, 40)) {
+    const cleaned = raw.replace(/[€\s]/g, '')
+    if (!cleaned) continue
+    if (/^[+-]?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(cleaned)) euScore += 4
+    else if (/^[+-]?\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(cleaned)) usScore += 4
+    else if (/^[+-]?\d+,\d{1,2}$/.test(cleaned)) euScore += 2
+    else if (/^[+-]?\d+\.\d{1,2}$/.test(cleaned)) usScore += 2
+  }
+
+  return euScore > usScore ? '1.234,56' : '1,234.56'
+}
+
+export function parseFormattedDate(raw: string, format: CsvDateFormat): string | null {
+  const token = raw.trim().split(/[ T]/, 1)[0]
+  if (!token) return null
+
+  let year: number
+  let month: number
+  let day: number
+
+  if (format === 'YYYY-MM-DD') {
+    const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(token)
+    if (!match) return null
+    year = Number(match[1])
+    month = Number(match[2])
+    day = Number(match[3])
+  } else {
+    const match = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(token)
+    if (!match) return null
+    if (format === 'DD/MM/YYYY') {
+      day = Number(match[1])
+      month = Number(match[2])
+      year = Number(match[3])
+    } else {
+      month = Number(match[1])
+      day = Number(match[2])
+      year = Number(match[3])
+    }
+  }
+
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1900 || year > 2100) return null
+  const utc = new Date(Date.UTC(year, month - 1, day))
+  if (
+    !Number.isFinite(+utc) ||
+    utc.getUTCFullYear() !== year ||
+    utc.getUTCMonth() !== month - 1 ||
+    utc.getUTCDate() !== day
+  ) {
+    return null
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+export function parseFormattedMoney(raw: string, format: CsvNumberFormat): number {
+  const cleaned = raw.replace(/[€\s]/g, '')
+  if (!cleaned) return NaN
+
+  let normalized: string
+  if (format === '1.234,56') {
+    if (!/^[+-]?(?:\d{1,3}(?:\.\d{3})+|\d{1,9})(?:,\d{1,2})?$/.test(cleaned)) return NaN
+    normalized = cleaned.replace(/\./g, '').replace(',', '.')
+  } else {
+    if (!/^[+-]?(?:\d{1,3}(?:,\d{3})+|\d{1,9})(?:\.\d{1,2})?$/.test(cleaned)) return NaN
+    normalized = cleaned.replace(/,/g, '')
+  }
+
+  const num = Number(normalized)
+  if (!Number.isFinite(num) || Math.abs(num) > 999_999_999.99) return NaN
+  const cents = Math.round(num * 100)
+  return Number.isSafeInteger(cents) ? cents : NaN
+}
+
+export function headerLabel(headers: string[], index: number, fallback: string): string {
+  if (index >= 0 && index < headers.length && headers[index].trim()) {
+    return headers[index].trim()
+  }
+  return fallback
+}
+
+export async function prepareHistoryWithOptions(
+  text: string,
+  account: string,
+  existing: Movement[],
+  options: CsvImportOptions = {},
+): Promise<CsvImportResult> {
+  const delimiter = options.delimiter ?? detectDelimiter(text)
+  const rawRows = parseCsvRows(text, delimiter)
+  const headerRowIndex = options.headerRow ?? detectHeaderRow(rawRows)
+
+  if (headerRowIndex < 0 || headerRowIndex >= rawRows.length) {
+    throw new Error('Riga di intestazione non valida nel file CSV.')
+  }
+
+  const header = rawRows[headerRowIndex].cells
+  const dataRows = rawRows.slice(headerRowIndex + 1)
+  const guessed = guessColumnIndices(header)
+  const cols: CsvColumnIndices = {
+    date: options.columns?.date ?? guessed.date,
+    label: options.columns?.label ?? guessed.label,
+    amount: options.columns?.amount ?? guessed.amount,
+    debit: options.columns?.debit ?? guessed.debit,
+    credit: options.columns?.credit ?? guessed.credit,
+    currency: options.columns?.currency ?? guessed.currency,
+    fee: options.columns?.fee ?? guessed.fee,
+    state: options.columns?.state ?? guessed.state,
+    type: options.columns?.type ?? guessed.type,
+    externalId: options.columns?.externalId ?? guessed.externalId,
+  }
+
+  const hasAmount = cols.amount >= 0
+  const hasDebitOrCredit = cols.debit >= 0 || cols.credit >= 0
+  const defaultCurrency = options.defaultCurrency ?? 'EUR'
+
+  if (cols.date < 0 || cols.label < 0 || (!hasAmount && !hasDebitOrCredit)) {
+    throw new Error('Mappa almeno le colonne Data, Descrizione e Importo (oppure Addebito/Accredito).')
+  }
+  if (cols.currency < 0 && defaultCurrency !== 'EUR') {
+    throw new Error('Mappa la colonna Valuta oppure attiva EUR come valuta predefinita.')
+  }
+
+  const dateSamples = dataRows.map(r => r.cells[cols.date] ?? '').filter(Boolean)
+  const amountSamples = dataRows
+    .flatMap(r => [
+      cols.amount >= 0 ? (r.cells[cols.amount] ?? '') : '',
+      cols.debit >= 0 ? (r.cells[cols.debit] ?? '') : '',
+      cols.credit >= 0 ? (r.cells[cols.credit] ?? '') : '',
+    ])
+    .filter(Boolean)
+
+  const dateFormat = options.dateFormat ?? detectDateFormat(dateSamples)
+  const numberFormat = options.numberFormat ?? detectNumberFormat(amountSamples)
+
   const known = new Set(existing.map(m => m.id))
   const occurrences = new Map<string, number>()
   const movements: Movement[] = []
-  let skipped = 0, duplicates = 0
-  for (const [i, row] of rows.entries()) {
-    if (row.length !== header.length) throw new Error(`Numero di colonne errato alla riga ${i + 2}.`)
-    if (stateIndex >= 0 && row[stateIndex].toUpperCase() !== 'COMPLETED') { skipped++; continue }
-    if (row[currencyIndex].toUpperCase() !== 'EUR') throw new Error(`Valuta diversa da EUR alla riga ${i + 2}.`)
-    const rawDate = row[dateIndex].split(/[ T]/, 1)[0]
-    const italian = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(rawDate)
-    const date = italian ? `${italian[3]}-${italian[2]}-${italian[1]}` : rawDate
-    const label = row[labelIndex]
-    const fee = feeIndex < 0 || !row[feeIndex] ? 0 : parseEurCents(row[feeIndex])
-    const cents = parseEurCents(row[amountIndex]) - fee
-    if (!isValidIsoDate(date) ||
-        !label || label.length > 500 || !Number.isSafeInteger(cents) || fee < 0) throw new Error(`Dati non validi alla riga ${i + 2}.`)
-    const fingerprint = JSON.stringify([row[dateIndex], label, cents, row[typeIndex] ?? ''])
+  const errors: CsvRowError[] = []
+  let skipped = 0
+  let duplicates = 0
+  let nonEurCount = 0
+  let malformedCount = 0
+
+  const addError = (
+    rowNumber: number,
+    column: string,
+    reason: string,
+    kind: 'non_eur' | 'malformed',
+    rawValue: string,
+  ) => {
+    errors.push({ rowNumber, column, reason, kind, rawValue })
+    if (kind === 'non_eur') nonEurCount++
+    else malformedCount++
+  }
+
+  for (const { lineNumber, cells } of dataRows) {
+    if (cells.length !== header.length) {
+      addError(
+        lineNumber,
+        'Struttura riga',
+        `Attese ${header.length} colonne, trovate ${cells.length}.`,
+        'malformed',
+        cells.join(` ${delimiter} `).slice(0, 80),
+      )
+      continue
+    }
+
+    if (cols.state >= 0) {
+      const stateVal = cells[cols.state].trim().toUpperCase()
+      if (stateVal && stateVal !== 'COMPLETED' && stateVal !== 'CONTABILIZZATO' && stateVal !== 'ESEGUITO') {
+        skipped++
+        continue
+      }
+    }
+
+    // Currency validation
+    if (cols.currency >= 0) {
+      const rawCurrency = cells[cols.currency].trim().toUpperCase()
+      const effectiveCurrency = rawCurrency || defaultCurrency
+      if (!effectiveCurrency) {
+        addError(
+          lineNumber,
+          headerLabel(header, cols.currency, 'Valuta'),
+          'Valuta mancante.',
+          'malformed',
+          cells[cols.currency],
+        )
+        continue
+      }
+      if (effectiveCurrency !== 'EUR') {
+        addError(
+          lineNumber,
+          headerLabel(header, cols.currency, 'Valuta'),
+          `Valuta "${effectiveCurrency}" non supportata (solo EUR).`,
+          'non_eur',
+          cells[cols.currency],
+        )
+        continue
+      }
+    }
+
+    // Date validation
+    const rawDateCell = cells[cols.date] ?? ''
+    const date = parseFormattedDate(rawDateCell, dateFormat)
+    if (!date) {
+      addError(
+        lineNumber,
+        headerLabel(header, cols.date, 'Data'),
+        `Data non valida per il formato ${dateFormat}.`,
+        'malformed',
+        rawDateCell,
+      )
+      continue
+    }
+
+    // Description validation
+    const label = (cells[cols.label] ?? '').trim()
+    if (!label || label.length > 500) {
+      addError(
+        lineNumber,
+        headerLabel(header, cols.label, 'Descrizione'),
+        !label ? 'Descrizione mancante.' : 'Descrizione superiore a 500 caratteri.',
+        'malformed',
+        label.slice(0, 80),
+      )
+      continue
+    }
+
+    // Fee validation
+    let fee = 0
+    if (cols.fee >= 0 && cells[cols.fee].trim()) {
+      fee = parseFormattedMoney(cells[cols.fee], numberFormat)
+      if (!Number.isSafeInteger(fee) || fee < 0) {
+        addError(
+          lineNumber,
+          headerLabel(header, cols.fee, 'Commissione'),
+          `Commissione non valida per il formato ${numberFormat}.`,
+          'malformed',
+          cells[cols.fee],
+        )
+        continue
+      }
+    }
+
+    // Amount / Debit / Credit validation
+    let baseCents = NaN
+    const rawAmount = cols.amount >= 0 ? cells[cols.amount].trim() : ''
+    if (cols.amount >= 0 && (rawAmount || !hasDebitOrCredit)) {
+      baseCents = parseFormattedMoney(rawAmount, numberFormat)
+      if (!Number.isSafeInteger(baseCents)) {
+        addError(
+          lineNumber,
+          headerLabel(header, cols.amount, 'Importo'),
+          `Importo non valido per il formato ${numberFormat}.`,
+          'malformed',
+          rawAmount,
+        )
+        continue
+      }
+    } else {
+      const rawDebit = cols.debit >= 0 ? cells[cols.debit].trim() : ''
+      const rawCredit = cols.credit >= 0 ? cells[cols.credit].trim() : ''
+      if (!rawDebit && !rawCredit) {
+        const colName = cols.debit >= 0
+          ? headerLabel(header, cols.debit, 'Addebito')
+          : headerLabel(header, cols.credit, 'Accredito')
+        addError(lineNumber, colName, 'Importo mancante (Addebito e Accredito vuoti).', 'malformed', '')
+        continue
+      }
+      let debitCents = 0
+      let creditCents = 0
+      if (rawDebit) {
+        debitCents = parseFormattedMoney(rawDebit, numberFormat)
+        if (!Number.isSafeInteger(debitCents)) {
+          addError(
+            lineNumber,
+            headerLabel(header, cols.debit, 'Addebito'),
+            `Addebito non valido per il formato ${numberFormat}.`,
+            'malformed',
+            rawDebit,
+          )
+          continue
+        }
+      }
+      if (rawCredit) {
+        creditCents = parseFormattedMoney(rawCredit, numberFormat)
+        if (!Number.isSafeInteger(creditCents)) {
+          addError(
+            lineNumber,
+            headerLabel(header, cols.credit, 'Accredito'),
+            `Accredito non valido per il formato ${numberFormat}.`,
+            'malformed',
+            rawCredit,
+          )
+          continue
+        }
+      }
+      baseCents = creditCents - Math.abs(debitCents)
+    }
+
+    const cents = baseCents - fee
+    if (!Number.isSafeInteger(cents)) {
+      addError(
+        lineNumber,
+        headerLabel(header, cols.amount >= 0 ? cols.amount : cols.debit, 'Importo'),
+        'Importo fuori intervallo.',
+        'malformed',
+        rawAmount,
+      )
+      continue
+    }
+
+    // Preserve exact SHA-256 duplicate detection hash logic
+    const typeVal = cols.type >= 0 ? (cells[cols.type] ?? '') : ''
+    const extId = cols.externalId >= 0 ? (cells[cols.externalId] ?? '') : ''
+    const fingerprint = JSON.stringify([rawDateCell, label, cents, typeVal])
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
-    const identity = row[idIndex] ? ['external', row[idIndex]] : ['content', fingerprint, occurrence]
+    const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
     const id = 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-    if (known.has(id)) { duplicates++; continue }
+    if (known.has(id)) {
+      duplicates++
+      continue
+    }
     known.add(id)
     movements.push({ id, account, date, label, cents, kind: cents < 0 ? 'expense' : 'income' })
   }
+
   movements.sort((a, b) => a.date.localeCompare(b.date))
-  return { movements, skipped, duplicates, rows: rows.length }
+  const netCents = movements.reduce((sum, m) => sum + m.cents, 0)
+  const dateRange = movements.length > 0
+    ? { from: movements[0].date, to: movements[movements.length - 1].date }
+    : null
+
+  return {
+    movements,
+    errors,
+    nonEurCount,
+    malformedCount,
+    skipped,
+    duplicates,
+    rows: dataRows.length,
+    netCents,
+    dateRange,
+  }
+}
+
+export async function prepareHistory(text: string, account: string, existing: Movement[]) {
+  return prepareHistoryWithOptions(text, account, existing)
+}
+
+export function applyImportBatch(
+  ledger: Ledger,
+  params: {
+    account: string
+    fileName: string
+    movements: Movement[]
+    profile: SavedImportProfile
+    batchId?: string
+    importedAt?: string
+  },
+): Ledger {
+  const batchId = params.batchId ?? crypto.randomUUID()
+  const importedAt = params.importedAt ?? new Date().toISOString()
+  const taggedMovements = params.movements.map(m => ({ ...m, importBatchId: batchId }))
+  const netCents = taggedMovements.reduce((sum, m) => sum + m.cents, 0)
+  const batch: ImportBatch = {
+    id: batchId,
+    importedAt,
+    account: params.account,
+    fileName: params.fileName,
+    rowCount: taggedMovements.length,
+    netCents,
+  }
+  return {
+    ...ledger,
+    movements: [...ledger.movements, ...taggedMovements],
+    importMappings: {
+      ...(ledger.importMappings ?? {}),
+      [params.account]: params.profile,
+    },
+    importBatches: [batch, ...(ledger.importBatches ?? [])],
+  }
+}
+
+export function rollbackImportBatch(ledger: Ledger, batchId: string): Ledger {
+  return {
+    ...ledger,
+    movements: ledger.movements.filter(m => m.importBatchId !== batchId),
+    importBatches: (ledger.importBatches ?? []).filter(b => b.id !== batchId),
+  }
 }
