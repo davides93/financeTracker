@@ -2,3 +2,21 @@
 .private-ledger form label { display: grid; gap: 5px; min-width: 0; }
 .private-ledger form input, .private-ledger form select { font: inherit; max-width: 100%; padding: 8px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329; }
 .private-ledger li { margin-block: 7px; overflow-wrap: anywhere; }
+.vault-stack { display: grid; gap: 16px; }
+.vault-alert { margin: 0 0 16px; padding: 12px 14px; border-radius: 9px; background: #fdf0ee; border: 1px solid #e6b5ad; color: #8c2d20; font-size: 13px; font-weight: 500; }
+.vault-status { margin: 0 0 16px; padding: 12px 14px; border-radius: 9px; background: #eef6ef; border: 1px solid #bfd7c3; color: #1d5c45; font-size: 13px; font-weight: 500; }
+.vault-warning { margin: 12px 0; padding: 11px 13px; border-radius: 8px; background: #fbf4e6; border: 1px solid #e6cfa1; color: #6e4e14; font-size: 12.5px; line-height: 1.45; }
+.vault-tip { margin: 10px 0 0; padding: 10px 13px; border-radius: 8px; background: #eef4ee; border: 1px solid #cfe0d0; color: #2b4c3d; font-size: 12.5px; line-height: 1.45; }
+.vault-recovery summary { cursor: pointer; font-weight: 600; color: #2b3530; list-style-position: inside; }
+.vault-recovery-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.vault-recovery-section h3, .vault-export-plain h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.vault-export-plain { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.vault-checkbox { display: flex !important; align-items: flex-start; gap: 8px; width: 100%; font-size: 13px; color: #36403a; cursor: pointer; }
+.vault-checkbox input { margin-top: 3px; flex: none; }
+.vault-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.vault-confirm-box { margin-top: 12px; padding: 13px 14px; border-radius: 9px; background: #fdf4f2; border: 1px solid #e7beb7; }
+.vault-confirm-box p { margin: 0; font-size: 13px; color: #5b261f; }
+.danger-button { height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid #b53f30; background: #c54837; color: white; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.danger-button:hover:not(:disabled) { background: #ab3b2c; }
+.danger-button:disabled { opacity: 0.5; cursor: not-allowed; }
+

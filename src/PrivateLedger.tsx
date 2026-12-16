@@ -3,17 +3,41 @@ import { prepareHistory } from './historyImport'
 import { LocalCopilot } from './LocalCopilot'
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
+import {
+  encryptedBackup,
+  hasVault,
+  MAX_BACKUP_BYTES,
+  MIN_PASSPHRASE_LENGTH,
+  resetVault,
+  unlockVault,
+  VaultError,
+} from './ledgerVault'
 import type { Ledger, Movement } from './ledgerVault'
+import { exportAccountsCsv, exportMovementsCsv, exportReadableJson } from './ledgerExport'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
+type PlainExportKind = 'movements-csv' | 'accounts-csv' | 'json'
+
 const money = (cents: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(cents / 100)
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 function cents(value: string) {
   const normalized = value.replace(',', '.')
   if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) throw new Error('Inserisci un importo con al massimo due decimali.')
   return Math.round(Number(normalized) * 100)
+}
+function downloadFile(filename: string, content: string, mimeType: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+const plainExportLabels: Record<PlainExportKind, string> = {
+  'movements-csv': 'CSV movimenti',
+  'accounts-csv': 'CSV conti',
+  json: 'JSON leggibile',
 }
 
 export function PrivateLedger({ page, vault, onUnlock, onLock }: {
@@ -26,7 +50,11 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof prepareHistory>>>()
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false)
+  const [confirmReset, setConfirmReset] = useState(false)
+  const [pendingPlainExport, setPendingPlainExport] = useState<PlainExportKind>()
   const ledger = vault?.ledger
+  const vaultExists = hasVault()
   const accountName = (id: string) => ledger?.accounts.find(a => a.id === id)?.name ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (ledger?.movements ?? []).filter(m => m.account === id).reduce((sum, m) => sum + m.cents, 0)
   const period = (ledger?.movements ?? []).filter(m => (!from || m.date >= from) && (!through || m.date <= through))
@@ -51,29 +79,157 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
       setNotice('Salvato nell’archivio privato.')
     })
   }
+  function executePlainExport(kind: PlainExportKind) {
+    if (!ledger) return
+    if (kind === 'movements-csv') {
+      downloadFile('finance-tracker-movimenti.csv', exportMovementsCsv(ledger), 'text/csv;charset=utf-8')
+      setNotice('CSV dei movimenti esportato in chiaro.')
+    } else if (kind === 'accounts-csv') {
+      downloadFile('finance-tracker-conti.csv', exportAccountsCsv(ledger), 'text/csv;charset=utf-8')
+      setNotice('CSV dei conti esportato in chiaro.')
+    } else {
+      downloadFile('finance-tracker-leggibile.json', exportReadableJson(ledger), 'application/json;charset=utf-8')
+      setNotice('JSON leggibile dell’archivio esportato in chiaro.')
+    }
+    setPendingPlainExport(undefined)
+  }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button>}</header>
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {!ledger ? <article className="panel investment-panel">
-      <h2>{hasVault() ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
-      <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
-      <form onSubmit={event => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const data = new FormData(form)
-        const password = String(data.get('password') ?? '')
-        const backup = data.get('backup')
-        form.reset()
-        void run(async () => {
-          try {
-            const file = backup instanceof File && backup.size ? backup : undefined
-            if (file && file.size > 10_000_000) throw new Error('Backup troppo grande.')
-            onUnlock(await unlockVault(password, file ? await file.text() : undefined))
-          }
-          catch { throw new Error('Impossibile aprire l’archivio. Controlla passphrase e disponibilità dello spazio del browser.') }
-        })
-      }}><label>Passphrase<input type="password" name="password" minLength={12} required autoComplete={hasVault() ? 'current-password' : 'new-password'} /></label>{!hasVault() && <label>Ripristina da copia cifrata (facoltativo)<input type="file" name="backup" accept=".json,application/json" /></label>}<button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button></form>
-    </article> : <>
+    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={() => { setPendingPlainExport(undefined); onLock() }}>Blocca archivio</button>}</header>
+    {error && <p className="vault-alert" role="alert">{error}</p>}{notice && <p className="vault-status" role="status">{notice}</p>}
+    {!ledger ? (
+      !vaultExists ? <div className="vault-stack">
+        <article className="panel investment-panel">
+          <h2>Crea archivio privato</h2>
+          <p>Scegli una passphrase di almeno {MIN_PASSPHRASE_LENGTH} caratteri e confermala per evitare errori di battitura. Puoi esportare una copia cifrata dal Profilo.</p>
+          <form onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            const data = new FormData(form)
+            const password = String(data.get('password') ?? '')
+            const confirmPassword = String(data.get('confirmPassword') ?? '')
+            void run(async () => {
+              if (password.length < MIN_PASSPHRASE_LENGTH) {
+                throw new VaultError('PASSPHRASE_TOO_SHORT', `La passphrase deve contenere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+              }
+              if (password !== confirmPassword) {
+                throw new VaultError('PASSPHRASE_MISMATCH', 'Le due passphrase non coincidono. Controlla e riprova.')
+              }
+              const unlocked = await unlockVault(password)
+              form.reset()
+              onUnlock(unlocked)
+            })
+          }}>
+            <label>Passphrase<input type="password" name="password" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
+            <label>Conferma passphrase<input type="password" name="confirmPassword" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
+            <button className="connect" disabled={busy}>Crea archivio</button>
+          </form>
+        </article>
+        <article className="panel investment-panel">
+          <h2>Ripristina da copia cifrata</h2>
+          <p>Hai già un file di backup cifrato? Caricalo qui con la sua passphrase originale.</p>
+          <form onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            const data = new FormData(form)
+            const password = String(data.get('password') ?? '')
+            const backup = data.get('backup')
+            void run(async () => {
+              if (!(backup instanceof File) || !backup.size) {
+                throw new VaultError('MALFORMED_BACKUP', 'Seleziona un file di backup cifrato (.json).')
+              }
+              if (backup.size > MAX_BACKUP_BYTES) {
+                throw new VaultError('BACKUP_TOO_LARGE', 'Il file di backup supera il limite di 10 MB.')
+              }
+              const unlocked = await unlockVault(password, await backup.text())
+              form.reset()
+              onUnlock(unlocked)
+            })
+          }}>
+            <label>Copia cifrata (.json)<input type="file" name="backup" accept=".json,application/json" required /></label>
+            <label>Passphrase del backup<input type="password" name="password" required autoComplete="current-password" /></label>
+            <button className="quiet-button" disabled={busy}>Ripristina archivio</button>
+          </form>
+        </article>
+      </div> : <div className="vault-stack">
+        <article className="panel investment-panel">
+          <h2>Sblocca archivio</h2>
+          <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
+          <form onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            const data = new FormData(form)
+            const password = String(data.get('password') ?? '')
+            void run(async () => {
+              const unlocked = await unlockVault(password)
+              form.reset()
+              onUnlock(unlocked)
+            })
+          }}>
+            <label>Passphrase<input type="password" name="password" required autoComplete="current-password" /></label>
+            <button className="connect" disabled={busy}>Sblocca</button>
+          </form>
+        </article>
+        <details className="panel investment-panel vault-recovery">
+          <summary>Recupero archivio locale (ripristino da backup o azzeramento)</summary>
+          <p className="vault-warning">Attenzione: le operazioni di recupero sovrascrivono o eliminano definitivamente l’archivio cifrato salvato su questo dispositivo.</p>
+          <div className="vault-recovery-section">
+            <h3>Sostituisci da copia cifrata</h3>
+            <p>Carica una copia cifrata valida per sostituire l’archivio locale bloccato.</p>
+            <form onSubmit={event => {
+              event.preventDefault()
+              const form = event.currentTarget
+              const data = new FormData(form)
+              const password = String(data.get('password') ?? '')
+              const backup = data.get('backup')
+              void run(async () => {
+                if (!confirmOverwrite) {
+                  throw new Error('Conferma la sovrascrittura dell’archivio locale prima di procedere.')
+                }
+                if (!(backup instanceof File) || !backup.size) {
+                  throw new VaultError('MALFORMED_BACKUP', 'Seleziona un file di backup cifrato (.json).')
+                }
+                if (backup.size > MAX_BACKUP_BYTES) {
+                  throw new VaultError('BACKUP_TOO_LARGE', 'Il file di backup supera il limite di 10 MB.')
+                }
+                const unlocked = await unlockVault(password, await backup.text(), { overwrite: true })
+                form.reset()
+                setConfirmOverwrite(false)
+                setConfirmReset(false)
+                onUnlock(unlocked)
+              })
+            }}>
+              <label>Copia cifrata (.json)<input type="file" name="backup" accept=".json,application/json" required /></label>
+              <label>Passphrase del backup<input type="password" name="password" required autoComplete="current-password" /></label>
+              <label className="vault-checkbox">
+                <input type="checkbox" checked={confirmOverwrite} onChange={e => setConfirmOverwrite(e.target.checked)} />
+                <span>Confermo di voler sovrascrivere definitivamente l’archivio locale attuale.</span>
+              </label>
+              <button className="danger-button" disabled={busy || !confirmOverwrite}>Sostituisci e ripristina</button>
+            </form>
+          </div>
+          <div className="vault-recovery-section">
+            <h3>Azzera archivio locale</h3>
+            <p>Se hai dimenticato la passphrase e non hai una copia cifrata, puoi eliminare l’archivio locale e ripartire da zero.</p>
+            {!confirmReset ? (
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setConfirmReset(true)}>Azzera archivio locale</button>
+            ) : (
+              <div className="vault-confirm-box">
+                <p><strong>Conferma eliminazione definitiva:</strong> tutti i dati cifrati presenti su questo dispositivo saranno rimossi in modo irreversibile.</p>
+                <div className="vault-actions">
+                  <button type="button" className="danger-button" disabled={busy} onClick={() => void run(async () => {
+                    await resetVault()
+                    setConfirmReset(false)
+                    setConfirmOverwrite(false)
+                    setNotice('Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.')
+                  })}>Conferma azzeramento definitivo</button>
+                  <button type="button" className="quiet-button" disabled={busy} onClick={() => setConfirmReset(false)}>Annulla</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </details>
+      </div>
+    ) : <>
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{money(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
@@ -174,18 +330,60 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
           ...(page !== 'Conti' && { periodo: { dal: from || null, al: through || null, numeroMovimenti: period.length, uscite: money(periodExpenses) }, movimentiRecenti: [...period].sort((a,b) => b.date.localeCompare(a.date)).slice(0, 12).map(m => ({ data: m.date, descrizione: m.label, conto: accountName(m.account), importo: money(m.cents), tipo: m.kind })) }),
         })} />}
-      {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
-        <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
-        <button className="quiet-button" disabled={busy} onClick={() => {
-          const backup = encryptedBackup()
-          if (!backup) return
-          const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }))
-          const link = document.createElement('a')
-          link.href = url
-          link.download = 'finance-tracker-cifrato.json'
-          link.click()
-          setTimeout(() => URL.revokeObjectURL(url), 1000)
-        }}>Esporta copia cifrata</button></article>}
+      {page === 'Profilo' && <div className="vault-stack">
+        <article className="panel investment-panel">
+          <h2>Backup ed esportazione</h2>
+          <p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
+          <p>Per ripristinare la copia cifrata servono il file e la stessa passphrase.</p>
+          <div className="vault-actions">
+            <button type="button" className="connect" disabled={busy} onClick={() => {
+              const backup = encryptedBackup()
+              if (!backup) return
+              downloadFile('finance-tracker-cifrato.json', backup, 'application/json')
+              setNotice('Copia cifrata esportata.')
+            }}>Esporta copia cifrata</button>
+          </div>
+          <div className="vault-export-plain">
+            <h3>Esportazione leggibile (non cifrata)</h3>
+            <p className="vault-warning">Attenzione: i file CSV e JSON leggibili non sono cifrati. Chiunque abbia accesso al file potrà leggere conti, saldi e movimenti in chiaro.</p>
+            <div className="vault-actions">
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport('movements-csv')}>Esporta CSV movimenti</button>
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport('accounts-csv')}>Esporta CSV conti</button>
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport('json')}>Esporta JSON</button>
+            </div>
+            {pendingPlainExport && <div className="vault-confirm-box">
+              <p><strong>Conferma esportazione in chiaro:</strong> stai per scaricare un file <strong>non cifrato</strong> ({plainExportLabels[pendingPlainExport]}) sul tuo dispositivo.</p>
+              <div className="vault-actions">
+                <button type="button" className="danger-button" disabled={busy} onClick={() => executePlainExport(pendingPlainExport)}>Conferma download non cifrato</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport(undefined)}>Annulla</button>
+              </div>
+            </div>}
+          </div>
+        </article>
+        <article className="panel investment-panel">
+          <h2>Cambia passphrase</h2>
+          <p className="vault-tip">Consiglio: esporta prima una copia cifrata di sicurezza qui sopra nel caso tu voglia tornare alla versione precedente.</p>
+          <form onSubmit={event => {
+            event.preventDefault()
+            if (!vault) return
+            const form = event.currentTarget
+            const data = new FormData(form)
+            const currentPassword = String(data.get('currentPassword') ?? '')
+            const nextPassword = String(data.get('nextPassword') ?? '')
+            const confirmNextPassword = String(data.get('confirmNextPassword') ?? '')
+            void run(async () => {
+              await vault.changePassphrase(currentPassword, nextPassword, confirmNextPassword)
+              form.reset()
+              setNotice('Passphrase aggiornata e archivio ricifrato. Usa la nuova passphrase al prossimo accesso.')
+            })
+          }}>
+            <label>Passphrase attuale<input type="password" name="currentPassword" required autoComplete="current-password" /></label>
+            <label>Nuova passphrase<input type="password" name="nextPassword" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
+            <label>Conferma nuova passphrase<input type="password" name="confirmNextPassword" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
+            <button className="connect" disabled={busy}>Aggiorna passphrase</button>
+          </form>
+        </article>
+      </div>}
     </>}
   </div>
 }
