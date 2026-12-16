@@ -1,11 +1,11 @@
 import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
 import { useRef, useState } from 'react'
+import { formatEur } from './formatters'
 import { parsePortfolioReport } from './portfolioReport'
 import type { Report } from './portfolioReport'
 import './Portfolio.css'
 
-const eur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
 const percent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2 })
 const date = (iso: string) => iso.split('-').reverse().join('/')
 const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut', esempio: 'Esempio', avverso: 'Avverso', favorevole: 'Favorevole', invariato: 'Rendimento zero' }
@@ -83,7 +83,7 @@ export function Portfolio({ showForecast, report, save }: {
         <button className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
       </form>
       {preview?.directa_history && <div>
-        <p>Anteprima · Directa {eur.format(preview.config.accounts.directa.initial_eur)} al {date(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
+        <p>Anteprima · Directa {formatEur(preview.config.accounts.directa.initial_eur)} al {date(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
         <button className="connect" disabled={busy} onClick={() => {
           const payload = { ...preview, config: { ...preview.config, currency: 'EUR' } }
           void importReport(async () => JSON.stringify(payload))
@@ -95,29 +95,29 @@ export function Portfolio({ showForecast, report, save }: {
     {!report && <p>Nessun rapporto nell’archivio. Caricalo da Portafoglio.</p>}
     {report && <>
       {!showForecast && <>
-        <article className="panel investment-panel"><h2>Patrimonio complessivo</h2><strong className="investment-total">{eur.format(initial)}</strong><p>Somma delle ultime valorizzazioni disponibili, con date diverse.</p></article>
+        <article className="panel investment-panel"><h2>Patrimonio complessivo</h2><strong className="investment-total">{formatEur(initial)}</strong><p>Somma delle ultime valorizzazioni disponibili, con date diverse.</p></article>
         <div className="investment-accounts">{accounts.map(([key, account]) => <article className="panel investment-panel" key={key}>
-          <h2>{labels[key] ?? key}</h2><strong className="investment-total">{eur.format(account.initial_eur)}</strong>
+          <h2>{labels[key] ?? key}</h2><strong className="investment-total">{formatEur(account.initial_eur)}</strong>
           <p>{key === 'revolut' ? 'Stima' : 'Valorizzazione'} al {date(account.as_of)}</p>
-          <p>PAC di {eur.format(account.monthly_eur ?? account.weekly_eur ?? 0)} {account.monthly_eur !== undefined ? 'al mese' : 'alla settimana'}</p>
+          <p>PAC di {formatEur(account.monthly_eur ?? account.weekly_eur ?? 0)} {account.monthly_eur !== undefined ? 'al mese' : 'alla settimana'}</p>
         </article>)}</div>
         {report.directa_history && <details className="panel investment-panel">
           <summary>Storico Directa · {report.directa_history.movements.length} movimenti</summary>
           <p>Valorizzazioni dal {date(report.directa_history.from)} al {date(report.directa_history.through)}.</p>
-          <ul>{report.directa_history.movements.map((m, index) => <li key={index}>{date(m.date)} · {m.description} · {eur.format(m.amount)}</li>)}</ul>
+          <ul>{report.directa_history.movements.map((m, index) => <li key={index}>{date(m.date)} · {m.description} · {formatEur(m.amount)}</li>)}</ul>
         </details>}
-        {report.audit.snapshot_cash_difference_eur !== null && report.audit.snapshot_cash_difference_eur !== 0 && <p>Da riconciliare: {eur.format(report.audit.snapshot_cash_difference_eur)} di differenza di liquidità tra PDF e CSV Directa.</p>}
+        {report.audit.snapshot_cash_difference_eur !== null && report.audit.snapshot_cash_difference_eur !== 0 && <p>Da riconciliare: {formatEur(report.audit.snapshot_cash_difference_eur)} di differenza di liquidità tra PDF e CSV Directa.</p>}
     </>}
       {scenario && <article className="panel investment-panel">
         <div className="panel-heading"><div><h2>Scenari a cinque anni</h2><p>Ipotesi di rendimento con i PAC configurati</p></div>
           <label>Scenario <select aria-label="Scenario" value={scenarioKey} onChange={event => setSelected(event.target.value)}>{Object.keys(report.results).map(key => <option key={key} value={key}>{labels[key] ?? key}</option>)}</select></label>
         </div>
-        <strong className="investment-total">{eur.format(scenario.final.total_eur)}</strong><p>Valore ipotetico al {date(scenario.final.date)} · {Object.entries(scenario.rates).map(([key, rate]) => `${labels[key] ?? key} ${percent.format(rate)} annuo`).join(' · ')}</p>
+        <strong className="investment-total">{formatEur(scenario.final.total_eur)}</strong><p>Valore ipotetico al {date(scenario.final.date)} · {Object.entries(scenario.rates).map(([key, rate]) => `${labels[key] ?? key} ${percent.format(rate)} annuo`).join(' · ')}</p>
         <svg viewBox="0 0 600 200" role="img" aria-label="Andamento dello scenario e del capitale con rendimento zero">
           <polyline points={line('capital_without_returns_eur')} fill="none" stroke="#737b89" strokeWidth="2" strokeDasharray="6 4" />
           <polyline points={line('total_eur')} fill="none" stroke="#157463" strokeWidth="3" />
         </svg>
-        <p>Linea tratteggiata · Capitale iniziale e versamenti senza rendimento ({eur.format(scenario.final.capital_without_returns_eur)})</p>
+        <p>Linea tratteggiata · Capitale iniziale e versamenti senza rendimento ({formatEur(scenario.final.capital_without_returns_eur)})</p>
         <p>Scenari deterministici prima delle imposte personali. Il modello AI rimane in sperimentazione.</p>
       </article>}
       <LocalCopilot context={JSON.stringify({

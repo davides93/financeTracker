@@ -1,3 +1,5 @@
+import { isValidIsoDate } from './formatters.ts'
+
 type Account = { initial_eur: number; as_of: string; monthly_eur?: number; weekly_eur?: number }
 type Point = { total_eur: number; date: string; capital_without_returns_eur: number }
 type Scenario = { final: Point; path: Point[]; rates: Record<string, number> }
@@ -13,9 +15,7 @@ function number(value: unknown) {
   return value
 }
 function date(value: unknown) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Data del rapporto non valida.')
-  const timestamp = new Date(value)
-  if (!Number.isFinite(+timestamp) || timestamp.toISOString().slice(0, 10) !== value) throw new Error('Data del rapporto non valida.')
+  if (!isValidIsoDate(value)) throw new Error('Data del rapporto non valida.')
   return value
 }
 function entries(value: unknown, max: number) {

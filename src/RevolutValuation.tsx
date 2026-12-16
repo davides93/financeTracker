@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
+import { formatEur } from './formatters'
 import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
 import type { Valuation } from './revolutPricing'
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
-const eur = (n: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(n)
 export function RevolutValuation({ snapshot, report, saved, save }: {
   snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
   save: (report: Report, saved: SavedValuation) => Promise<void>
@@ -36,9 +36,9 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
     {error && <p role="alert">{error}</p>}
     {preview && <>
       <h3>Anteprima · {preview.value.as_of}</h3>
-      <p>Copertura {preview.value.rows.length}/{preview.snapshot.positions.filter(p => p.open).length} posizioni · cassa {eur(preview.value.cash_eur)} · {preview.value.blockers.length ? 'Subtotale coperto' : 'Totale'} {eur(preview.value.total_eur)}</p>
-      <p>Stima attuale: {eur(preview.report.config.accounts.revolut?.initial_eur ?? 0)}. Confermando, gli scenari ripartono dalla data delle quotazioni per cinque anni, con i PAC e tassi del rapporto. Gli altri conti mantengono le ultime valorizzazioni disponibili.</p>
-      <ul>{preview.value.rows.map(row => <li key={`${row.broker_ticker}:${row.currency}`}>{row.broker_ticker} → {row.isin} · {row.ticker} / {row.market} · {row.quantity} × {eur(row.price)} = {eur(row.value_eur)} · <a href={row.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
+      <p>Copertura {preview.value.rows.length}/{preview.snapshot.positions.filter(p => p.open).length} posizioni · cassa {formatEur(preview.value.cash_eur)} · {preview.value.blockers.length ? 'Subtotale coperto' : 'Totale'} {formatEur(preview.value.total_eur)}</p>
+      <p>Stima attuale: {formatEur(preview.report.config.accounts.revolut?.initial_eur ?? 0)}. Confermando, gli scenari ripartono dalla data delle quotazioni per cinque anni, con i PAC e tassi del rapporto. Gli altri conti mantengono le ultime valorizzazioni disponibili.</p>
+      <ul>{preview.value.rows.map(row => <li key={`${row.broker_ticker}:${row.currency}`}>{row.broker_ticker} → {row.isin} · {row.ticker} / {row.market} · {row.quantity} × {formatEur(row.price)} = {formatEur(row.value_eur)} · <a href={row.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
       {preview.value.missing.length > 0 && <p>Mancanti: {preview.value.missing.join(', ')}</p>}
       <ul>{preview.value.blockers.map((b, i) => <li key={i}>{b}</li>)}</ul>
       {stale && <p role="alert">Storico o rapporto cambiato: genera una nuova anteprima.</p>}
@@ -57,9 +57,9 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
       }}>Conferma valorizzazione e ricalcola scenari</button>
       <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
     </>}
-    {saved && <details><summary>Ultima valorizzazione confermata · {saved.value.as_of} · {eur(saved.value.total_eur)}</summary>
-      <p>Confermata il {saved.confirmedAt}. Stima precedente conservata: {eur(saved.previousReport.config.accounts.revolut.initial_eur)}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
-      <ul>{saved.value.rows.map(r => <li key={`${r.broker_ticker}:${r.currency}`}>{r.isin} · {r.market} · {r.quantity} quote · {eur(r.price)} · <a href={r.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
+    {saved && <details><summary>Ultima valorizzazione confermata · {saved.value.as_of} · {formatEur(saved.value.total_eur)}</summary>
+      <p>Confermata il {saved.confirmedAt}. Stima precedente conservata: {formatEur(saved.previousReport.config.accounts.revolut.initial_eur)}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
+      <ul>{saved.value.rows.map(r => <li key={`${r.broker_ticker}:${r.currency}`}>{r.isin} · {r.market} · {r.quantity} quote · {formatEur(r.price)} · <a href={r.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
     </details>}
   </article>
 }
