@@ -1,7 +1,7 @@
 import { nativeStorage } from './vaultStorage'
 import { useState } from 'react'
 
-export function LocalCopilot({ context }: { context: string }) {
+export function LocalCopilot({ context }: { context: string | (() => string) }) {
   const [messages, setMessages] = useState<{ question: string; answer: string }[]>([])
   const [busy, setBusy] = useState(false)
   return <article className="panel investment-panel">
@@ -18,10 +18,11 @@ export function LocalCopilot({ context }: { context: string }) {
       form.reset()
       let answer: string
       try {
+        const resolvedContext = typeof context === 'function' ? context() : context
         const response = await fetch('/api/local-copilot', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question, context: context.slice(0, 5000) }),
+          body: JSON.stringify({ question, context: resolvedContext.slice(0, 5000) }),
         })
         const result = await response.json()
         answer = response.ok && result.status === 'ok' && typeof result.answer === 'string'

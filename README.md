@@ -133,8 +133,11 @@ per segreti; `.gitignore` non rileva dati inseriti dentro un sorgente.
 
 La Action [CI](https://github.com/davides93/financeTracker/actions/workflows/ci.yml) viene eseguita a ogni push e
 pull request, anche sui branch diversi da `main`, ed è avviabile manualmente.
-Esegue build frontend, lint, test JavaScript e Python e Gitleaks su tutta la
-cronologia Git disponibile. La build dei pacchetti Tauri non è inclusa.
+Esegue build frontend, lint, test JavaScript e Python, controlli Rust/Tauri su
+Linux (`cargo fmt --check`, `cargo clippy` e test unitari del vault in
+`src-tauri`) e Gitleaks su tutta la cronologia Git disponibile. La generazione
+e la firma dei pacchetti installabili Tauri per le singole piattaforme non sono
+incluse.
 Le dipendenze dei test Python sono separate dai modelli di ricerca e usano
 PyTorch su CPU; i test non richiedono dati personali o pesi scaricati.
 

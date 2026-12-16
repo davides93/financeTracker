@@ -1,4 +1,5 @@
 """Build a portfolio preview from a Directa CSV streamed over stdin."""
+
 import json
 import sys
 from pathlib import Path
@@ -25,14 +26,20 @@ def main():
     if len(snapshots) != 1:
         raise ValueError("Provide exactly one local holdings snapshot in data/directa")
     snapshot = json.loads(snapshots[0].read_text())
-    config["start_date"] = max(config["start_date"], imported["latest_confirmed"]["date"], revolut["as_of"])
+    config["start_date"] = max(
+        config["start_date"], imported["latest_confirmed"]["date"], revolut["as_of"]
+    )
     bundle = refresh(config, imported, revolut, snapshot)
     bundle["directa_history"] = {
         "valuations": len(imported["valuations"]),
         "from": imported["valuations"][0]["date"],
         "through": imported["latest_confirmed"]["date"],
         "movements": [
-            {"date": m["date"], "description": m["description"], "amount": float(m["value_eur"])}
+            {
+                "date": m["date"],
+                "description": m["description"],
+                "amount": float(m["value_eur"]),
+            }
             for m in imported["movements"]
         ],
     }
