@@ -4,6 +4,7 @@ import { useState } from 'react'
 import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
+import { VaultGate } from './VaultGate'
 import type { unlockVault } from './ledgerVault'
 
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check'
@@ -30,30 +31,49 @@ const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'walle
 function App() {
   const [activeNav, setActiveNav] = useState('Portafoglio')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
+  const locked = !vault
   return <main className="app-shell">
     <aside className="sidebar">
-      <button className="brand" onClick={() => setActiveNav('Panoramica')} aria-label="Vai alla panoramica"><span className="brand-mark" />Orizzonte</button>
-      <nav aria-label="Navigazione principale">{navItems.map(([label, icon]) => <button key={label} onClick={() => setActiveNav(label)} className={activeNav === label ? 'nav-item active' : 'nav-item'}><Icon name={icon} />{label}</button>)}</nav>
-      <button className="profile" onClick={() => setActiveNav('Profilo')}><Icon name="lock" /><span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span></button>
+      <button className="brand" disabled={locked} onClick={() => setActiveNav('Panoramica')} aria-label="Vai alla panoramica"><span className="brand-mark" />Orizzonte</button>
+      <nav aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'}>
+        {navItems.map(([label, icon]) => (
+          <button
+            key={label}
+            disabled={locked}
+            onClick={() => setActiveNav(label)}
+            className={!locked && activeNav === label ? 'nav-item active' : 'nav-item'}
+          >
+            <Icon name={icon} />
+            <span className="nav-label">{label}</span>
+            {locked && <span className="nav-lock" aria-hidden="true"><Icon name="lock" size={14} /></span>}
+          </button>
+        ))}
+      </nav>
+      <div className="sidebar-footer">
+        {locked && <p className="sidebar-lock-note">Sblocca l’archivio per navigare</p>}
+        <button className="profile" disabled={locked} onClick={() => setActiveNav('Profilo')}><Icon name="lock" /><span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span></button>
+      </div>
     </aside>
-    <section className="workspace">{vault && (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-      ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
-          const ledger = { ...vault.ledger, portfolio: report }
-          await vault.save(ledger, vault.ledger)
-          setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-        }} />
-        {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-          const ledger = { ...vault.ledger, revolutInvestments }
-          await vault.save(ledger, vault.ledger)
-          setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-        }} />}
-        {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-          const ledger = { ...vault.ledger, portfolio, revolutValuation }
-          await vault.save(ledger, vault.ledger)
-          setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-        }} />}
-      </>
-      : <PrivateLedger key={activeNav} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
+    <section className="workspace">{!vault
+      ? <VaultGate onUnlock={setVault} />
+      : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
+        ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
+            const ledger = { ...vault.ledger, portfolio: report }
+            await vault.save(ledger, vault.ledger)
+            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+          }} />
+          {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
+            const ledger = { ...vault.ledger, revolutInvestments }
+            await vault.save(ledger, vault.ledger)
+            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+          }} />}
+          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
+            const ledger = { ...vault.ledger, portfolio, revolutValuation }
+            await vault.save(ledger, vault.ledger)
+            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+          }} />}
+        </>
+        : <PrivateLedger key={activeNav} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
     </section>
   </main>
 }

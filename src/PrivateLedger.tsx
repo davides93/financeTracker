@@ -3,8 +3,8 @@ import { prepareHistory } from './historyImport'
 import { LocalCopilot } from './LocalCopilot'
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
-import type { Ledger, Movement } from './ledgerVault'
+import { encryptedBackup } from './ledgerVault'
+import type { Ledger, Movement, unlockVault } from './ledgerVault'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
@@ -17,7 +17,7 @@ function cents(value: string) {
 }
 
 export function PrivateLedger({ page, vault, onUnlock, onLock }: {
-  page: string; vault?: Vault; onUnlock: (vault: Vault) => void; onLock: () => void
+  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
@@ -26,10 +26,10 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof prepareHistory>>>()
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
-  const ledger = vault?.ledger
-  const accountName = (id: string) => ledger?.accounts.find(a => a.id === id)?.name ?? 'Conto'
-  const balance = (id: string, opening: number) => opening + (ledger?.movements ?? []).filter(m => m.account === id).reduce((sum, m) => sum + m.cents, 0)
-  const period = (ledger?.movements ?? []).filter(m => (!from || m.date >= from) && (!through || m.date <= through))
+  const ledger = vault.ledger
+  const accountName = (id: string) => ledger.accounts.find(a => a.id === id)?.name ?? 'Conto'
+  const balance = (id: string, opening: number) => opening + ledger.movements.filter(m => m.account === id).reduce((sum, m) => sum + m.cents, 0)
+  const period = ledger.movements.filter(m => (!from || m.date >= from) && (!through || m.date <= through))
   const periodExpenses = period.filter(m => m.kind === 'expense').reduce((sum, m) => sum - m.cents, 0)
   async function run(action: () => Promise<void>) {
     if (locked.current) return
@@ -40,7 +40,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
   }
   function submit(event: FormEvent<HTMLFormElement>, update: (data: FormData, current: Ledger) => Ledger) {
     event.preventDefault()
-    if (!vault) return
     const form = event.currentTarget
     const data = new FormData(form)
     void run(async () => {
@@ -52,28 +51,8 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
     })
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button>}</header>
+    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button></header>
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {!ledger ? <article className="panel investment-panel">
-      <h2>{hasVault() ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
-      <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
-      <form onSubmit={event => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const data = new FormData(form)
-        const password = String(data.get('password') ?? '')
-        const backup = data.get('backup')
-        form.reset()
-        void run(async () => {
-          try {
-            const file = backup instanceof File && backup.size ? backup : undefined
-            if (file && file.size > 10_000_000) throw new Error('Backup troppo grande.')
-            onUnlock(await unlockVault(password, file ? await file.text() : undefined))
-          }
-          catch { throw new Error('Impossibile aprire l’archivio. Controlla passphrase e disponibilità dello spazio del browser.') }
-        })
-      }}><label>Passphrase<input type="password" name="password" minLength={12} required autoComplete={hasVault() ? 'current-password' : 'new-password'} /></label>{!hasVault() && <label>Ripristina da copia cifrata (facoltativo)<input type="file" name="backup" accept=".json,application/json" /></label>}<button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button></form>
-    </article> : <>
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{money(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
@@ -186,6 +165,5 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           link.click()
           setTimeout(() => URL.revokeObjectURL(url), 1000)
         }}>Esporta copia cifrata</button></article>}
-    </>}
   </div>
 }
