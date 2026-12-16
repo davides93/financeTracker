@@ -1,13 +1,13 @@
 import { RevolutValuation } from './RevolutValuation'
 import { RevolutInvestments } from './RevolutInvestments'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
 import type { unlockVault } from './ledgerVault'
 
-type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check'
+type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
 
 const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
   const paths: Record<IconName, React.ReactNode> = {
@@ -22,42 +22,137 @@ const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
     lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2" /></>,
     repeat: <><path d="m17 1 4 4-4 4" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><path d="m7 23-4-4 4-4" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></>,
     check: <path d="m5 12 4 4L19 6" />,
+    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
   }
   return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
 
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
+const MOBILE_QUERY = '(max-width: 760px)'
 
 function App() {
-  const [activeNav, setActiveNav] = useState('Portafoglio')
+  const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
   const locked = !vault
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(MOBILE_QUERY).matches
+      : false
+  )
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mediaQuery = window.matchMedia(MOBILE_QUERY)
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsMobile(event.matches)
+      if (!event.matches) setMenuOpen(false)
+    }
+    mediaQuery.addEventListener('change', onChange)
+    return () => mediaQuery.removeEventListener('change', onChange)
+  }, [])
+
+  useEffect(() => {
+    if (!isMobile || !menuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setMenuOpen(false)
+      menuButtonRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [isMobile, menuOpen])
+
+  function selectNav(target: string, moveFocusToWorkspace = false) {
+    if (locked) return
+    setActiveNav(target)
+    if (isMobile) {
+      setMenuOpen(false)
+      if (moveFocusToWorkspace) {
+        requestAnimationFrame(() => workspaceRef.current?.focus())
+      }
+    }
+  }
+
+  const brandButton = (
+    <button type="button" className="brand" disabled={locked} onClick={() => selectNav('Panoramica')} aria-label="Vai alla panoramica">
+      <span className="brand-mark" />Orizzonte
+    </button>
+  )
+
+  const profileButton = (
+    <button
+      type="button"
+      disabled={locked}
+      className={!locked && activeNav === 'Profilo' ? 'profile active' : 'profile'}
+      aria-current={!locked && activeNav === 'Profilo' ? 'page' : undefined}
+      onClick={() => selectNav('Profilo')}
+    >
+      <Icon name="lock" />
+      <span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
+    </button>
+  )
+
+  const navDrawer = (
+    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !menuOpen}>
+      {navItems.map(([label, icon]) => (
+        <button
+          key={label}
+          type="button"
+          disabled={locked}
+          onClick={() => selectNav(label, true)}
+          className={!locked && activeNav === label ? 'nav-item active' : 'nav-item'}
+          aria-current={!locked && activeNav === label ? 'page' : undefined}
+        >
+          <Icon name={icon} />
+          <span className="nav-label">{label}</span>
+          {locked && <span className="nav-lock" aria-hidden="true"><Icon name="lock" size={14} /></span>}
+        </button>
+      ))}
+    </nav>
+  )
+
   return <main className="app-shell">
     <aside className="sidebar">
-      <button className="brand" disabled={locked} onClick={() => setActiveNav('Panoramica')} aria-label="Vai alla panoramica"><span className="brand-mark" />Orizzonte</button>
-      <nav aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'}>
-        {navItems.map(([label, icon]) => (
-          <button
-            key={label}
-            disabled={locked}
-            onClick={() => setActiveNav(label)}
-            className={!locked && activeNav === label ? 'nav-item active' : 'nav-item'}
-          >
-            <Icon name={icon} />
-            <span className="nav-label">{label}</span>
-            {locked && <span className="nav-lock" aria-hidden="true"><Icon name="lock" size={14} /></span>}
-          </button>
-        ))}
-      </nav>
-      <div className="sidebar-footer">
-        {locked && <p className="sidebar-lock-note">Sblocca l’archivio per navigare</p>}
-        <button className="profile" disabled={locked} onClick={() => setActiveNav('Profilo')}><Icon name="lock" /><span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span></button>
-      </div>
+      {isMobile ? (
+        <>
+          <div className="sidebar-bar">
+            {brandButton}
+            <div className="sidebar-actions">
+              {profileButton}
+              <button
+                ref={menuButtonRef}
+                type="button"
+                className="menu-toggle"
+                aria-expanded={menuOpen}
+                aria-controls="primary-nav"
+                onClick={() => setMenuOpen(open => !open)}
+              >
+                <Icon name={menuOpen ? 'close' : 'menu'} size={16} />
+                <span>Menu</span>
+              </button>
+            </div>
+          </div>
+          {navDrawer}
+        </>
+      ) : (
+        <>
+          {brandButton}
+          {navDrawer}
+          <div className="sidebar-footer">
+            {locked && <p className="sidebar-lock-note">Sblocca l’archivio per navigare</p>}
+            {profileButton}
+          </div>
+        </>
+      )}
     </aside>
-    <section className="workspace">{!vault
+    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
+        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
             const ledger = { ...vault.ledger, portfolio: report }
             await vault.save(ledger, vault.ledger)
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -73,7 +168,7 @@ function App() {
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
         </>
-        : <PrivateLedger key={activeNav} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
+        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
     </section>
   </main>
 }

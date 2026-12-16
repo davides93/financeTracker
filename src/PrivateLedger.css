@@ -1,7 +1,10 @@
-.private-ledger form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
-.private-ledger form label { display: grid; gap: 5px; min-width: 0; }
-.private-ledger form input, .private-ledger form select { font: inherit; max-width: 100%; padding: 8px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329; }
+.private-ledger form { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; margin: 16px 0; }
+.private-ledger form > label { display: grid; gap: 5px; min-width: 0; }
+.private-ledger form > label input, .private-ledger form > label select { font: inherit; max-width: 100%; padding: 8px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329; }
 .private-ledger li { margin-block: 7px; overflow-wrap: anywhere; }
+.private-ledger .history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.private-ledger .history-filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.private-ledger .history-filters input { font: inherit; padding: 4px 6px; border: 1px solid #cbd4d9; border-radius: 6px; background: white; color: #192329; }
 
 .vault-gate { max-width: 860px; }
 .vault-gate-header { margin-bottom: 24px; }
@@ -58,7 +61,129 @@
 .vault-reset-link:hover:not(:disabled) { color: #be123c; }
 .vault-reset-link:disabled { opacity: 0.45; cursor: not-allowed; }
 
+.net-worth-card { padding: 24px; }
+.net-worth-header .net-worth-label { margin: 0; font: 500 14px/1.2 'DM Sans', sans-serif; color: var(--muted); letter-spacing: 0; }
+.net-worth-total { display: block; margin-top: 6px; font: 500 clamp(30px, 4.5vw, 44px)/1.08 'DM Serif Display', Georgia, serif; font-variant-numeric: tabular-nums; letter-spacing: -0.9px; color: var(--ink); }
+.net-worth-header .net-worth-subtitle { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+
+.net-worth-bar { height: 10px; width: 100%; border-radius: 999px; overflow: hidden; display: flex; gap: 2px; margin-top: 20px; background: #edeae2; }
+.net-worth-segment { height: 100%; min-width: 4px; transition: width 0.25s ease; }
+.net-worth-segment-bank { background: #1e3a2f; }
+.net-worth-segment-investments { background: #7aa38a; }
+.net-worth-segment-shared { background: #d9c5a0; }
+
+.net-worth-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.net-worth-pillar { min-width: 0; }
+.net-worth-pillar:not(:last-child) { padding-right: 20px; }
+.net-worth-pillar + .net-worth-pillar { border-left: 1px solid var(--line); padding-left: 20px; }
+.net-worth-pillar h3 { margin: 0; font: 500 13px/1.2 'DM Sans', sans-serif; color: var(--muted); }
+.net-worth-pillar-value { display: block; margin-top: 4px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.net-worth-pillar .net-worth-pillar-detail { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+
+.csv-wizard { display: grid; gap: 16px; }
+.csv-wizard-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.csv-wizard-header p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+
+.csv-steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.csv-steps li button {
+  width: 100%; display: flex; align-items: center; gap: 9px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 9px; background: #f8f7f2;
+  color: var(--muted); font: 600 13px/1.2 inherit; cursor: pointer; text-align: left;
+}
+.csv-steps li button:disabled { opacity: 0.55; cursor: not-allowed; }
+.csv-steps li button span {
+  width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: #e4e6e1; color: var(--ink); font-size: 12px; flex: none;
+}
+.csv-steps li.active button { border-color: var(--green); background: #edf5ef; color: var(--ink); }
+.csv-steps li.active button span { background: var(--green); color: white; }
+.csv-steps li.done button { border-color: #b7d2be; background: #f4f9f5; color: var(--green); }
+.csv-steps li.done button span { background: #cfe3d4; color: var(--green); }
+
+.csv-step-body { display: grid; gap: 14px; }
+.csv-step-body h3 { margin: 4px 0 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.csv-controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.csv-controls-grid label { display: grid; gap: 5px; font-size: 12px; font-weight: 600; color: #3d4640; }
+.csv-controls-grid input, .csv-controls-grid select, .csv-search input {
+  font: inherit; font-weight: 400; width: 100%; box-sizing: border-box;
+  padding: 8px 10px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329;
+}
+
+.csv-checkboxes { display: grid; gap: 8px; }
+.csv-checkbox { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink); cursor: pointer; }
+.csv-checkbox input { width: auto; margin: 0; }
+
+.csv-info-banner {
+  margin: 0; padding: 10px 12px; border-radius: 8px;
+  background: #eef5ef; border: 1px solid #c9decb; color: #244b39; font-size: 13px;
+}
+.csv-alert {
+  margin: 0; padding: 10px 12px; border-radius: 8px;
+  background: #fdf0ee; border: 1px solid #ebc0b9; color: #8c2d20; font-size: 13px; font-weight: 500;
+}
+.csv-helper { margin: 0; font-size: 13px; color: var(--muted); }
+.csv-helper-error { margin: 0; font-size: 13px; color: #9c3426; font-weight: 600; }
+.csv-footnote { margin: 0; font-size: 12px; color: var(--muted); }
+
+.csv-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
+
+.csv-table-scroll { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: white; }
+.csv-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.csv-table th, .csv-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.csv-table th { background: #f6f5ef; color: #545c56; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
+.csv-table tr:last-child td { border-bottom: 0; }
+.csv-table th.num, .csv-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.csv-row-header td { background: #eaf4ec; font-weight: 600; color: var(--green); }
+.csv-row-preamble td { color: #969b97; background: #faf9f5; }
+
+.csv-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; }
+.csv-stat {
+  border: 1px solid var(--line); border-radius: 9px; background: #faf9f5; padding: 11px 12px;
+  display: grid; gap: 4px;
+}
+.csv-stat span { font-size: 11px; color: var(--muted); }
+.csv-stat strong { font-size: 18px; font-weight: 700; color: var(--ink); }
+
+.csv-errors-box {
+  border: 1px solid #e9c9c2; border-radius: 9px; background: #fef7f5; padding: 12px; display: grid; gap: 10px;
+}
+.csv-errors-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.csv-errors-top p { margin: 0; font-size: 13px; color: #7a2c21; }
+.csv-diagnostics summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #7a2c21; }
+.csv-diagnostics[open] summary { margin-bottom: 10px; }
+
+.csv-badge-warn, .csv-badge-err {
+  display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+.csv-badge-warn { background: #fbf0d9; color: #85580a; }
+.csv-badge-err { background: #fbe3df; color: #8f2d20; }
+
+.csv-preview-list { display: grid; gap: 10px; }
+.csv-preview-toolbar { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 12px; }
+.csv-search { display: grid; gap: 5px; font-size: 12px; font-weight: 600; color: #3d4640; flex: 1; min-width: 220px; }
+.csv-pagination { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+
+.batch-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 10px; }
+.batch-item {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+  padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: #faf9f5;
+}
+.batch-meta { display: grid; gap: 3px; }
+.batch-meta strong { font-size: 14px; color: var(--ink); }
+.batch-meta span { font-size: 12px; color: var(--muted); }
+.rollback-button {
+  border: 1px solid #dfb6af; border-radius: 7px; background: #fff5f3; color: #9c3426;
+  font-size: 12px; font-weight: 600; padding: 8px 12px; cursor: pointer;
+}
+.rollback-button:hover:not(:disabled) { background: #fbe4df; }
+.rollback-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
 @media (max-width: 760px) {
   .vault-gate-card { padding: 20px; }
   .vault-fields-grid { grid-template-columns: 1fr; }
+  .net-worth-card { padding: 18px; }
+  .net-worth-pillars { grid-template-columns: 1fr; }
+  .net-worth-pillar:not(:last-child) { padding-right: 0; padding-bottom: 14px; }
+  .net-worth-pillar + .net-worth-pillar { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: 14px; }
+  .csv-steps { grid-template-columns: 1fr; }
 }

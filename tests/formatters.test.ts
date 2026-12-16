@@ -1,0 +1,98 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { formatCents, formatEur, isValidIsoDate, parseEurCents } from '../src/formatters.ts'
+
+const referenceEur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
+
+test('formatEur and formatCents match it-IT EUR formatting', () => {
+  const eurCases = [0, -0, 1, 0.1, 19.995, 1234.56, -1234.56, 1_000_000]
+  for (const amount of eurCases) {
+    assert.equal(formatEur(amount), referenceEur.format(amount))
+  }
+
+  const centsCases = [
+    [0, 0],
+    [5, 0.05],
+    [123456, 1234.56],
+    [-123456, -1234.56],
+  ] as const
+  for (const [cents, eur] of centsCases) {
+    assert.equal(formatCents(cents), referenceEur.format(eur))
+    assert.equal(formatCents(cents), formatEur(eur))
+  }
+})
+
+test('parseEurCents handles valid decimals, rounding, and -0 across 14 valid cases', () => {
+  const validCases: readonly [string, number][] = [
+    ['0', 0],
+    ['-0', -0],
+    ['-0.00', -0],
+    ['-0,00', -0],
+    ['0.01', 1],
+    ['1', 100],
+    ['1.15', 115],
+    ['19.99', 1999],
+    ['19,99', 1999],
+    ['19.9', 1990],
+    ['19,9', 1990],
+    ['-42.50', -4250],
+    ['999999999.99', 99_999_999_999],
+    ['-999999999,99', -99_999_999_999],
+  ]
+  for (const [input, expected] of validCases) {
+    const actual = parseEurCents(input)
+    assert.ok(Object.is(actual, expected), `expected Object.is(parseEurCents(${JSON.stringify(input)}), ${expected}), got ${actual}`)
+  }
+})
+
+test('parseEurCents returns NaN for invalid currency strings across 10 invalid cases', () => {
+  const invalidCases = [
+    '',
+    ' ',
+    ' 10',
+    '10 ',
+    '10.123',
+    '10,123',
+    '1000000000',
+    '1,2,3',
+    '+10.00',
+    'abc',
+  ]
+  for (const input of invalidCases) {
+    assert.ok(Number.isNaN(parseEurCents(input)), `expected NaN for ${JSON.stringify(input)}`)
+  }
+})
+
+test('isValidIsoDate validates calendar dates, leap years, rollovers, and non-strings across 20 cases', () => {
+  const validDates = [
+    '2026-01-01',
+    '2024-02-29',
+    '2000-02-29',
+    '2026-04-30',
+    '2026-12-31',
+    '1970-01-01',
+  ]
+  for (const value of validDates) {
+    assert.equal(isValidIsoDate(value), true, `expected valid date for ${value}`)
+  }
+
+  const invalidValues: unknown[] = [
+    '2026-02-29',
+    '1900-02-29',
+    '2026-02-30',
+    '2026-04-31',
+    '2026-13-01',
+    '2026-00-10',
+    '2026-01-00',
+    '',
+    '2026-1-1',
+    '01/01/2026',
+    '2026-01-01T00:00:00Z',
+    null,
+    undefined,
+    20260101,
+  ]
+  for (const value of invalidValues) {
+    assert.equal(isValidIsoDate(value), false, `expected invalid date for ${String(value)}`)
+  }
+})
