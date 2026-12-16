@@ -28,7 +28,7 @@ const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
 
 function App() {
-  const [activeNav, setActiveNav] = useState('Portafoglio')
+  const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
   return <main className="app-shell">
     <aside className="sidebar">
@@ -37,7 +37,7 @@ function App() {
       <button className="profile" onClick={() => setActiveNav('Profilo')}><Icon name="lock" /><span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span></button>
     </aside>
     <section className="workspace">{vault && (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-      ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
+      ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
           const ledger = { ...vault.ledger, portfolio: report }
           await vault.save(ledger, vault.ledger)
           setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -53,7 +53,7 @@ function App() {
           setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
         }} />}
       </>
-      : <PrivateLedger key={activeNav} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
+      : <PrivateLedger key={activeNav} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
     </section>
   </main>
 }

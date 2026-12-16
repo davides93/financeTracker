@@ -10,8 +10,8 @@ const percent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFracti
 const date = (iso: string) => iso.split('-').reverse().join('/')
 const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut', esempio: 'Esempio', avverso: 'Avverso', favorevole: 'Favorevole', invariato: 'Rendimento zero' }
 
-export function Portfolio({ showForecast, report, save }: {
-  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>
+export function Portfolio({ showForecast, report, save, onNavigate }: {
+  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
 }) {
   const [preview, setPreview] = useState<Report>()
   const [error, setError] = useState('')
@@ -34,7 +34,8 @@ export function Portfolio({ showForecast, report, save }: {
   const accounts = Object.entries(report?.config.accounts ?? {})
   const scenarioKey = report && Object.hasOwn(report.results, selected) ? selected : Object.keys(report?.results ?? {})[0]
   const scenario = report?.results[scenarioKey]
-  const initial = accounts.reduce((sum, [, account]) => sum + account.initial_eur, 0)
+  const initialCents = accounts.reduce((sum, [, account]) => sum + Math.round(account.initial_eur * 100), 0)
+  const initial = initialCents / 100
   const path = scenario?.path ?? []
   const max = Math.max(1, ...path.map(p => Math.max(p.total_eur, p.capital_without_returns_eur)))
   const line = (key: 'total_eur' | 'capital_without_returns_eur') => path.map((p, i) =>
@@ -95,7 +96,11 @@ export function Portfolio({ showForecast, report, save }: {
     {!report && <p>Nessun rapporto nell’archivio. Caricalo da Portafoglio.</p>}
     {report && <>
       {!showForecast && <>
-        <article className="panel investment-panel"><h2>Patrimonio complessivo</h2><strong className="investment-total">{eur.format(initial)}</strong><p>Somma delle ultime valorizzazioni disponibili, con date diverse.</p></article>
+        <article className="panel investment-panel">
+          <h2>Totale investimenti</h2>
+          <strong className="investment-total">{eur.format(initial)}</strong>
+          <p>Somma delle ultime valorizzazioni dei soli conti di investimento. Conti bancari e spazi condivisi sono riepilogati in {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Panoramica')}>Panoramica</button> : 'Panoramica'}.</p>
+        </article>
         <div className="investment-accounts">{accounts.map(([key, account]) => <article className="panel investment-panel" key={key}>
           <h2>{labels[key] ?? key}</h2><strong className="investment-total">{eur.format(account.initial_eur)}</strong>
           <p>{key === 'revolut' ? 'Stima' : 'Valorizzazione'} al {date(account.as_of)}</p>
