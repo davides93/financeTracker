@@ -1,11 +1,14 @@
 import { RevolutValuation } from './RevolutValuation'
 import { RevolutInvestments } from './RevolutInvestments'
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
-import type { unlockVault } from './ledgerVault'
+import type { Ledger, unlockVault } from './ledgerVault'
+import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
+import type { LedgerHistory } from './ledgerOperations'
 
+type Vault = Awaited<ReturnType<typeof unlockVault>>
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check'
 
 const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
@@ -29,7 +32,126 @@ const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'walle
 
 function App() {
   const [activeNav, setActiveNav] = useState('Portafoglio')
-  const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
+  const [vault, setVault] = useState<Vault>()
+  const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
+  const [saving, setSaving] = useState(false)
+  const [statusNotice, setStatusNotice] = useState('')
+  const [statusError, setStatusError] = useState('')
+
+  const vaultRef = useRef<Vault | undefined>(undefined)
+  const historyRef = useRef<LedgerHistory>(history)
+  const busyRef = useRef(false)
+
+  const handleUnlock = useCallback((unlocked: Vault) => {
+    const cleared = emptyHistory()
+    vaultRef.current = unlocked
+    historyRef.current = cleared
+    setVault(unlocked)
+    setHistory(cleared)
+    setStatusNotice('')
+    setStatusError('')
+  }, [])
+
+  const handleLock = useCallback(() => {
+    const cleared = emptyHistory()
+    vaultRef.current = undefined
+    historyRef.current = cleared
+    setVault(undefined)
+    setHistory(cleared)
+    setStatusNotice('')
+    setStatusError('')
+  }, [])
+
+  const commitLedger = useCallback(async (next: Ledger, label: string) => {
+    const currentVault = vaultRef.current
+    if (!currentVault) throw new Error('Archivio bloccato.')
+    if (busyRef.current) throw new Error('Operazione già in corso.')
+    busyRef.current = true
+    setSaving(true)
+    setStatusError('')
+    try {
+      await currentVault.save(next, currentVault.ledger)
+      if (vaultRef.current?.save !== currentVault.save) return
+      const updatedVault: Vault = { ...currentVault, ledger: next }
+      const nextHistory = pushHistory(historyRef.current, currentVault.ledger, label)
+      vaultRef.current = updatedVault
+      historyRef.current = nextHistory
+      setVault(updatedVault)
+      setHistory(nextHistory)
+      setStatusNotice(label)
+    } finally {
+      busyRef.current = false
+      setSaving(false)
+    }
+  }, [])
+
+  const handleUndo = useCallback(async () => {
+    const currentVault = vaultRef.current
+    if (!currentVault || busyRef.current) return
+    const step = popUndo(historyRef.current, currentVault.ledger)
+    if (!step) return
+    busyRef.current = true
+    setSaving(true)
+    setStatusError('')
+    try {
+      await currentVault.save(step.target.ledger, currentVault.ledger)
+      if (vaultRef.current?.save !== currentVault.save) return
+      const updatedVault: Vault = { ...currentVault, ledger: step.target.ledger }
+      vaultRef.current = updatedVault
+      historyRef.current = step.history
+      setVault(updatedVault)
+      setHistory(step.history)
+      setStatusNotice(`Annullato: ${step.target.label}`)
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Annullamento non riuscito')
+    } finally {
+      busyRef.current = false
+      setSaving(false)
+    }
+  }, [])
+
+  const handleRedo = useCallback(async () => {
+    const currentVault = vaultRef.current
+    if (!currentVault || busyRef.current) return
+    const step = popRedo(historyRef.current, currentVault.ledger)
+    if (!step) return
+    busyRef.current = true
+    setSaving(true)
+    setStatusError('')
+    try {
+      await currentVault.save(step.target.ledger, currentVault.ledger)
+      if (vaultRef.current?.save !== currentVault.save) return
+      const updatedVault: Vault = { ...currentVault, ledger: step.target.ledger }
+      vaultRef.current = updatedVault
+      historyRef.current = step.history
+      setVault(updatedVault)
+      setHistory(step.history)
+      setStatusNotice(`Ripristinato: ${step.target.label}`)
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : 'Ripristino non riuscito')
+    } finally {
+      busyRef.current = false
+      setSaving(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!vault) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return
+      }
+      const mod = (event.metaKey || event.ctrlKey) && !event.altKey
+      if (!mod || event.key.toLowerCase() !== 'z') return
+      event.preventDefault()
+      if (event.shiftKey) void handleRedo()
+      else void handleUndo()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [vault, handleUndo, handleRedo])
+
   return <main className="app-shell">
     <aside className="sidebar">
       <button className="brand" onClick={() => setActiveNav('Panoramica')} aria-label="Vai alla panoramica"><span className="brand-mark" />Orizzonte</button>
@@ -38,22 +160,33 @@ function App() {
     </aside>
     <section className="workspace">{vault && (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
       ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
-          const ledger = { ...vault.ledger, portfolio: report }
-          await vault.save(ledger, vault.ledger)
-          setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+          await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
         }} />
         {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-          const ledger = { ...vault.ledger, revolutInvestments }
-          await vault.save(ledger, vault.ledger)
-          setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+          await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
         }} />}
         {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-          const ledger = { ...vault.ledger, portfolio, revolutValuation }
-          await vault.save(ledger, vault.ledger)
-          setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+          await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
         }} />}
       </>
-      : <PrivateLedger key={activeNav} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
+      : <PrivateLedger
+          key={activeNav}
+          page={activeNav}
+          vault={vault}
+          saving={saving}
+          onUnlock={handleUnlock}
+          onLock={handleLock}
+          onCommit={commitLedger}
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
+          undoLabel={history.past[history.past.length - 1]?.label}
+          redoLabel={history.future[history.future.length - 1]?.label}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          statusNotice={statusNotice}
+          statusError={statusError}
+          onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
+        />}
     </section>
   </main>
 }
