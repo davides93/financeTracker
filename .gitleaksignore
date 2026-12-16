@@ -1,0 +1,2 @@
+# Public localStorage key identifier in tests/ledgerVault.test.ts (false positive from generic-api-key rule)
+9a11a81e2a1207955547843cff664ee81c18bf37:tests/ledgerVault.test.ts:generic-api-key:7
