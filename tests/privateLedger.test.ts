@@ -157,8 +157,8 @@ test('derives identical account names, balances, period expenses, sort order, an
 
 test('hoisted formatter and memoized derivations dramatically outperform baseline at 5,000 movements', () => {
   const ledger = makeSyntheticLedger(5_000, 5)
-  const from = ''
-  const through = ''
+  const from: string = ''
+  const through: string = ''
   const hoistedFormat = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
   const hoistedMoney = (c: number) => hoistedFormat.format(c / 100)
 
