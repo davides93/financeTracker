@@ -8,7 +8,7 @@ import json
 import math
 from pathlib import Path
 
-from .core import read_series
+from .core import max_abs_log_return, read_series, write_price_series_csv
 
 
 def main():
@@ -51,16 +51,15 @@ def main():
                 rows = retained
         path = output / f"{item['ticker']}.csv"
         try:
-            with path.open('x', newline='') as stream:
-                writer = csv.writer(stream)
-                writer.writerow(['timestamp', 'target'])
-                for row in rows:
-                    value = float(row['Adj Close'] or 'nan')
-                    if not math.isfinite(value) or value <= 0:
-                        raise ValueError('Invalid interior adjusted close; no imputation allowed')
-                    writer.writerow([datetime.fromisoformat(row['Date']).date().isoformat(), value])
+            prepared = []
+            for row in rows:
+                value = float(row['Adj Close'] or 'nan')
+                if not math.isfinite(value) or value <= 0:
+                    raise ValueError('Invalid interior adjusted close; no imputation allowed')
+                prepared.append((datetime.fromisoformat(row['Date']).date().isoformat(), value))
+            csv_sha256 = write_price_series_csv(path, prepared)
             times, prices = read_series(path, calendar=item['calendar'])
-            jump = max(abs(math.log(b) - math.log(a)) for a, b in zip(prices, prices[1:]))
+            jump = max_abs_log_return(prices)
             if jump > 0.5:
                 raise ValueError(f'Large unexplained adjusted log return: {jump}')
             # Only recover row-validation failures: these occur after currency validation.
@@ -70,7 +69,7 @@ def main():
             results.append({**{k: item[k] for k in ['ticker', 'quantity', 'currency', 'calendar']},
                             'status': 'downloaded_and_calendar_checked', 'file': str(path),
                             'source': 'Yahoo Finance via cached yfinance download', 'raw_file': str(raw),
-                            'csv_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+                            'csv_sha256': csv_sha256,
                             'raw_sha256': hashlib.sha256(raw.read_bytes()).hexdigest(),
                             'rows': len(prices), 'first_session': times[0].date().isoformat(),
                             'last_session': times[-1].date().isoformat(), 'last_close': float(rows[-1]['Close']),
