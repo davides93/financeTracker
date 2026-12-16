@@ -4,7 +4,8 @@ import type { Report } from './portfolioReport'
 import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
 import type { Valuation } from './revolutPricing'
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
-const eur = (n: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(n)
+const eurFormat = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
+const eur = (n: number) => eurFormat.format(n)
 export function RevolutValuation({ snapshot, report, saved, save }: {
   snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
   save: (report: Report, saved: SavedValuation) => Promise<void>
