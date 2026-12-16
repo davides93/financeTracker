@@ -8,7 +8,7 @@ import config from '../vite.config.ts'
 type Middleware = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void
 
 function getLocalPortfolioMiddlewares(): Map<string, Middleware> {
-  const plugins = (config.plugins ?? []).flat(Infinity) as Plugin[]
+  const plugins = ((config.plugins ?? []) as unknown[]).flat(Infinity) as Plugin[]
   const plugin = plugins.find(p => p && typeof p === 'object' && p.name === 'local-portfolio')
   assert.ok(plugin, 'local-portfolio plugin should be registered')
   assert.equal(typeof plugin.configureServer, 'function')
@@ -22,10 +22,8 @@ function getLocalPortfolioMiddlewares(): Map<string, Middleware> {
     },
   } as unknown as ViteDevServer
 
-  const configure = plugin.configureServer
-  if (typeof configure === 'function') {
-    configure(server)
-  }
+  const configure = plugin.configureServer as unknown as (server: ViteDevServer) => void
+  configure.call({}, server)
   return middlewares
 }
 
