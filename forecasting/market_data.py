@@ -3,13 +3,12 @@
 import argparse
 import csv
 from datetime import date, datetime, timezone
-import hashlib
 import json
 import math
 from pathlib import Path
 import re
 
-from .core import read_series
+from .core import max_abs_log_return, read_series, write_price_series_csv
 
 
 def read_portfolio(path):
@@ -49,15 +48,15 @@ def download(position, start, end, output):
     # Keep the raw download and its corporate actions for later data-quality checks.
     frame.to_csv(output / "provider-history.csv")
     path = output / "prices.csv"
-    with path.open("x", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(["timestamp", "target"])
-        for timestamp, value in frame["Adj Close"].items():
-            if not math.isfinite(float(value)) or value <= 0:
-                raise ValueError(f"Invalid adjusted price for {ticker} at {timestamp}")
-            writer.writerow([timestamp.date().isoformat(), float(value)])
+    rows = []
+    for timestamp, value in frame["Adj Close"].items():
+        numeric = float(value)
+        if not math.isfinite(numeric) or numeric <= 0:
+            raise ValueError(f"Invalid adjusted price for {ticker} at {timestamp}")
+        rows.append((timestamp.date().isoformat(), numeric))
+    csv_sha256 = write_price_series_csv(path, rows)
     times, prices = read_series(path, calendar=position["calendar"])
-    largest_jump = max(abs(math.log(b) - math.log(a)) for a, b in zip(prices, prices[1:]))
+    largest_jump = max_abs_log_return(prices)
     return {**position, "status": "downloaded_and_calendar_checked", "source": "Yahoo Finance via yfinance",
             "yfinance_version": yf.__version__, "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
             "requested_start": start, "requested_end_exclusive": end,
@@ -67,7 +66,7 @@ def download(position, start, end, output):
             "max_abs_daily_log_return": largest_jump,
             "quality_flag": "review_large_price_jump" if largest_jump > 0.5 else None,
             "exchange": provider_metadata.get("exchangeName"), "currency_verified": actual_currency,
-            "csv_sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "file": str(path)}
+            "csv_sha256": csv_sha256, "file": str(path)}
 
 
 def main():
