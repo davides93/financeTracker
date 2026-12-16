@@ -1,12 +1,11 @@
-import { nativeStorage } from './vaultStorage'
-import { prepareHistory } from './historyImport'
-import { LocalCopilot } from './LocalCopilot'
-import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
-import type { Ledger, Movement } from './ledgerVault'
+import { useMemo, useRef, useState } from 'react'
+import { CsvImportWizard } from './CsvImportWizard'
+import { FormErrorSummary, FormField } from './FormField'
+import { LocalCopilot } from './LocalCopilot'
+import { formatCents } from './formatters'
+import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import {
-  accountBalance,
   addAccount,
   addMovement,
   addSharedExpense,
@@ -15,29 +14,170 @@ import {
   bulkUpdateMovements,
   canLinkAsTransfer,
   deleteAccount,
-  deleteImportBatch,
   deleteMovement,
   deleteSharedExpense,
   deleteSpace,
   findTransferPair,
   formatCentsInput,
   linkMovementsAsTransfer,
-  listImportBatches,
   parseCents,
-  sharedSpaceNet,
-  tagImportBatch,
   unlinkTransfer,
   updateAccount,
   updateMovement,
   updateSharedExpense,
   updateSpace,
 } from './ledgerOperations'
+import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
+import type { Ledger, Movement, Space } from './ledgerVault'
+import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
+import type { InvestmentAccountSummary } from './netWorth'
+import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
+import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { useFieldErrors } from './useFieldErrors'
+import type { FieldErrors } from './useFieldErrors'
+import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
-const money = (cents: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(cents / 100)
+const money = formatCents
+const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
+const formatTimestamp = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isFinite(+date)
+    ? new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short' }).format(date)
+    : iso
+}
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 const PROVIDERS = ['ING', 'Revolut', 'American Express', 'Altro']
+
+function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
+  if (accounts.length === 0) return ''
+  const uniqueDates = new Set(accounts.map(a => a.asOf))
+  if (uniqueDates.size === 1) {
+    const names = accounts.length === 1
+      ? accounts[0].label
+      : `${accounts.slice(0, -1).map(a => a.label).join(', ')} e ${accounts[accounts.length - 1].label}`
+    return `${names} · al ${formatIsoDateIt(accounts[0].asOf)}`
+  }
+  return accounts.map(a => `${a.label} al ${formatIsoDateIt(a.asOf)}`).join(' · ')
+}
+
+function parseCentsField(value: string): { ok: true; value: number } | { ok: false; error: string } {
+  try {
+    return { ok: true, value: parseCents(value) }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Inserisci un importo con al massimo due decimali.' }
+  }
+}
+
+const unlockFieldLabels: Record<string, string> = {
+  password: 'Passphrase',
+  backup: 'Ripristina da copia cifrata (facoltativo)',
+}
+
+const accountFieldLabels: Record<string, string> = {
+  name: 'Nome',
+  opening: 'Saldo iniziale in EUR',
+}
+
+const movementFieldLabels: Record<string, string> = {
+  target: 'Destinazione per trasferimenti',
+  date: 'Data',
+  label: 'Descrizione',
+  amount: 'Importo in EUR',
+}
+
+const spaceFieldLabels: Record<string, string> = {
+  name: 'Spazio',
+  member: 'Partecipante',
+}
+
+const expenseFieldLabels: Record<string, string> = {
+  label: 'Spesa',
+  amount: 'Importo in EUR',
+}
+
+function SpaceExpenseForm({
+  space,
+  busy,
+  onSave,
+}: {
+  space: Space
+  busy: boolean
+  onSave: (form: HTMLFormElement, label: string, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
+}) {
+  const expenseErrors = useFieldErrors()
+
+  return (
+    <form
+      noValidate
+      onSubmit={event => {
+        event.preventDefault()
+        const form = event.currentTarget
+        const d = new FormData(form)
+        const label = field(d, 'label')
+        const parsedAmount = parseCentsField(field(d, 'amount'))
+        const nextErrors: FieldErrors = {}
+        if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
+        if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
+        else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+        if (Object.keys(nextErrors).length > 0) {
+          expenseErrors.setErrors(nextErrors)
+          return
+        }
+        const amount = parsedAmount.ok ? parsedAmount.value : 0
+        const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
+        expenseErrors.clearAll()
+        onSave(
+          form,
+          'Spesa condivisa aggiunta.',
+          current => addSharedExpense(current, space.id, { label, cents: amount, payer }),
+          () => expenseErrors.clearAll(),
+        )
+      }}
+    >
+      <FormErrorSummary
+        errors={expenseErrors.errors}
+        fieldLabels={expenseFieldLabels}
+        fieldId={expenseErrors.fieldId}
+        submitCount={expenseErrors.submitCount}
+      />
+      <FormField label="Spesa" id={expenseErrors.fieldId('label')} error={expenseErrors.errors.label}>
+        {props => (
+          <input
+            {...props}
+            name="label"
+            maxLength={120}
+            required
+            onChange={() => expenseErrors.clearField('label')}
+          />
+        )}
+      </FormField>
+      <FormField label="Importo in EUR" id={expenseErrors.fieldId('amount')} error={expenseErrors.errors.amount}>
+        {props => (
+          <input
+            {...props}
+            name="amount"
+            required
+            inputMode="decimal"
+            onChange={() => expenseErrors.clearField('amount')}
+          />
+        )}
+      </FormField>
+      <FormField label="Pagato da" id={expenseErrors.fieldId('payer')}>
+        {props => (
+          <select {...props} name="payer">
+            <option value="me">Io</option>
+            <option value="other">{space.member}</option>
+          </select>
+        )}
+      </FormField>
+      <div className="form-submit-slot">
+        <button className="connect" disabled={busy}>Aggiungi spesa</button>
+      </div>
+    </form>
+  )
+}
 
 export function PrivateLedger({
   page,
@@ -45,6 +185,7 @@ export function PrivateLedger({
   saving,
   onUnlock,
   onLock,
+  onNavigate,
   onCommit,
   canUndo,
   canRedo,
@@ -61,6 +202,7 @@ export function PrivateLedger({
   saving: boolean
   onUnlock: (vault: Vault) => void
   onLock: () => void
+  onNavigate?: (page: string) => void
   onCommit: (next: Ledger, label: string) => Promise<void>
   canUndo: boolean
   canRedo: boolean
@@ -75,7 +217,6 @@ export function PrivateLedger({
   const [localBusy, setLocalBusy] = useState(false)
   const locked = useRef(false)
   const [error, setError] = useState('')
-  const [preview, setPreview] = useState<Awaited<ReturnType<typeof prepareHistory>>>()
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
 
@@ -93,16 +234,72 @@ export function PrivateLedger({
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
 
+  const [prevPage, setPrevPage] = useState(page)
+  const [hasSession, setHasSession] = useState(Boolean(vault))
+  if (prevPage !== page) {
+    setPrevPage(page)
+    setError('')
+    setEditingAccountId(null)
+    setDeletingAccountId(null)
+    setEditingMovementId(null)
+    setEditingSpaceId(null)
+    setEditingExpenseKey(null)
+  }
+  if (hasSession !== Boolean(vault)) {
+    setHasSession(Boolean(vault))
+    if (!vault) {
+      setError('')
+      setFrom('')
+      setThrough('')
+      setEditingAccountId(null)
+      setDeletingAccountId(null)
+      setEditingMovementId(null)
+      setSelectedMovementIds([])
+      setBulkAccount('')
+      setBulkDate('')
+      setEditingSpaceId(null)
+      setEditingExpenseKey(null)
+    }
+  }
+
+  function handleLock() {
+    setError('')
+    setFrom('')
+    setThrough('')
+    setEditingAccountId(null)
+    setDeletingAccountId(null)
+    setEditingMovementId(null)
+    setSelectedMovementIds([])
+    setBulkAccount('')
+    setBulkDate('')
+    setEditingSpaceId(null)
+    setEditingExpenseKey(null)
+    onLock()
+  }
+
+  const unlockErrors = useFieldErrors()
+  const accountErrors = useFieldErrors()
+  const movementErrors = useFieldErrors()
+  const spaceErrors = useFieldErrors()
+
   const busy = localBusy || saving
   const ledger = vault?.ledger
-  const accountName = (id: string) => ledger?.accounts.find(a => a.id === id)?.name ?? 'Conto'
-  const period = (ledger?.movements ?? []).filter(m => (!from || m.date >= from) && (!through || m.date <= through))
-  const sortedPeriod = [...period].sort((a, b) => b.date.localeCompare(a.date))
-  const periodExpenses = period.filter(m => m.kind === 'expense').reduce((sum, m) => sum - m.cents, 0)
+  const accountNames = useMemo(() => buildAccountNames(ledger?.accounts), [ledger?.accounts])
+  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger?.movements), [ledger?.movements])
+  const { period, periodExpenses, sortedPeriod } = useMemo(
+    () => derivePeriodMovements(ledger?.movements, from, through),
+    [ledger?.movements, from, through],
+  )
+  const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
+  const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
+  const netWorth = useMemo(() => (ledger ? computeNetWorth(ledger) : undefined), [ledger])
+
+  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}`, DEFAULT_PAGE_SIZE)
+  const movementPage = paginateItems(sortedPeriod, visibleCount)
+
   const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
   const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
   const canLinkSelected = ledger ? canLinkAsTransfer(ledger.movements, visibleSelectedIds) : false
-  const importBatches = ledger ? listImportBatches(ledger.movements) : []
 
   async function run(action: () => Promise<void>) {
     if (locked.current || saving) return
@@ -119,21 +316,34 @@ export function PrivateLedger({
     }
   }
 
-  function submit(
+  function saveLedger(
+    form: HTMLFormElement,
+    label: string,
+    update: (current: Ledger) => Ledger,
+    onSuccess?: () => void,
+  ) {
+    if (!vault) return
+    void run(async () => {
+      const next = update(vault.ledger)
+      await onCommit(next, label)
+      form.reset()
+      onSuccess?.()
+    })
+  }
+
+  function submitInline(
     event: FormEvent<HTMLFormElement>,
     label: string,
     update: (data: FormData, current: Ledger) => Ledger,
-    options?: { reset?: boolean; onSuccess?: () => void },
+    onSuccess?: () => void,
   ) {
     event.preventDefault()
     if (!vault) return
-    const form = event.currentTarget
-    const data = new FormData(form)
+    const data = new FormData(event.currentTarget)
     void run(async () => {
       const next = update(data, vault.ledger)
       await onCommit(next, label)
-      if (options?.reset !== false) form.reset()
-      options?.onSuccess?.()
+      onSuccess?.()
     })
   }
 
@@ -178,7 +388,7 @@ export function PrivateLedger({
           onClick={() => void onRedo()}
           title={redoLabel ? `Ripristina: ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Ripristina (Ctrl/Cmd+Shift+Z)'}
         >Ripristina</button>
-        <button type="button" className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button>
+        <button type="button" className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>
       </div>}
     </header>
 
@@ -199,28 +409,153 @@ export function PrivateLedger({
     {!ledger ? <article className="panel investment-panel">
       <h2>{hasVault() ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
       <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
-      <form onSubmit={event => {
+      <form noValidate onSubmit={event => {
         event.preventDefault()
         const form = event.currentTarget
         const data = new FormData(form)
         const password = String(data.get('password') ?? '')
         const backup = data.get('backup')
-        form.reset()
+        const file = backup instanceof File && backup.size ? backup : undefined
+        const nextErrors: FieldErrors = {}
+        if (!password || password.length < 12) {
+          nextErrors.password = 'Inserisci una passphrase di almeno 12 caratteri.'
+        }
+        if (file && file.size > 10_000_000) {
+          nextErrors.backup = 'Seleziona un backup JSON fino a 10 MB.'
+        }
+        if (Object.keys(nextErrors).length > 0) {
+          setError('')
+          unlockErrors.setErrors(nextErrors)
+          return
+        }
+        unlockErrors.clearErrors()
         void run(async () => {
+          let backupText: string | undefined
+          if (file) {
+            try {
+              backupText = await file.text()
+              JSON.parse(backupText)
+            } catch {
+              unlockErrors.setFieldError('backup', 'File di backup non valido o danneggiato.')
+              return
+            }
+          }
           try {
-            const file = backup instanceof File && backup.size ? backup : undefined
-            if (file && file.size > 10_000_000) throw new Error('Backup troppo grande.')
-            onUnlock(await unlockVault(password, file ? await file.text() : undefined))
-          } catch {
-            throw new Error('Impossibile aprire l’archivio. Controlla passphrase e disponibilità dello spazio del browser.')
+            const opened = await unlockVault(password, backupText)
+            form.reset()
+            unlockErrors.clearAll()
+            onUnlock(opened)
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'OperationError') {
+              unlockErrors.setFieldError('password', 'Passphrase non corretta.')
+              return
+            }
+            if (file && err instanceof Error && (err.message.includes('Formato archivio') || err.message.includes('Ripristino'))) {
+              unlockErrors.setFieldError('backup', err.message)
+              return
+            }
+            throw new Error('Impossibile aprire l’archivio. Controlla la disponibilità dello spazio del browser.')
           }
         })
       }}>
-        <label>Passphrase<input type="password" name="password" minLength={12} required autoComplete={hasVault() ? 'current-password' : 'new-password'} /></label>
-        {!hasVault() && <label>Ripristina da copia cifrata (facoltativo)<input type="file" name="backup" accept=".json,application/json" /></label>}
-        <button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button>
+        <FormErrorSummary
+          errors={unlockErrors.errors}
+          fieldLabels={unlockFieldLabels}
+          fieldId={unlockErrors.fieldId}
+          submitCount={unlockErrors.submitCount}
+          actionLabel="continuare"
+        />
+        <FormField label="Passphrase" id={unlockErrors.fieldId('password')} error={unlockErrors.errors.password}>
+          {props => (
+            <input
+              {...props}
+              type="password"
+              name="password"
+              minLength={12}
+              required
+              autoComplete={hasVault() ? 'current-password' : 'new-password'}
+              onChange={() => unlockErrors.clearField('password')}
+            />
+          )}
+        </FormField>
+        {!hasVault() && (
+          <FormField label="Ripristina da copia cifrata (facoltativo)" id={unlockErrors.fieldId('backup')} error={unlockErrors.errors.backup}>
+            {props => (
+              <input
+                {...props}
+                type="file"
+                name="backup"
+                accept=".json,application/json"
+                onChange={() => unlockErrors.clearField('backup')}
+              />
+            )}
+          </FormField>
+        )}
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button>
+        </div>
       </form>
     </article> : <>
+      {page === 'Panoramica' && netWorth && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
+        <div className="net-worth-header">
+          <h2 className="net-worth-label">Patrimonio netto totale</h2>
+          <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
+          <p className="net-worth-subtitle">Aggiornato da conti, investimenti e spazi condivisi</p>
+        </div>
+        <div
+          className="net-worth-bar"
+          role="img"
+          aria-label="Ripartizione patrimonio: Liquidità conti, Investimenti, Spazi condivisi"
+        >
+          {netWorth.allocation.bankPct > 0 && <div
+            className="net-worth-segment net-worth-segment-bank"
+            style={{ width: `${netWorth.allocation.bankPct}%` }}
+            title={`Liquidità conti: ${money(netWorth.bankCashCents)}`}
+          />}
+          {netWorth.allocation.investmentsPct > 0 && <div
+            className="net-worth-segment net-worth-segment-investments"
+            style={{ width: `${netWorth.allocation.investmentsPct}%` }}
+            title={`Investimenti: ${money(netWorth.investmentsCents)}`}
+          />}
+          {netWorth.allocation.sharedPct > 0 && <div
+            className="net-worth-segment net-worth-segment-shared"
+            style={{ width: `${netWorth.allocation.sharedPct}%` }}
+            title={`Spazi condivisi: ${signedMoney(netWorth.sharedNetCents)}`}
+          />}
+        </div>
+        <div className="net-worth-pillars">
+          <div className="net-worth-pillar">
+            <h3>Liquidità conti</h3>
+            <strong className="net-worth-pillar-value">{money(netWorth.bankCashCents)}</strong>
+            <p className="net-worth-pillar-detail">
+              {netWorth.bankAccountCount > 0
+                ? `${netWorth.bankAccountCount} ${netWorth.bankAccountCount === 1 ? 'conto registrato' : 'conti registrati'}`
+                : <>Nessun conto registrato · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Conti')}>Aggiungi in Conti</button> : 'aggiungi in Conti'}</>}
+            </p>
+          </div>
+          <div className="net-worth-pillar">
+            <h3>Investimenti</h3>
+            <strong className="net-worth-pillar-value">{money(netWorth.investmentsCents)}</strong>
+            <p className="net-worth-pillar-detail">
+              {netWorth.hasPortfolio
+                ? formatInvestmentDetails(netWorth.investmentAccounts)
+                : <>Nessun rapporto importato · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Portafoglio')}>Importa in Portafoglio</button> : 'importa in Portafoglio'}</>}
+            </p>
+          </div>
+          <div className="net-worth-pillar">
+            <h3>Spazi condivisi</h3>
+            <strong className={`net-worth-pillar-value${netWorth.sharedNetCents > 0 ? ' positive' : netWorth.sharedNetCents < 0 ? ' negative' : ''}`}>
+              {signedMoney(netWorth.sharedNetCents)}
+            </strong>
+            <p className="net-worth-pillar-detail">
+              {netWorth.sharedSpaceCount > 0
+                ? `${netWorth.sharedSpaceCount} ${netWorth.sharedSpaceCount === 1 ? 'spazio attivo' : 'spazi attivi'}${netWorth.sharedNetCents < 0 ? ' · saldo da saldare' : ''}`
+                : <>Nessuno spazio attivo · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Condivisi')}>Crea in Condivisi</button> : 'crea in Condivisi'}</>}
+            </p>
+          </div>
+        </div>
+      </section>}
+
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
           const movementCount = ledger.movements.filter(m => m.account === a.id).length
@@ -229,7 +564,7 @@ export function PrivateLedger({
           const isDeleting = deletingAccountId === a.id
           const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
           return <article className="panel investment-panel account-card" key={a.id}>
-            {isEditing ? <form className="inline-edit-form" onSubmit={e => submit(
+            {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
               e,
               `Conto "${a.name}" aggiornato.`,
               (d, current) => updateAccount(current, a.id, {
@@ -237,7 +572,7 @@ export function PrivateLedger({
                 provider: field(d, 'provider'),
                 opening: parseCents(field(d, 'opening')),
               }),
-              { reset: false, onSuccess: () => setEditingAccountId(null) },
+              () => setEditingAccountId(null),
             )}>
               <label>Istituto<select name="provider" defaultValue={a.provider}>{providerOptions.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
               <label>Nome<input name="name" defaultValue={a.name} required maxLength={80} /></label>
@@ -267,7 +602,7 @@ export function PrivateLedger({
                   >Elimina</button>
                 </div>
               </div>
-              <strong className="investment-total">{money(accountBalance(ledger, a.id))}</strong>
+              <strong className="investment-total">{money(balance(a.id, a.opening))}</strong>
               <p>{a.provider} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale {money(a.opening)}</p>
               {isDeleting && <div className="danger-box">
                 <p>Questo conto ha {movementCount} {movementCount === 1 ? 'movimento collegato' : 'movimenti collegati'}. Scegli come procedere:</p>
@@ -310,70 +645,110 @@ export function PrivateLedger({
 
       {page === 'Conti' && <article className="panel investment-panel">
         <h2>Aggiungi conto o carta</h2>
-        <form onSubmit={e => submit(e, 'Conto aggiunto.', (d, current) => addAccount(current, {
-          name: field(d, 'name'),
-          provider: field(d, 'provider'),
-          opening: parseCents(field(d, 'opening')),
-        }))}>
-          <label>Istituto<select name="provider">{PROVIDERS.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
-          <label>Nome<input name="name" required maxLength={80} /></label>
-          <label>Saldo iniziale in EUR<input name="opening" defaultValue="0" required inputMode="decimal" /></label>
-          <button className="connect" disabled={busy}>Salva conto</button>
+        <form noValidate onSubmit={event => {
+          event.preventDefault()
+          const form = event.currentTarget
+          const d = new FormData(form)
+          const name = field(d, 'name')
+          const parsedOpening = parseCentsField(field(d, 'opening'))
+          const nextErrors: FieldErrors = {}
+          if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
+          if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
+          if (Object.keys(nextErrors).length > 0) {
+            setError('')
+            accountErrors.setErrors(nextErrors)
+            return
+          }
+          const opening = parsedOpening.ok ? parsedOpening.value : 0
+          accountErrors.clearAll()
+          saveLedger(
+            form,
+            'Conto aggiunto.',
+            current => addAccount(current, { name, provider: field(d, 'provider'), opening }),
+            () => accountErrors.clearAll(),
+          )
+        }}>
+          <FormErrorSummary
+            errors={accountErrors.errors}
+            fieldLabels={accountFieldLabels}
+            fieldId={accountErrors.fieldId}
+            submitCount={accountErrors.submitCount}
+          />
+          <FormField label="Istituto" id={accountErrors.fieldId('provider')}>
+            {props => (
+              <select {...props} name="provider">
+                {PROVIDERS.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Nome" id={accountErrors.fieldId('name')} error={accountErrors.errors.name}>
+            {props => (
+              <input
+                {...props}
+                name="name"
+                required
+                maxLength={80}
+                onChange={() => accountErrors.clearField('name')}
+              />
+            )}
+          </FormField>
+          <FormField label="Saldo iniziale in EUR" id={accountErrors.fieldId('opening')} error={accountErrors.errors.opening}>
+            {props => (
+              <input
+                {...props}
+                name="opening"
+                defaultValue="0"
+                required
+                inputMode="decimal"
+                onChange={() => accountErrors.clearField('opening')}
+              />
+            )}
+          </FormField>
+          <div className="form-submit-slot">
+            <button className="connect" disabled={busy}>Salva conto</button>
+          </div>
         </form>
         <p>Registrazione manuale. Il collegamento agli istituti richiede un provider Open Banking configurato.</p>
       </article>}
 
-      {page === 'Conti' && ledger.accounts.length > 0 && <article className="panel investment-panel">
-        <h2>Importa storico movimenti</h2>
-        <p>CSV in EUR. Usa Data, Descrizione, Importo con segno e Valuta, oppure un estratto Revolut con intestazioni inglesi. Il saldo iniziale deve precedere i movimenti importati.</p>
-        <form onSubmit={event => {
-          event.preventDefault()
-          const data = new FormData(event.currentTarget)
-          const file = data.get('history')
-          setPreview(undefined)
-          void run(async () => {
-            if (!(file instanceof File) || !file.size || file.size > 5_000_000) throw new Error('Seleziona un CSV fino a 5 MB.')
-            setPreview(await prepareHistory(await file.text(), field(data, 'account'), ledger.movements))
-          })
-        }}>
-          <label>Conto di importazione<select name="account">{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-          <label>Estratto CSV<input type="file" name="history" accept=".csv,text/csv" required /></label>
-          <button className="connect" disabled={busy}>Analizza estratto</button>
-        </form>
-        {preview && <div className="import-preview">
-          <p>{preview.rows} righe · {preview.movements.length} nuovi movimenti · {preview.duplicates} già presenti · {preview.skipped} non contabilizzati</p>
-          {preview.movements.length > 0 && <>
-            <p>Destinazione {accountName(preview.movements[0].account)} · dal {preview.movements[0].date} al {preview.movements.at(-1)?.date} · variazione {money(preview.movements.reduce((sum, m) => sum + m.cents, 0))}</p>
-            <ul>{preview.movements.slice(0, 8).map(m => <li key={m.id}>{m.date} · {m.label} · {money(m.cents)}</li>)}</ul>
-            <div className="inline-actions">
-              <button type="button" className="connect" disabled={busy} onClick={() => {
-                const tagged = tagImportBatch(preview.movements)
-                mutate(
-                  `Importati ${tagged.length} movimenti CSV.`,
-                  current => ({ ...current, movements: [...current.movements, ...tagged] }),
-                  () => setPreview(undefined),
-                )
-              }}>Conferma importazione</button>
-              <button type="button" className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Chiudi anteprima</button>
-            </div>
-          </>}
-          {preview.movements.length === 0 && <button type="button" className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Chiudi anteprima</button>}
-        </div>}
-        {importBatches.length > 0 && <div className="import-batches">
-          <h3>Importazioni CSV salvate</h3>
-          <ul className="ledger-list">
-            {importBatches.map(batch => <li key={batch.batchId} className="ledger-row">
-              <span>{accountName(batch.account)} · {batch.count} {batch.count === 1 ? 'movimento' : 'movimenti'} · {batch.fromDate} → {batch.toDate} · {money(batch.totalCents)}</span>
+      {page === 'Conti' && ledger.accounts.length > 0 && <CsvImportWizard
+        accounts={ledger.accounts}
+        existingMovements={ledger.movements}
+        savedMappings={ledger.importMappings}
+        busy={busy}
+        onConfirmImport={params => run(async () => {
+          if (!vault) return
+          const next = applyImportBatch(vault.ledger, params)
+          await onCommit(next, `Importati ${params.movements.length} movimenti da ${params.fileName}.`)
+        })}
+      />}
+
+      {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
+        <h2>Importazioni recenti</h2>
+        <p>Ogni importazione CSV è tracciata come batch cifrato. Puoi annullare un batch in un clic per rimuovere tutti i suoi movimenti e ripristinare il saldo precedente.</p>
+        <ul className="batch-list">
+          {(ledger.importBatches ?? []).map(batch => (
+            <li key={batch.id} className="batch-item">
+              <div className="batch-meta">
+                <strong>{batch.fileName}</strong>
+                <span>
+                  {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
+                </span>
+              </div>
               <button
                 type="button"
-                className="quiet-button danger-button"
+                className="rollback-button"
                 disabled={busy}
-                onClick={() => mutate(`Importazione CSV rimossa (${batch.count} movimenti).`, current => deleteImportBatch(current, batch.batchId))}
-              >Rimuovi importazione</button>
-            </li>)}
-          </ul>
-        </div>}
-        <p>Verifica la copertura e i saldi con l’estratto originale. Puoi collegare due movimenti opposti in Spese come trasferimento interno.</p>
+                onClick={() => mutate(
+                  `Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`,
+                  current => rollbackImportBatch(current, batch.id),
+                )}
+              >
+                Annulla importazione
+              </button>
+            </li>
+          ))}
+        </ul>
       </article>}
 
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel">
@@ -384,21 +759,111 @@ export function PrivateLedger({
           <label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label>
         </div>
 
-        {page === 'Spese' && ledger.accounts.length > 0 && <form onSubmit={e => submit(e, 'Movimento registrato.', (d, current) => addMovement(current, {
-          account: field(d, 'account'),
-          date: field(d, 'date'),
-          label: field(d, 'label'),
-          amount: parseCents(field(d, 'amount')),
-          kind: field(d, 'kind') as Movement['kind'],
-          targetAccount: field(d, 'target') || undefined,
-        }))}>
-          <label>Conto<select name="account">{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-          <label>Tipo<select name="kind"><option value="expense">Spesa</option><option value="income">Entrata</option><option value="transfer">Trasferimento</option></select></label>
-          <label>Destinazione per trasferimenti<select name="target"><option value="">Scegli conto</option>{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-          <label>Data<input name="date" type="date" required /></label>
-          <label>Descrizione<input name="label" required maxLength={120} /></label>
-          <label>Importo in EUR<input name="amount" required inputMode="decimal" /></label>
-          <button className="connect" disabled={busy}>Registra movimento</button>
+        {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
+          event.preventDefault()
+          const form = event.currentTarget
+          const d = new FormData(form)
+          const parsedAmount = parseCentsField(field(d, 'amount'))
+          const label = field(d, 'label')
+          const kind = field(d, 'kind') as Movement['kind']
+          const account = field(d, 'account')
+          const date = field(d, 'date')
+          const target = field(d, 'target')
+          const nextErrors: FieldErrors = {}
+          if (kind === 'transfer' && (!target || target === account)) {
+            nextErrors.target = 'Scegli un conto di destinazione diverso.'
+          }
+          if (!date) nextErrors.date = 'Seleziona una data.'
+          if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
+          if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
+          else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+          if (Object.keys(nextErrors).length > 0) {
+            setError('')
+            movementErrors.setErrors(nextErrors)
+            return
+          }
+          const amount = parsedAmount.ok ? parsedAmount.value : 0
+          movementErrors.clearAll()
+          saveLedger(
+            form,
+            'Movimento registrato.',
+            current => addMovement(current, {
+              account,
+              date,
+              label,
+              amount,
+              kind,
+              targetAccount: target || undefined,
+            }),
+            () => movementErrors.clearAll(),
+          )
+        }}>
+          <FormErrorSummary
+            errors={movementErrors.errors}
+            fieldLabels={movementFieldLabels}
+            fieldId={movementErrors.fieldId}
+            submitCount={movementErrors.submitCount}
+          />
+          <FormField label="Conto" id={movementErrors.fieldId('account')}>
+            {props => (
+              <select {...props} name="account" onChange={() => movementErrors.clearField('target')}>
+                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Tipo" id={movementErrors.fieldId('kind')}>
+            {props => (
+              <select {...props} name="kind" onChange={() => movementErrors.clearField('target')}>
+                <option value="expense">Spesa</option>
+                <option value="income">Entrata</option>
+                <option value="transfer">Trasferimento</option>
+              </select>
+            )}
+          </FormField>
+          <FormField label="Destinazione per trasferimenti" id={movementErrors.fieldId('target')} error={movementErrors.errors.target}>
+            {props => (
+              <select {...props} name="target" onChange={() => movementErrors.clearField('target')}>
+                <option value="">Scegli conto</option>
+                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Data" id={movementErrors.fieldId('date')} error={movementErrors.errors.date}>
+            {props => (
+              <input
+                {...props}
+                name="date"
+                type="date"
+                required
+                onChange={() => movementErrors.clearField('date')}
+              />
+            )}
+          </FormField>
+          <FormField label="Descrizione" id={movementErrors.fieldId('label')} error={movementErrors.errors.label}>
+            {props => (
+              <input
+                {...props}
+                name="label"
+                required
+                maxLength={120}
+                onChange={() => movementErrors.clearField('label')}
+              />
+            )}
+          </FormField>
+          <FormField label="Importo in EUR" id={movementErrors.fieldId('amount')} error={movementErrors.errors.amount}>
+            {props => (
+              <input
+                {...props}
+                name="amount"
+                required
+                inputMode="decimal"
+                onChange={() => movementErrors.clearField('amount')}
+              />
+            )}
+          </FormField>
+          <div className="form-submit-slot">
+            <button className="connect" disabled={busy}>Registra movimento</button>
+          </div>
         </form>}
 
         {sortedPeriod.length > 0 && <div className="bulk-toolbar">
@@ -448,125 +913,175 @@ export function PrivateLedger({
 
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
 
-        <ul className="ledger-list">
-          {sortedPeriod.map(m => {
-            const pair = findTransferPair(ledger.movements, m)
-            const isEditing = editingMovementId === m.id
-            const isSelected = visibleSelectedIds.includes(m.id)
-            const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
-            const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
-            return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
-              {isEditing ? <form className="inline-edit-form" onSubmit={e => submit(
-                e,
-                pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
-                (d, current) => updateMovement(current, m.id, {
-                  account: field(d, 'account'),
-                  date: field(d, 'date'),
-                  label: field(d, 'label'),
-                  amount: parseCents(field(d, 'amount')),
-                  kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
-                  targetAccount: field(d, 'target') || undefined,
-                }),
-                { reset: false, onSuccess: () => setEditingMovementId(null) },
-              )}>
-                <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
-                <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
-                <label>{pair ? 'Conto origine' : 'Conto'}
-                  <select name="account" defaultValue={sourceAccount}>
-                    {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  </select>
-                </label>
-                {pair ? <label>Conto destinazione
-                  <select name="target" defaultValue={targetAccount}>
-                    {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  </select>
-                </label> : <>
-                  <label>Tipo
-                    <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
-                      <option value="expense">Spesa</option>
-                      <option value="income">Entrata</option>
-                      <option value="transfer">Trasferimento</option>
-                    </select>
-                  </label>
-                  {editMovementKind === 'transfer' && <label>Destinazione
-                    <select name="target" defaultValue="">
-                      <option value="">Scegli conto</option>
+        {movementPage.total > 0 && <>
+          <p>Mostrati {movementPage.shown} di {movementPage.total} movimenti</p>
+          <ul className="ledger-list">
+            {movementPage.items.map(m => {
+              const pair = findTransferPair(ledger.movements, m)
+              const isEditing = editingMovementId === m.id
+              const isSelected = visibleSelectedIds.includes(m.id)
+              const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
+              const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
+              return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
+                {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
+                  e,
+                  pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
+                  (d, current) => updateMovement(current, m.id, {
+                    account: field(d, 'account'),
+                    date: field(d, 'date'),
+                    label: field(d, 'label'),
+                    amount: parseCents(field(d, 'amount')),
+                    kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
+                    targetAccount: field(d, 'target') || undefined,
+                  }),
+                  () => setEditingMovementId(null),
+                )}>
+                  <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
+                  <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
+                  <label>{pair ? 'Conto origine' : 'Conto'}
+                    <select name="account" defaultValue={sourceAccount}>
                       {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                     </select>
-                  </label>}
+                  </label>
+                  {pair ? <label>Conto destinazione
+                    <select name="target" defaultValue={targetAccount}>
+                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </label> : <>
+                    <label>Tipo
+                      <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
+                        <option value="expense">Spesa</option>
+                        <option value="income">Entrata</option>
+                        <option value="transfer">Trasferimento</option>
+                      </select>
+                    </label>
+                    {editMovementKind === 'transfer' && <label>Destinazione
+                      <select name="target" defaultValue="">
+                        <option value="">Scegli conto</option>
+                        {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                    </label>}
+                  </>}
+                  <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
+                  <div className="inline-actions">
+                    <button className="connect" disabled={busy}>Salva</button>
+                    <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
+                  </div>
+                </form> : <>
+                  <div className="ledger-row-main">
+                    <input
+                      type="checkbox"
+                      aria-label={`Seleziona ${m.label}`}
+                      checked={isSelected}
+                      onChange={() => toggleMovementSelection(m.id)}
+                    />
+                    <span className="ledger-row-text">
+                      {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
+                      {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
+                      {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
+                    </span>
+                  </div>
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      disabled={busy}
+                      onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
+                    >Modifica</button>
+                    {pair && m.transferGroup && <button
+                      type="button"
+                      className="quiet-button"
+                      disabled={busy}
+                      onClick={() => mutate('Trasferimento scollegato.', current => unlinkTransfer(current, m.transferGroup!))}
+                    >Scollega</button>}
+                    <button
+                      type="button"
+                      className="quiet-button danger-button"
+                      disabled={busy}
+                      onClick={() => mutate(
+                        pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
+                        current => deleteMovement(current, m.id),
+                        () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
+                      )}
+                    >Elimina</button>
+                  </div>
                 </>}
-                <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
-                <div className="inline-actions">
-                  <button className="connect" disabled={busy}>Salva</button>
-                  <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
-                </div>
-              </form> : <>
-                <div className="ledger-row-main">
-                  <input
-                    type="checkbox"
-                    aria-label={`Seleziona ${m.label}`}
-                    checked={isSelected}
-                    onChange={() => toggleMovementSelection(m.id)}
-                  />
-                  <span className="ledger-row-text">
-                    {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
-                    {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
-                    {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
-                  </span>
-                </div>
-                <div className="inline-actions">
-                  <button
-                    type="button"
-                    className="quiet-button"
-                    disabled={busy}
-                    onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
-                  >Modifica</button>
-                  {pair && m.transferGroup && <button
-                    type="button"
-                    className="quiet-button"
-                    disabled={busy}
-                    onClick={() => mutate('Trasferimento scollegato.', current => unlinkTransfer(current, m.transferGroup!))}
-                  >Scollega</button>}
-                  <button
-                    type="button"
-                    className="quiet-button danger-button"
-                    disabled={busy}
-                    onClick={() => mutate(
-                      pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
-                      current => deleteMovement(current, m.id),
-                      () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
-                    )}
-                  >Elimina</button>
-                </div>
-              </>}
-            </li>
-          })}
-        </ul>
+              </li>
+            })}
+          </ul>
+          {movementPage.hasMore && <button type="button" className="quiet-button" onClick={() => showMore(movementPage.total)}>Mostra altri</button>}
+        </>}
       </article>}
 
       {page === 'Condivisi' && <>
         <article className="panel investment-panel">
           <h2>Spazi condivisi locali</h2>
           <p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
-          <form onSubmit={e => submit(e, 'Spazio condiviso creato.', (d, current) => addSpace(current, {
-            name: field(d, 'name'),
-            member: field(d, 'member'),
-          }))}>
-            <label>Spazio<input name="name" maxLength={80} required /></label>
-            <label>Partecipante<input name="member" maxLength={80} required /></label>
-            <button className="connect" disabled={busy}>Crea spazio</button>
+          <form noValidate onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            const d = new FormData(form)
+            const name = field(d, 'name')
+            const member = field(d, 'member')
+            const nextErrors: FieldErrors = {}
+            if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
+            if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
+            if (Object.keys(nextErrors).length > 0) {
+              setError('')
+              spaceErrors.setErrors(nextErrors)
+              return
+            }
+            spaceErrors.clearAll()
+            saveLedger(
+              form,
+              'Spazio condiviso creato.',
+              current => addSpace(current, { name, member }),
+              () => spaceErrors.clearAll(),
+            )
+          }}>
+            <FormErrorSummary
+              errors={spaceErrors.errors}
+              fieldLabels={spaceFieldLabels}
+              fieldId={spaceErrors.fieldId}
+              submitCount={spaceErrors.submitCount}
+            />
+            <FormField label="Spazio" id={spaceErrors.fieldId('name')} error={spaceErrors.errors.name}>
+              {props => (
+                <input
+                  {...props}
+                  name="name"
+                  maxLength={80}
+                  required
+                  onChange={() => spaceErrors.clearField('name')}
+                />
+              )}
+            </FormField>
+            <FormField label="Partecipante" id={spaceErrors.fieldId('member')} error={spaceErrors.errors.member}>
+              {props => (
+                <input
+                  {...props}
+                  name="member"
+                  maxLength={80}
+                  required
+                  onChange={() => spaceErrors.clearField('member')}
+                />
+              )}
+            </FormField>
+            <div className="form-submit-slot">
+              <button className="connect" disabled={busy}>Crea spazio</button>
+            </div>
           </form>
         </article>
 
         {ledger.spaces.map(space => {
-          const net = sharedSpaceNet(space)
+          const net = spaceNetBalanceCents(space)
           const isEditingSpace = editingSpaceId === space.id
           return <article key={space.id} className="panel investment-panel">
-            {isEditingSpace ? <form className="inline-edit-form" onSubmit={e => submit(
+            {isEditingSpace ? <form className="inline-edit-form" onSubmit={e => submitInline(
               e,
               `Spazio "${space.name}" aggiornato.`,
               (d, current) => updateSpace(current, space.id, { name: field(d, 'name'), member: field(d, 'member') }),
-              { reset: false, onSuccess: () => setEditingSpaceId(null) },
+              () => setEditingSpaceId(null),
             )}>
               <label>Spazio<input name="name" defaultValue={space.name} maxLength={80} required /></label>
               <label>Partecipante<input name="member" defaultValue={space.member} maxLength={80} required /></label>
@@ -590,23 +1105,14 @@ export function PrivateLedger({
               </div>
             </div>}
 
-            <form onSubmit={e => submit(e, 'Spesa condivisa aggiunta.', (d, current) => addSharedExpense(current, space.id, {
-              label: field(d, 'label'),
-              cents: parseCents(field(d, 'amount')),
-              payer: field(d, 'payer') === 'me' ? 'me' : 'other',
-            }))}>
-              <label>Spesa<input name="label" maxLength={120} required /></label>
-              <label>Importo in EUR<input name="amount" required inputMode="decimal" /></label>
-              <label>Pagato da<select name="payer"><option value="me">Io</option><option value="other">{space.member}</option></select></label>
-              <button className="connect" disabled={busy}>Aggiungi spesa</button>
-            </form>
+            <SpaceExpenseForm space={space} busy={busy} onSave={saveLedger} />
 
             <ul className="ledger-list">
               {space.expenses.map(item => {
                 const key = `${space.id}:${item.id}`
                 const isEditingExpense = editingExpenseKey === key
                 return <li key={item.id} className="ledger-row">
-                  {isEditingExpense ? <form className="inline-edit-form" onSubmit={e => submit(
+                  {isEditingExpense ? <form className="inline-edit-form" onSubmit={e => submitInline(
                     e,
                     'Spesa condivisa aggiornata.',
                     (d, current) => updateSharedExpense(current, space.id, item.id, {
@@ -614,7 +1120,7 @@ export function PrivateLedger({
                       cents: parseCents(field(d, 'amount')),
                       payer: field(d, 'payer') === 'me' ? 'me' : 'other',
                     }),
-                    { reset: false, onSuccess: () => setEditingExpenseKey(null) },
+                    () => setEditingExpenseKey(null),
                   )}>
                     <label>Spesa<input name="label" defaultValue={item.label} maxLength={120} required /></label>
                     <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(item.cents)} required inputMode="decimal" /></label>
@@ -647,15 +1153,19 @@ export function PrivateLedger({
         })}
       </>}
 
-      {page !== 'Profilo' && <LocalCopilot context={JSON.stringify(page === 'Condivisi'
-        ? { spazi: ledger.spaces }
-        : {
-          conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(accountBalance(ledger, a.id)) })),
-          ...(page !== 'Conti' && {
-            periodo: { dal: from || null, al: through || null, numeroMovimenti: period.length, uscite: money(periodExpenses) },
-            movimentiRecenti: sortedPeriod.slice(0, 12).map(m => ({ data: m.date, descrizione: m.label, conto: accountName(m.account), importo: money(m.cents), tipo: m.kind })),
-          }),
-        })} />}
+      {page !== 'Profilo' && <LocalCopilot key={page} context={() => buildPrivateLedgerCopilotContext({
+        page,
+        ledger,
+        from,
+        through,
+        periodCount: period.length,
+        periodExpenses,
+        sortedPeriod,
+        accountName,
+        balance,
+        money,
+        netWorth,
+      })} />}
 
       {page === 'Profilo' && <article className="panel investment-panel">
         <h2>Accesso e sincronizzazione</h2>

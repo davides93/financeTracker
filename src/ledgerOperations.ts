@@ -101,7 +101,7 @@ function cleanupOrphanTransfers(movements: Movement[]): Movement[] {
 export function addAccount(
   ledger: Ledger,
   input: { name: string; provider: string; opening: number },
-  id = crypto.randomUUID(),
+  id: string = crypto.randomUUID(),
 ): Ledger {
   const name = input.name.trim()
   const provider = input.provider.trim()
@@ -328,7 +328,7 @@ export function linkMovementsAsTransfer(
   ledger: Ledger,
   idA: string,
   idB: string,
-  transferGroup = crypto.randomUUID(),
+  transferGroup: string = crypto.randomUUID(),
 ): Ledger {
   const a = ledger.movements.find(m => m.id === idA)
   const b = ledger.movements.find(m => m.id === idB)
@@ -421,7 +421,7 @@ export function bulkUpdateMovements(
   return { ...ledger, movements: updated }
 }
 
-export function tagImportBatch(movements: Movement[], batchId = crypto.randomUUID()): Movement[] {
+export function tagImportBatch(movements: Movement[], batchId: string = crypto.randomUUID()): Movement[] {
   return movements.map(m => ({ ...m, importBatchId: batchId }))
 }
 
@@ -461,7 +461,7 @@ export function deleteImportBatch(ledger: Ledger, batchId: string): Ledger {
   return { ...ledger, movements: cleanupOrphanTransfers(remaining) }
 }
 
-export function addSpace(ledger: Ledger, input: { name: string; member: string }, id = crypto.randomUUID()): Ledger {
+export function addSpace(ledger: Ledger, input: { name: string; member: string }, id: string = crypto.randomUUID()): Ledger {
   const name = input.name.trim()
   const member = input.member.trim()
   if (!name || !member) throw new Error('Inserisci nome dello spazio e partecipante.')
@@ -489,7 +489,7 @@ export function addSharedExpense(
   ledger: Ledger,
   spaceId: string,
   input: { label: string; cents: number; payer: SharedExpense['payer'] },
-  id = crypto.randomUUID(),
+  id: string = crypto.randomUUID(),
 ): Ledger {
   const label = input.label.trim()
   if (!label || input.cents <= 0) throw new Error('Inserisci descrizione e importo positivo.')

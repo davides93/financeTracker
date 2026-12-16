@@ -1,0 +1,7 @@
+# Extends the default ruleset; only allowlists a known false positive.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public localStorage key name used in tests (not a secret)"
+regexes = ['''orizzonte\.private-ledger\.v1''']

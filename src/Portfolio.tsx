@@ -1,23 +1,38 @@
 import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
+import { PaginatedList } from './PaginatedList'
 import { useRef, useState } from 'react'
+import { formatEur } from './formatters'
 import { parsePortfolioReport } from './portfolioReport'
 import type { Report } from './portfolioReport'
+import { FormErrorSummary, FormField } from './FormField'
+import { useFieldErrors } from './useFieldErrors'
 import './Portfolio.css'
 
-const eur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
 const percent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2 })
 const date = (iso: string) => iso.split('-').reverse().join('/')
 const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut', esempio: 'Esempio', avverso: 'Avverso', favorevole: 'Favorevole', invariato: 'Rendimento zero' }
 
-export function Portfolio({ showForecast, report, save }: {
-  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>
+const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
+const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
+
+export function Portfolio({ showForecast, report, save, onNavigate }: {
+  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
 }) {
   const [preview, setPreview] = useState<Report>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const [selected, setSelected] = useState('esempio')
+  const [directaOpen, setDirectaOpen] = useState(false)
+  const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
+  if (prevShowForecast !== showForecast) {
+    setPrevShowForecast(showForecast)
+    setError('')
+    setDirectaOpen(false)
+  }
+  const reportErrors = useFieldErrors()
+  const directaErrors = useFieldErrors()
   async function importReport(read: () => Promise<string>, previewOnly = false) {
     if (saving.current) return
     saving.current = true
@@ -34,7 +49,8 @@ export function Portfolio({ showForecast, report, save }: {
   const accounts = Object.entries(report?.config.accounts ?? {})
   const scenarioKey = report && Object.hasOwn(report.results, selected) ? selected : Object.keys(report?.results ?? {})[0]
   const scenario = report?.results[scenarioKey]
-  const initial = accounts.reduce((sum, [, account]) => sum + account.initial_eur, 0)
+  const initialCents = accounts.reduce((sum, [, account]) => sum + Math.round(account.initial_eur * 100), 0)
+  const initial = initialCents / 100
   const path = scenario?.path ?? []
   const max = Math.max(1, ...path.map(p => Math.max(p.total_eur, p.capital_without_returns_eur)))
   const line = (key: 'total_eur' | 'capital_without_returns_eur') => path.map((p, i) =>
@@ -46,16 +62,67 @@ export function Portfolio({ showForecast, report, save }: {
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
       <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. L’importazione sostituisce il rapporto precedente nell’archivio.</p>
-      <form onSubmit={event => {
+      <form noValidate onSubmit={event => {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('report')
-        void importReport(async () => {
-          if (!(file instanceof File) || !file.size || file.size > 3_000_000) throw new Error('Seleziona un rapporto JSON fino a 3 MB.')
-          return file.text()
-        })
+        if (!(file instanceof File) || !file.size) {
+          setError('')
+          reportErrors.setFieldError('report', 'Seleziona un file JSON.')
+          return
+        }
+        if (file.size > 3_000_000) {
+          setError('')
+          reportErrors.setFieldError('report', 'Seleziona un rapporto JSON fino a 3 MB.')
+          return
+        }
+        reportErrors.clearErrors()
+        if (saving.current) return
+        saving.current = true
+        setBusy(true)
+        setError('')
+        void (async () => {
+          let next: Report
+          try {
+            next = parsePortfolioReport(await file.text())
+          } catch (err) {
+            reportErrors.setFieldError('report', err instanceof Error ? err.message : 'Rapporto JSON non valido.')
+            saving.current = false
+            setBusy(false)
+            return
+          }
+          try {
+            await save(next)
+            setPreview(undefined)
+            reportErrors.clearAll()
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Importazione non riuscita.')
+          } finally {
+            saving.current = false
+            setBusy(false)
+          }
+        })()
       }}>
-        <label>Rapporto JSON <input name="report" type="file" accept=".json,application/json" required /></label>
-        <button className="connect" disabled={busy}>Salva rapporto</button>
+        <FormErrorSummary
+          errors={reportErrors.errors}
+          fieldLabels={reportFieldLabels}
+          fieldId={reportErrors.fieldId}
+          submitCount={reportErrors.submitCount}
+        />
+        <FormField label="Rapporto JSON" id={reportErrors.fieldId('report')} error={reportErrors.errors.report}>
+          {props => (
+            <input
+              {...props}
+              name="report"
+              type="file"
+              accept=".json,application/json"
+              required
+              onChange={() => reportErrors.clearField('report')}
+            />
+          )}
+        </FormField>
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy}>Salva rapporto</button>
+        </div>
       </form>
       <button className="quiet-button" disabled={busy || nativeStorage} onClick={() => void importReport(async () => {
         const response = await fetch('/api/portfolio')
@@ -66,12 +133,22 @@ export function Portfolio({ showForecast, report, save }: {
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>Motore CSV non ancora incluso nel pacchetto. Puoi importare il rapporto JSON e il backup cifrato dal browser.</p>}
       <p>Usa l’export PatrimonioTotale. L’anteprima aggiorna Directa e usa la stima Revolut e i PAC del monitor locale.</p>
-      <form onSubmit={event => {
+      <form noValidate onSubmit={event => {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('directa')
         setPreview(undefined)
+        if (!(file instanceof File) || !file.size) {
+          setError('')
+          directaErrors.setFieldError('directa', 'Seleziona un file CSV Directa.')
+          return
+        }
+        if (file.size > 2_000_000) {
+          setError('')
+          directaErrors.setFieldError('directa', 'Seleziona un CSV fino a 2 MB.')
+          return
+        }
+        directaErrors.clearErrors()
         void importReport(async () => {
-          if (!(file instanceof File) || !file.size || file.size > 2_000_000) throw new Error('Seleziona un CSV fino a 2 MB.')
           const response = await fetch('/api/directa-preview', {
             method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await file.arrayBuffer(),
           })
@@ -79,11 +156,31 @@ export function Portfolio({ showForecast, report, save }: {
           return response.text()
         }, true)
       }}>
-        <label>CSV Directa <input type="file" name="directa" accept=".csv,text/csv" required /></label>
-        <button className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
+        <FormErrorSummary
+          errors={directaErrors.errors}
+          fieldLabels={directaFieldLabels}
+          fieldId={directaErrors.fieldId}
+          submitCount={directaErrors.submitCount}
+          actionLabel="continuare"
+        />
+        <FormField label="CSV Directa" id={directaErrors.fieldId('directa')} error={directaErrors.errors.directa}>
+          {props => (
+            <input
+              {...props}
+              type="file"
+              name="directa"
+              accept=".csv,text/csv"
+              required
+              onChange={() => directaErrors.clearField('directa')}
+            />
+          )}
+        </FormField>
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
+        </div>
       </form>
       {preview?.directa_history && <div>
-        <p>Anteprima · Directa {eur.format(preview.config.accounts.directa.initial_eur)} al {date(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
+        <p>Anteprima · Directa {formatEur(preview.config.accounts.directa.initial_eur)} al {date(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
         <button className="connect" disabled={busy} onClick={() => {
           const payload = { ...preview, config: { ...preview.config, currency: 'EUR' } }
           void importReport(async () => JSON.stringify(payload))
@@ -91,36 +188,45 @@ export function Portfolio({ showForecast, report, save }: {
         <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
       </div>}
     </article>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="operational-alert">{error}</p>}
     {!report && <p>Nessun rapporto nell’archivio. Caricalo da Portafoglio.</p>}
     {report && <>
       {!showForecast && <>
-        <article className="panel investment-panel"><h2>Patrimonio complessivo</h2><strong className="investment-total">{eur.format(initial)}</strong><p>Somma delle ultime valorizzazioni disponibili, con date diverse.</p></article>
+        <article className="panel investment-panel">
+          <h2>Totale investimenti</h2>
+          <strong className="investment-total">{formatEur(initial)}</strong>
+          <p>Somma delle ultime valorizzazioni dei soli conti di investimento. Conti bancari e spazi condivisi sono riepilogati in {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Panoramica')}>Panoramica</button> : 'Panoramica'}.</p>
+        </article>
         <div className="investment-accounts">{accounts.map(([key, account]) => <article className="panel investment-panel" key={key}>
-          <h2>{labels[key] ?? key}</h2><strong className="investment-total">{eur.format(account.initial_eur)}</strong>
+          <h2>{labels[key] ?? key}</h2><strong className="investment-total">{formatEur(account.initial_eur)}</strong>
           <p>{key === 'revolut' ? 'Stima' : 'Valorizzazione'} al {date(account.as_of)}</p>
-          <p>PAC di {eur.format(account.monthly_eur ?? account.weekly_eur ?? 0)} {account.monthly_eur !== undefined ? 'al mese' : 'alla settimana'}</p>
+          <p>PAC di {formatEur(account.monthly_eur ?? account.weekly_eur ?? 0)} {account.monthly_eur !== undefined ? 'al mese' : 'alla settimana'}</p>
         </article>)}</div>
-        {report.directa_history && <details className="panel investment-panel">
+        {report.directa_history && <details className="panel investment-panel" onToggle={event => setDirectaOpen(event.currentTarget.open)}>
           <summary>Storico Directa · {report.directa_history.movements.length} movimenti</summary>
           <p>Valorizzazioni dal {date(report.directa_history.from)} al {date(report.directa_history.through)}.</p>
-          <ul>{report.directa_history.movements.map((m, index) => <li key={index}>{date(m.date)} · {m.description} · {eur.format(m.amount)}</li>)}</ul>
+          {directaOpen && <PaginatedList
+            items={report.directa_history.movements}
+            resetKey={report.directa_history}
+            getKey={(_, index) => index}
+            renderItem={m => <>{date(m.date)} · {m.description} · {formatEur(m.amount)}</>}
+          />}
         </details>}
-        {report.audit.snapshot_cash_difference_eur !== null && report.audit.snapshot_cash_difference_eur !== 0 && <p>Da riconciliare: {eur.format(report.audit.snapshot_cash_difference_eur)} di differenza di liquidità tra PDF e CSV Directa.</p>}
+        {report.audit.snapshot_cash_difference_eur !== null && report.audit.snapshot_cash_difference_eur !== 0 && <p>Da riconciliare: {formatEur(report.audit.snapshot_cash_difference_eur)} di differenza di liquidità tra PDF e CSV Directa.</p>}
     </>}
       {scenario && <article className="panel investment-panel">
         <div className="panel-heading"><div><h2>Scenari a cinque anni</h2><p>Ipotesi di rendimento con i PAC configurati</p></div>
           <label>Scenario <select aria-label="Scenario" value={scenarioKey} onChange={event => setSelected(event.target.value)}>{Object.keys(report.results).map(key => <option key={key} value={key}>{labels[key] ?? key}</option>)}</select></label>
         </div>
-        <strong className="investment-total">{eur.format(scenario.final.total_eur)}</strong><p>Valore ipotetico al {date(scenario.final.date)} · {Object.entries(scenario.rates).map(([key, rate]) => `${labels[key] ?? key} ${percent.format(rate)} annuo`).join(' · ')}</p>
+        <strong className="investment-total">{formatEur(scenario.final.total_eur)}</strong><p>Valore ipotetico al {date(scenario.final.date)} · {Object.entries(scenario.rates).map(([key, rate]) => `${labels[key] ?? key} ${percent.format(rate)} annuo`).join(' · ')}</p>
         <svg viewBox="0 0 600 200" role="img" aria-label="Andamento dello scenario e del capitale con rendimento zero">
           <polyline points={line('capital_without_returns_eur')} fill="none" stroke="#737b89" strokeWidth="2" strokeDasharray="6 4" />
           <polyline points={line('total_eur')} fill="none" stroke="#157463" strokeWidth="3" />
         </svg>
-        <p>Linea tratteggiata · Capitale iniziale e versamenti senza rendimento ({eur.format(scenario.final.capital_without_returns_eur)})</p>
+        <p>Linea tratteggiata · Capitale iniziale e versamenti senza rendimento ({formatEur(scenario.final.capital_without_returns_eur)})</p>
         <p>Scenari deterministici prima delle imposte personali. Il modello AI rimane in sperimentazione.</p>
       </article>}
-      <LocalCopilot context={JSON.stringify({
+      <LocalCopilot key={showForecast ? 'forecast' : 'portfolio'} context={JSON.stringify({
         ...(!showForecast && { conti: accounts, totale: initial }),
         scenario: scenarioKey,
         ipotesi: scenario?.rates,

@@ -9,7 +9,7 @@ import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
-type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check'
+type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
 
 const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
   const paths: Record<IconName, React.ReactNode> = {
@@ -24,23 +24,33 @@ const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
     lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2" /></>,
     repeat: <><path d="m17 1 4 4-4 4" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><path d="m7 23-4-4 4-4" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></>,
     check: <path d="m5 12 4 4L19 6" />,
+    menu: <><path d="M4 6h16M4 12h16M4 18h16" /></>,
   }
   return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>
 }
 
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
+const MOBILE_QUERY = '(max-width: 760px)'
 
 function App() {
-  const [activeNav, setActiveNav] = useState('Portafoglio')
+  const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Vault>()
   const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
   const [saving, setSaving] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
   const [statusError, setStatusError] = useState('')
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(MOBILE_QUERY).matches
+      : false
+  )
+  const [menuOpen, setMenuOpen] = useState(false)
 
   const vaultRef = useRef<Vault | undefined>(undefined)
   const historyRef = useRef<LedgerHistory>(history)
   const busyRef = useRef(false)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const workspaceRef = useRef<HTMLElement>(null)
 
   const handleUnlock = useCallback((unlocked: Vault) => {
     const cleared = emptyHistory()
@@ -152,14 +162,107 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [vault, handleUndo, handleRedo])
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mediaQuery = window.matchMedia(MOBILE_QUERY)
+    const onChange = (event: MediaQueryListEvent) => {
+      setIsMobile(event.matches)
+      if (!event.matches) setMenuOpen(false)
+    }
+    mediaQuery.addEventListener('change', onChange)
+    return () => mediaQuery.removeEventListener('change', onChange)
+  }, [])
+
+  useEffect(() => {
+    if (!isMobile || !menuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setMenuOpen(false)
+      menuButtonRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [isMobile, menuOpen])
+
+  function selectNav(target: string, moveFocusToWorkspace = false) {
+    setActiveNav(target)
+    if (isMobile) {
+      setMenuOpen(false)
+      if (moveFocusToWorkspace) {
+        requestAnimationFrame(() => workspaceRef.current?.focus())
+      }
+    }
+  }
+
+  const brandButton = (
+    <button type="button" className="brand" onClick={() => selectNav('Panoramica')} aria-label="Vai alla panoramica">
+      <span className="brand-mark" />Orizzonte
+    </button>
+  )
+
+  const profileButton = (
+    <button
+      type="button"
+      className={activeNav === 'Profilo' ? 'profile active' : 'profile'}
+      aria-current={activeNav === 'Profilo' ? 'page' : undefined}
+      onClick={() => selectNav('Profilo')}
+    >
+      <Icon name="lock" />
+      <span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
+    </button>
+  )
+
+  const navDrawer = (
+    <nav id="primary-nav" aria-label="Navigazione principale" hidden={isMobile && !menuOpen}>
+      {navItems.map(([label, icon]) => (
+        <button
+          key={label}
+          type="button"
+          onClick={() => selectNav(label, true)}
+          className={activeNav === label ? 'nav-item active' : 'nav-item'}
+          aria-current={activeNav === label ? 'page' : undefined}
+        >
+          <Icon name={icon} />
+          <span>{label}</span>
+        </button>
+      ))}
+    </nav>
+  )
+
   return <main className="app-shell">
     <aside className="sidebar">
-      <button className="brand" onClick={() => setActiveNav('Panoramica')} aria-label="Vai alla panoramica"><span className="brand-mark" />Orizzonte</button>
-      <nav aria-label="Navigazione principale">{navItems.map(([label, icon]) => <button key={label} onClick={() => setActiveNav(label)} className={activeNav === label ? 'nav-item active' : 'nav-item'}><Icon name={icon} />{label}</button>)}</nav>
-      <button className="profile" onClick={() => setActiveNav('Profilo')}><Icon name="lock" /><span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span></button>
+      {isMobile ? (
+        <>
+          <div className="sidebar-bar">
+            {brandButton}
+            <div className="sidebar-actions">
+              {profileButton}
+              <button
+                ref={menuButtonRef}
+                type="button"
+                className="menu-toggle"
+                aria-expanded={menuOpen}
+                aria-controls="primary-nav"
+                onClick={() => setMenuOpen(open => !open)}
+              >
+                <Icon name={menuOpen ? 'close' : 'menu'} size={16} />
+                <span>Menu</span>
+              </button>
+            </div>
+          </div>
+          {navDrawer}
+        </>
+      ) : (
+        <>
+          {brandButton}
+          {navDrawer}
+          {profileButton}
+        </>
+      )}
     </aside>
-    <section className="workspace">{vault && (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-      ? <><Portfolio key={activeNav} showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
+    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{vault && (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
+      ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
           await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
         }} />
         {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
@@ -170,12 +273,13 @@ function App() {
         }} />}
       </>
       : <PrivateLedger
-          key={activeNav}
+          key={vault ? 'unlocked' : 'locked'}
           page={activeNav}
           vault={vault}
           saving={saving}
           onUnlock={handleUnlock}
           onLock={handleLock}
+          onNavigate={setActiveNav}
           onCommit={commitLedger}
           canUndo={history.past.length > 0}
           canRedo={history.future.length > 0}

@@ -1,0 +1,196 @@
+name: Release
+
+# Publishes internally to this repository only: a GitHub Release (web bundle and
+# desktop installers) and a container image on GHCR. Trigger: push a tag vX.Y.Z.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  verify:
+    name: Verify tag and run checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: meta
+        name: Validate tag against main and app version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $tag does not point to a commit on main."
+            exit 1
+          fi
+          app_version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          pkg_version="$(node -p "require('./package.json').version")"
+          core="${version%%-*}"
+          if [ "$core" != "$app_version" ] || [ "$core" != "$pkg_version" ]; then
+            echo "::error::Tag $tag does not match tauri.conf.json ($app_version) and package.json ($pkg_version)."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  github-release:
+    name: GitHub Release (web bundle)
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package web bundle
+        shell: bash
+        run: |
+          name="orizzonte-web-${GITHUB_REF_NAME}.tar.gz"
+          tar -czf "$name" -C dist .
+          sha256sum "$name" > "$name.sha256"
+      - name: Create release and upload assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        shell: bash
+        run: |
+          flags=(--generate-notes --verify-tag)
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" --title "$GITHUB_REF_NAME" \
+            "orizzonte-web-${GITHUB_REF_NAME}.tar.gz" "orizzonte-web-${GITHUB_REF_NAME}.tar.gz.sha256"
+
+  container:
+    name: Container image on GHCR
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Log in to GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build image
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        shell: bash
+        run: |
+          repo="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+          docker build \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=${VERSION}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            -t "$repo:${VERSION}" .
+      - name: Smoke test image
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        shell: bash
+        run: |
+          repo="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+          docker run -d --name smoke -p 8080:8080 "$repo:${VERSION}"
+          for _ in $(seq 1 20); do
+            curl --fail --silent --output /dev/null http://127.0.0.1:8080/ && exit 0
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
+      - name: Push image
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        shell: bash
+        run: |
+          repo="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+          docker push "$repo:${VERSION}"
+          if [ "$PRERELEASE" = "false" ]; then
+            docker tag "$repo:${VERSION}" "$repo:latest"
+            docker push "$repo:latest"
+          fi
+
+  desktop:
+    name: Desktop installer (${{ matrix.label }})
+    needs: [verify, github-release]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            label: macOS
+          - os: ubuntu-24.04
+            label: Linux
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '26'
+          cache: npm
+      - name: Install Tauri Linux system libraries
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf build-essential pkg-config libssl-dev
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - run: npm ci
+      - name: Build installers (unsigned)
+        run: npm run tauri -- build
+      - name: Upload installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(src-tauri/target/release/bundle/dmg/*.dmg src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/appimage/*.AppImage src-tauri/target/release/bundle/rpm/*.rpm)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No installers produced."
+            exit 1
+          fi
+          for f in "${files[@]}"; do sha256sum "$f" > "$f.sha256"; done
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" "${files[@]/%/.sha256}" --clobber
