@@ -1,10 +1,11 @@
 import csv
-from datetime import datetime, timedelta
 import hashlib
 import math
-from pathlib import Path
 import tempfile
 import unittest
+from datetime import datetime, timedelta
+from itertools import pairwise
+from pathlib import Path
 
 from forecasting.core import (
     boundaries,
@@ -27,7 +28,10 @@ class EvaluationTests(unittest.TestCase):
             self.assertLess(max(history), min(target))
             self.assertEqual(history[-1], origin - 1)
             self.assertEqual(len(target), 7)
-        self.assertLess(max(y for _, _, ys in validation for y in ys), min(y for _, _, ys in test for y in ys))
+        self.assertLess(
+            max(y for _, _, ys in validation for y in ys),
+            min(y for _, _, ys in test for y in ys),
+        )
 
     def test_known_errors_and_interval_coverage(self):
         result = metrics([2, 4], [1, 5], [[0, 1, 2], [3, 5, 6]])
@@ -50,13 +54,24 @@ class EvaluationTests(unittest.TestCase):
     def test_csv_rejects_gap_duplicate_and_nan(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "series.csv"
-            for offsets, values in [([0, 1, 2], [1, 2, 3]), ([0, 1, 3], [1, 2, 3]),
-                                    ([0, 1, 1], [1, 2, 3]), ([0, 1, 2], [1, 2, "nan"])]:
+            for offsets, values in [
+                ([0, 1, 2], [1, 2, 3]),
+                ([0, 1, 3], [1, 2, 3]),
+                ([0, 1, 1], [1, 2, 3]),
+                ([0, 1, 2], [1, 2, "nan"]),
+            ]:
                 with path.open("w", newline="") as stream:
                     writer = csv.writer(stream)
                     writer.writerow(["timestamp", "target"])
                     for offset, value in zip(offsets, values):
-                        writer.writerow([(datetime(2025, 1, 1) + timedelta(days=offset)).isoformat(), value])
+                        writer.writerow(
+                            [
+                                (
+                                    datetime(2025, 1, 1) + timedelta(days=offset)  # noqa: DTZ001
+                                ).isoformat(),
+                                value,
+                            ]
+                        )
                 if offsets == [0, 1, 2] and values == [1, 2, 3]:
                     self.assertEqual(read_series(path)[1], [1, 2, 3])
                 else:
@@ -72,14 +87,21 @@ class EvaluationTests(unittest.TestCase):
             [100.0, 100.0 * math.exp(-0.6)],
         ]
         for prices in cases:
-            expected = max(abs(math.log(b) - math.log(a)) for a, b in zip(prices, prices[1:]))
+            expected = max(abs(math.log(b) - math.log(a)) for a, b in pairwise(prices))
             self.assertEqual(max_abs_log_return(prices), expected)
         self.assertEqual(max_abs_log_return([1.0, math.exp(0.5)]), 0.5)
         self.assertGreater(max_abs_log_return([100.0, 100.0 * math.exp(0.5001)]), 0.5)
 
     def test_max_abs_log_return_rejects_short_or_invalid_prices(self):
-        for bad in ([], [100.0], [100.0, 0.0], [100.0, -5.0],
-                    [100.0, float("nan")], [100.0, float("inf")], [100.0, float("-inf")]):
+        for bad in (
+            [],
+            [100.0],
+            [100.0, 0.0],
+            [100.0, -5.0],
+            [100.0, float("nan")],
+            [100.0, float("inf")],
+            [100.0, float("-inf")],
+        ):
             with self.assertRaises(ValueError):
                 max_abs_log_return(bad)
 
@@ -87,11 +109,17 @@ class EvaluationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             tuple_path = Path(folder) / "tuples.csv"
             dict_path = Path(folder) / "dicts.csv"
-            rows = [("2025-01-01", 100.0), ("2025-01-02", 101.5), ("2025-01-03", 102.25)]
+            rows = [
+                ("2025-01-01", 100.0),
+                ("2025-01-02", 101.5),
+                ("2025-01-03", 102.25),
+            ]
             digest = write_price_series_csv(tuple_path, rows)
             raw_bytes = tuple_path.read_bytes()
             self.assertEqual(digest, hashlib.sha256(raw_bytes).hexdigest())
-            self.assertEqual(raw_bytes.decode("utf-8").splitlines()[0], "timestamp,target")
+            self.assertEqual(
+                raw_bytes.decode("utf-8").splitlines()[0], "timestamp,target"
+            )
             self.assertEqual(read_series(tuple_path)[1], [100.0, 101.5, 102.25])
 
             dict_rows = [{"timestamp": ts, "target": val} for ts, val in rows]

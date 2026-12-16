@@ -1,19 +1,18 @@
 import csv
-from datetime import datetime
 import hashlib
 import io
 import json
 import math
-from pathlib import Path
 import sys
+import unittest
+from datetime import datetime
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 from unittest.mock import patch
 
 from forecasting.market_data import download
 from forecasting.recover_history import main as recover_main
-
 
 XNYS_DATES = ["2025-01-03", "2025-01-06", "2025-01-07", "2025-01-08", "2025-01-10"]
 
@@ -46,7 +45,9 @@ class _FakeFrame:
         with open(path, "w", newline="", encoding="utf-8") as stream:
             writer = csv.writer(stream)
             writer.writerow(["Date", "Close", "Adj Close"])
-            for ts, close_val, adj_val in zip(self._dates, self._close, self._adj_close):
+            for ts, close_val, adj_val in zip(
+                self._dates, self._close, self._adj_close
+            ):
                 writer.writerow([ts.date().isoformat(), close_val, adj_val])
 
 
@@ -74,10 +75,23 @@ def _write_provider_history(path, rows):
 
 class MarketDataDownloadTests(unittest.TestCase):
     def setUp(self):
-        self.position = {"ticker": "SPY", "quantity": 2.0, "currency": "USD", "calendar": "XNYS"}
+        self.position = {
+            "ticker": "SPY",
+            "quantity": 2.0,
+            "currency": "USD",
+            "calendar": "XNYS",
+        }
 
-    def test_download_writes_utf8_csv_hashes_and_leaves_normal_or_boundary_unflagged(self):
-        boundary_prices = [1.0, math.exp(0.5), math.exp(0.5), math.exp(0.5), math.exp(0.5)]
+    def test_download_writes_utf8_csv_hashes_and_leaves_normal_or_boundary_unflagged(
+        self,
+    ):
+        boundary_prices = [
+            1.0,
+            math.exp(0.5),
+            math.exp(0.5),
+            math.exp(0.5),
+            math.exp(0.5),
+        ]
         frame = _FakeFrame(XNYS_DATES, boundary_prices)
         with TemporaryDirectory() as folder:
             out = Path(folder)
@@ -87,9 +101,16 @@ class MarketDataDownloadTests(unittest.TestCase):
             self.assertEqual(result["status"], "downloaded_and_calendar_checked")
             self.assertIsNone(result["quality_flag"])
             self.assertEqual(result["max_abs_daily_log_return"], 0.5)
-            self.assertEqual(result["adjustment_vintage"], "latest_provider_snapshot_not_point_in_time")
-            self.assertEqual(result["csv_sha256"], hashlib.sha256(csv_path.read_bytes()).hexdigest())
-            self.assertEqual(csv_path.read_text(encoding="utf-8").splitlines()[0], "timestamp,target")
+            self.assertEqual(
+                result["adjustment_vintage"],
+                "latest_provider_snapshot_not_point_in_time",
+            )
+            self.assertEqual(
+                result["csv_sha256"], hashlib.sha256(csv_path.read_bytes()).hexdigest()
+            )
+            self.assertEqual(
+                csv_path.read_text(encoding="utf-8").splitlines()[0], "timestamp,target"
+            )
 
     def test_download_flags_large_jump_without_raising(self):
         prices = [100.0, 101.0, 202.0, 203.0, 204.0]
@@ -99,15 +120,23 @@ class MarketDataDownloadTests(unittest.TestCase):
             with patch.dict(sys.modules, {"yfinance": _fake_yfinance(frame)}):
                 result = download(self.position, "2025-01-03", "2025-01-11", out)
             self.assertEqual(result["quality_flag"], "review_large_price_jump")
-            self.assertEqual(result["max_abs_daily_log_return"], abs(math.log(202.0) - math.log(101.0)))
-            self.assertEqual(result["csv_sha256"], hashlib.sha256((out / "prices.csv").read_bytes()).hexdigest())
+            self.assertEqual(
+                result["max_abs_daily_log_return"],
+                abs(math.log(202.0) - math.log(101.0)),
+            )
+            self.assertEqual(
+                result["csv_sha256"],
+                hashlib.sha256((out / "prices.csv").read_bytes()).hexdigest(),
+            )
 
     def test_download_rejects_invalid_adjusted_price_with_expected_prefix(self):
         frame = _FakeFrame(XNYS_DATES, [100.0, 101.0, 0.0, 102.0, 103.0])
         with TemporaryDirectory() as folder:
-            with patch.dict(sys.modules, {"yfinance": _fake_yfinance(frame)}):
-                with self.assertRaises(ValueError) as ctx:
-                    download(self.position, "2025-01-03", "2025-01-11", Path(folder))
+            with (
+                patch.dict(sys.modules, {"yfinance": _fake_yfinance(frame)}),
+                self.assertRaises(ValueError) as ctx,
+            ):
+                download(self.position, "2025-01-03", "2025-01-11", Path(folder))
             self.assertTrue(str(ctx.exception).startswith("Invalid adjusted price"))
 
 
@@ -117,46 +146,85 @@ class RecoverHistoryTests(unittest.TestCase):
             source = Path(folder) / "source"
             output = Path(folder) / "recovered"
             source.mkdir()
-            (source / "manifest.json").write_text(json.dumps({"assets": assets}), encoding="utf-8")
+            (source / "manifest.json").write_text(
+                json.dumps({"assets": assets}), encoding="utf-8"
+            )
             for idx, rows in history_by_index.items():
                 ticker = assets[idx]["ticker"]
-                _write_provider_history(source / f"{idx:03d}-{ticker}" / "provider-history.csv", rows)
+                _write_provider_history(
+                    source / f"{idx:03d}-{ticker}" / "provider-history.csv", rows
+                )
             argv = ["recover_history", "--source", str(source), "--output", str(output)]
-            with patch.object(sys, "argv", argv), patch("sys.stdout", new=io.StringIO()):
+            with (
+                patch.object(sys, "argv", argv),
+                patch("sys.stdout", new=io.StringIO()),
+            ):
                 recover_main()
-            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            manifest = json.loads(
+                (output / "manifest.json").read_text(encoding="utf-8")
+            )
             csv_contents = {
-                path.name: path.read_bytes()
-                for path in output.glob("*.csv")
+                path.name: path.read_bytes() for path in output.glob("*.csv")
             }
             return manifest, csv_contents
 
     def test_recover_accepts_authorized_error_prefixes_and_hashes_utf8_csv(self):
         assets = [
-            {"ticker": "SPY", "quantity": 1.0, "currency": "USD", "calendar": "XNYS",
-             "error": "Invalid adjusted price for SPY at 2025-01-13"},
-            {"ticker": "QQQ", "quantity": 2.0, "currency": "USD", "calendar": "XNYS",
-             "error": "Missing or unexpected exchange sessions; do not forward-fill prices"},
+            {
+                "ticker": "SPY",
+                "quantity": 1.0,
+                "currency": "USD",
+                "calendar": "XNYS",
+                "error": "Invalid adjusted price for SPY at 2025-01-13",
+            },
+            {
+                "ticker": "QQQ",
+                "quantity": 2.0,
+                "currency": "USD",
+                "calendar": "XNYS",
+                "error": "Missing or unexpected exchange sessions; do not forward-fill prices",
+            },
         ]
         valid_rows = [(d, 100.0 + i, 100.0 + i) for i, d in enumerate(XNYS_DATES)]
         rows_with_tail = [*valid_rows, ("2025-01-13", "", "")]
-        manifest, csv_contents = self._run_recover(assets, {0: rows_with_tail, 1: valid_rows})
+        manifest, csv_contents = self._run_recover(
+            assets, {0: rows_with_tail, 1: valid_rows}
+        )
         self.assertEqual(len(manifest["assets"]), 2)
         self.assertEqual(manifest["excluded_assets"], [])
         for asset in manifest["assets"]:
             raw = csv_contents[f"{asset['ticker']}.csv"]
             self.assertEqual(asset["csv_sha256"], hashlib.sha256(raw).hexdigest())
-            self.assertEqual(asset["adjustment_vintage"], "latest_snapshot_not_point_in_time")
+            self.assertEqual(
+                asset["adjustment_vintage"], "latest_snapshot_not_point_in_time"
+            )
             self.assertEqual(raw.decode("utf-8").splitlines()[0], "timestamp,target")
 
-    def test_recover_gates_unauthorized_error_prefix_and_rejects_large_jump_or_bad_interior(self):
+    def test_recover_gates_unauthorized_error_prefix_and_rejects_large_jump_or_bad_interior(
+        self,
+    ):
         assets = [
-            {"ticker": "BADPREF", "quantity": 1.0, "currency": "USD", "calendar": "XNYS",
-             "error": "Currency mismatch for BADPREF: expected USD, received EUR"},
-            {"ticker": "BIGJUMP", "quantity": 1.0, "currency": "USD", "calendar": "XNYS",
-             "error": "Invalid adjusted price for BIGJUMP at 2025-01-13"},
-            {"ticker": "BADVAL", "quantity": 1.0, "currency": "USD", "calendar": "XNYS",
-             "error": "Invalid adjusted price for BADVAL at 2025-01-13"},
+            {
+                "ticker": "BADPREF",
+                "quantity": 1.0,
+                "currency": "USD",
+                "calendar": "XNYS",
+                "error": "Currency mismatch for BADPREF: expected USD, received EUR",
+            },
+            {
+                "ticker": "BIGJUMP",
+                "quantity": 1.0,
+                "currency": "USD",
+                "calendar": "XNYS",
+                "error": "Invalid adjusted price for BIGJUMP at 2025-01-13",
+            },
+            {
+                "ticker": "BADVAL",
+                "quantity": 1.0,
+                "currency": "USD",
+                "calendar": "XNYS",
+                "error": "Invalid adjusted price for BADVAL at 2025-01-13",
+            },
         ]
         normal_rows = [(d, 100.0 + i, 100.0 + i) for i, d in enumerate(XNYS_DATES)]
         jump_rows = [
@@ -178,10 +246,19 @@ class RecoverHistoryTests(unittest.TestCase):
             {0: normal_rows, 1: jump_rows, 2: bad_interior_rows},
         )
         self.assertEqual(manifest["assets"], [])
-        reasons = {item["ticker"]: item["reason"] for item in manifest["excluded_assets"]}
-        self.assertEqual(reasons["BADPREF"], "Original failure does not establish prior currency validation")
-        self.assertTrue(reasons["BIGJUMP"].startswith("Large unexplained adjusted log return:"))
-        self.assertEqual(reasons["BADVAL"], "Invalid interior adjusted close; no imputation allowed")
+        reasons = {
+            item["ticker"]: item["reason"] for item in manifest["excluded_assets"]
+        }
+        self.assertEqual(
+            reasons["BADPREF"],
+            "Original failure does not establish prior currency validation",
+        )
+        self.assertTrue(
+            reasons["BIGJUMP"].startswith("Large unexplained adjusted log return:")
+        )
+        self.assertEqual(
+            reasons["BADVAL"], "Invalid interior adjusted close; no imputation allowed"
+        )
 
 
 if __name__ == "__main__":

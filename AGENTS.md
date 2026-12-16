@@ -51,6 +51,14 @@ npm run build
 
 `npm run build` runs strict TypeScript project-reference typechecking (`tsc -b`, covering `src/`, `vite.config.ts`, and `tests/**/*.ts`) before the Vite production build; `npm run lint` runs `oxlint --deny-warnings`.
 
+### Python lint and format (Ruff)
+
+```bash
+python3 -m pip install ruff==0.17.6
+ruff check forecasting scripts tests
+ruff format --check forecasting scripts tests
+```
+
 ### Python Forecasting
 
 ```bash

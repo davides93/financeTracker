@@ -1,4 +1,5 @@
 """Deterministic cash-flow scenarios, not model forecasts or probabilities."""
+
 import argparse
 import calendar
 import json
@@ -45,7 +46,10 @@ def project(config, rates):
     for key in accounts:
         if not math.isfinite(rates[key]) or rates[key] <= -1:
             raise ValueError("Rates must be finite and above -100%")
-    events = {k: schedule(start, end, a.get("monthly_eur", 0), a.get("weekly_eur", 0)) for k, a in accounts.items()}
+    events = {
+        k: schedule(start, end, a.get("monthly_eur", 0), a.get("weekly_eur", 0))
+        for k, a in accounts.items()
+    }
     checkpoints = {add_months(start, i) for i in range(years * 12 + 1)}
     dates = sorted(checkpoints.union(*(set(v) for v in events.values())))
     initial = sum(balances.values())
@@ -61,9 +65,26 @@ def project(config, rates):
             contributed[key] += payment
         total = sum(balances.values())
         paid = sum(contributed.values())
-        path.append(dict(date=current.isoformat(), total_eur=total, accounts_eur=balances.copy(), new_contributions_eur=paid, capital_without_returns_eur=initial + paid, growth_eur=total - initial - paid, purchasing_power_eur=total / (1 + inflation) ** ((current - start).days / 365.25)))
+        path.append(
+            {
+                "date": current.isoformat(),
+                "total_eur": total,
+                "accounts_eur": balances.copy(),
+                "new_contributions_eur": paid,
+                "capital_without_returns_eur": initial + paid,
+                "growth_eur": total - initial - paid,
+                "purchasing_power_eur": total
+                / (1 + inflation) ** ((current - start).days / 365.25),
+            }
+        )
         previous = current
-    return dict(rates=rates, method="Constant effective annual net-cost rates; before personal taxes; ACT/365.25; contributions at end of day. Assumptions, not predictions or probability bounds.", contributions_by_account_eur=contributed, final=path[-1], path=path)
+    return {
+        "rates": rates,
+        "method": "Constant effective annual net-cost rates; before personal taxes; ACT/365.25; contributions at end of day. Assumptions, not predictions or probability bounds.",
+        "contributions_by_account_eur": contributed,
+        "final": path[-1],
+        "path": path,
+    }
 
 
 def main():
@@ -72,9 +93,14 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
-    results = {name: project(config, rates) for name, rates in config["scenarios"].items()}
+    results = {
+        name: project(config, rates) for name, rates in config["scenarios"].items()
+    }
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(dict(config=config, results=results), ensure_ascii=False, indent=2) + "\n")
+    args.output.write_text(
+        json.dumps({"config": config, "results": results}, ensure_ascii=False, indent=2)
+        + "\n"
+    )
     for name, result in results.items():
         print(name, json.dumps(result["final"], ensure_ascii=False))
 

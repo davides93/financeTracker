@@ -2,11 +2,11 @@
 
 import argparse
 import csv
-from datetime import date, datetime, timezone
 import json
 import math
-from pathlib import Path
 import re
+from datetime import UTC, date, datetime
+from pathlib import Path
 
 from .core import max_abs_log_return, read_series, write_price_series_csv
 
@@ -28,7 +28,14 @@ def read_portfolio(path):
         if not currency or not calendar:
             raise ValueError("Currency and calendar are required")
         seen.add(ticker)
-        result.append(dict(ticker=ticker, quantity=quantity, currency=currency, calendar=calendar))
+        result.append(
+            {
+                "ticker": ticker,
+                "quantity": quantity,
+                "currency": currency,
+                "calendar": calendar,
+            }
+        )
     return result
 
 
@@ -37,14 +44,23 @@ def download(position, start, end, output):
 
     ticker = position["ticker"]
     asset = yf.Ticker(ticker)
-    frame = asset.history(start=start, end=end, interval="1d", auto_adjust=False,
-                          actions=True, repair=False, raise_errors=True)
+    frame = asset.history(
+        start=start,
+        end=end,
+        interval="1d",
+        auto_adjust=False,
+        actions=True,
+        repair=False,
+        raise_errors=True,
+    )
     if frame.empty or "Adj Close" not in frame.columns:
         raise ValueError(f"No adjusted daily history for {ticker}")
     provider_metadata = asset.get_history_metadata()
     actual_currency = provider_metadata.get("currency")
     if actual_currency != position["currency"]:
-        raise ValueError(f"Currency mismatch for {ticker}: expected {position['currency']}, received {actual_currency}")
+        raise ValueError(
+            f"Currency mismatch for {ticker}: expected {position['currency']}, received {actual_currency}"
+        )
     # Keep the raw download and its corporate actions for later data-quality checks.
     frame.to_csv(output / "provider-history.csv")
     path = output / "prices.csv"
@@ -57,24 +73,42 @@ def download(position, start, end, output):
     csv_sha256 = write_price_series_csv(path, rows)
     times, prices = read_series(path, calendar=position["calendar"])
     largest_jump = max_abs_log_return(prices)
-    return {**position, "status": "downloaded_and_calendar_checked", "source": "Yahoo Finance via yfinance",
-            "yfinance_version": yf.__version__, "fetched_at_utc": datetime.now(timezone.utc).isoformat(),
-            "requested_start": start, "requested_end_exclusive": end,
-            "first_session": times[0].date().isoformat(), "last_session": times[-1].date().isoformat(),
-            "rows": len(times), "price_field": "Adj Close", "adjustment_vintage": "latest_provider_snapshot_not_point_in_time",
-            "last_close": float(frame['Close'].iloc[-1]), "last_adjusted_close": prices[-1],
-            "max_abs_daily_log_return": largest_jump,
-            "quality_flag": "review_large_price_jump" if largest_jump > 0.5 else None,
-            "exchange": provider_metadata.get("exchangeName"), "currency_verified": actual_currency,
-            "csv_sha256": csv_sha256, "file": str(path)}
+    return {
+        **position,
+        "status": "downloaded_and_calendar_checked",
+        "source": "Yahoo Finance via yfinance",
+        "yfinance_version": yf.__version__,
+        "fetched_at_utc": datetime.now(UTC).isoformat(),
+        "requested_start": start,
+        "requested_end_exclusive": end,
+        "first_session": times[0].date().isoformat(),
+        "last_session": times[-1].date().isoformat(),
+        "rows": len(times),
+        "price_field": "Adj Close",
+        "adjustment_vintage": "latest_provider_snapshot_not_point_in_time",
+        "last_close": float(frame["Close"].iloc[-1]),
+        "last_adjusted_close": prices[-1],
+        "max_abs_daily_log_return": largest_jump,
+        "quality_flag": "review_large_price_jump" if largest_jump > 0.5 else None,
+        "exchange": provider_metadata.get("exchangeName"),
+        "currency_verified": actual_currency,
+        "csv_sha256": csv_sha256,
+        "file": str(path),
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--portfolio", required=True)
     parser.add_argument("--start", required=True, help="YYYY-MM-DD, inclusive")
-    parser.add_argument("--end", required=True, help="YYYY-MM-DD, exclusive; exclude incomplete sessions")
-    parser.add_argument("--output", required=True, help="New directory, never overwritten")
+    parser.add_argument(
+        "--end",
+        required=True,
+        help="YYYY-MM-DD, exclusive; exclude incomplete sessions",
+    )
+    parser.add_argument(
+        "--output", required=True, help="New directory, never overwritten"
+    )
     args = parser.parse_args()
     if date.fromisoformat(args.start) >= date.fromisoformat(args.end):
         parser.error("start must precede end")
@@ -82,6 +116,7 @@ def main():
     root = Path(args.output)
     root.mkdir(parents=True, exist_ok=False)
     import yfinance as yf
+
     yf.set_tz_cache_location(str(root / ".provider-cache"))
     results = []
     for index, position in enumerate(positions):
@@ -89,15 +124,22 @@ def main():
         folder.mkdir()
         try:
             result = download(position, args.start, args.end, folder)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001
             result = {**position, "status": "failed", "error": str(error)}
         results.append(result)
         print(f"{position['ticker']}: {result['status']}", flush=True)
     with (root / "manifest.json").open("x", encoding="utf-8") as stream:
-        json.dump({"assets": results, "purpose": "personal_research", "orders_placed": False}, stream, indent=2, allow_nan=False)
+        json.dump(
+            {"assets": results, "purpose": "personal_research", "orders_placed": False},
+            stream,
+            indent=2,
+            allow_nan=False,
+        )
         stream.write("\n")
     if any(result["status"] == "failed" for result in results):
-        raise SystemExit("Some downloads failed; inspect manifest.json before using any data")
+        raise SystemExit(
+            "Some downloads failed; inspect manifest.json before using any data"
+        )
 
 
 if __name__ == "__main__":
