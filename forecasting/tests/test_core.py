@@ -67,7 +67,7 @@ class EvaluationTests(unittest.TestCase):
                         writer.writerow(
                             [
                                 (
-                                    datetime(2025, 1, 1) + timedelta(days=offset)  # noqa: DTZ001
+                                    datetime(2025, 1, 1) + timedelta(days=offset)
                                 ).isoformat(),
                                 value,
                             ]

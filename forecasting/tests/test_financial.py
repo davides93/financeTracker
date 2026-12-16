@@ -13,7 +13,7 @@ from forecasting.market_data import read_portfolio
 
 class FinancialTests(unittest.TestCase):
     def test_returns_are_backward_looking_and_correctly_aligned(self):
-        times = [datetime(2025, 1, d) for d in (2, 3, 6)]  # noqa: DTZ001
+        times = [datetime(2025, 1, d) for d in (2, 3, 6)]
         dates, returns = log_returns(times, [100, 110, 99])
         self.assertEqual(dates, times[1:])
         self.assertAlmostEqual(returns[0], math.log(1.1))

@@ -21,7 +21,7 @@ def money(value):
 
 def day(value):
     # This export uses US dates even when its headings are Italian.
-    return datetime.strptime(value.strip(), "%m/%d/%y").date().isoformat()  # noqa: DTZ007
+    return datetime.strptime(value.strip(), "%m/%d/%y").date().isoformat()
 
 
 def parse(path):
