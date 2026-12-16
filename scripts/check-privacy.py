@@ -176,6 +176,8 @@ def scan(mode):
                 "gitleaks",
                 "dir",
                 str(root),
+                "--config",
+                str(Path(__file__).resolve().parent.parent / ".gitleaks.toml"),
                 "--redact",
                 "--no-banner",
                 "--timeout",
