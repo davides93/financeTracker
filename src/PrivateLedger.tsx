@@ -1,6 +1,7 @@
 import { nativeStorage } from './vaultStorage'
 import { prepareHistory } from './historyImport'
 import { LocalCopilot } from './LocalCopilot'
+import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { formatCents, parseEurCents } from './formatters'
@@ -27,6 +28,31 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof prepareHistory>>>()
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [prevPage, setPrevPage] = useState(page)
+  const [hasSession, setHasSession] = useState(Boolean(vault))
+  if (prevPage !== page) {
+    setPrevPage(page)
+    setError('')
+    setNotice('')
+  }
+  if (hasSession !== Boolean(vault)) {
+    setHasSession(Boolean(vault))
+    if (!vault) {
+      setError('')
+      setNotice('')
+      setPreview(undefined)
+      setFrom('')
+      setThrough('')
+    }
+  }
+  function handleLock() {
+    setError('')
+    setNotice('')
+    setPreview(undefined)
+    setFrom('')
+    setThrough('')
+    onLock()
+  }
   const ledger = vault?.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger?.accounts), [ledger?.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger?.movements), [ledger?.movements])
@@ -57,7 +83,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
     })
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button>}</header>
+    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>}</header>
     {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {!ledger ? <article className="panel investment-panel">
       <h2>{hasVault() ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
@@ -150,7 +176,12 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           <label>Data<input name="date" type="date" required /></label><label>Descrizione<input name="label" required maxLength={120} /></label>
           <label>Importo in EUR<input name="amount" required inputMode="decimal" /></label><button className="connect" disabled={busy}>Registra movimento</button></form>}
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
-        <ul>{sortedPeriod.map(m => <li key={m.id}>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</li>)}</ul>
+        <PaginatedList
+          items={sortedPeriod}
+          resetKey={`${page}|${from}|${through}`}
+          getKey={m => m.id}
+          renderItem={m => <>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
+        />
       </article>}
       {page === 'Condivisi' && <>
         <article className="panel investment-panel"><h2>Spazi condivisi locali</h2><p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
@@ -173,7 +204,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           </article>
         })}
       </>}
-      {page !== 'Profilo' && <LocalCopilot context={() => buildPrivateLedgerCopilotContext({
+      {page !== 'Profilo' && <LocalCopilot key={page} context={() => buildPrivateLedgerCopilotContext({
         page,
         ledger,
         from,
