@@ -1,59 +1,79 @@
-# Repository Guide for Contributors and Coding Agents
+# AGENTS.md
 
-This repository contains a TypeScript/React frontend (`src/`, `tests/`), a Tauri native scaffold (`src-tauri/`), privacy guard scripts (`scripts/`, `.githooks/`), and a Python forecasting research lab (`forecasting/`).
+Instructions and local verification commands for contributors and coding agents working in this repository.
 
-## Local Checks (Matching CI)
+## Local CI Verification Commands
 
-Run these commands from the repository root before pushing changes.
+Run the relevant checks below before opening a pull request so local runs match `.github/workflows/ci.yml`.
 
-### Python Lint and Format (Python 3.12, Ruff 0.17.6)
+### Rust and Tauri (`src-tauri`)
 
-Configuration lives in `pyproject.toml` and the pinned Ruff version is listed in `forecasting/requirements-ci.txt`.
+The Tauri crate (`src-tauri/Cargo.toml`) requires Rust `>= 1.90` with the `rustfmt` and `clippy` components installed.
+
+On Ubuntu 24.04, install the required Tauri 2 system libraries first:
 
 ```bash
-# Check lint rules (must exit 0)
-ruff check forecasting scripts tests
-
-# Check formatting (must exit 0)
-ruff format --check forecasting scripts tests
-
-# Auto-format Python files
-ruff format forecasting scripts tests
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  libwebkit2gtk-4.1-dev \
+  libgtk-3-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev \
+  patchelf \
+  build-essential \
+  pkg-config \
+  libssl-dev
 ```
 
-### Python Unit Tests
+Ensure `dist/` exists so `tauri::generate_context!()` resolves `frontendDist` from `src-tauri/tauri.conf.json`, then run the exact CI checks:
 
 ```bash
-# Forecasting unit tests
-python3 -m unittest discover -s forecasting/tests -v
-
-# Privacy guard unit tests
-python3 -m unittest discover -s tests -p 'test_privacy.py' -v
+mkdir -p dist
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
 ```
 
-### Privacy Checks and Git Hooks
+To reformat Rust files before checking:
 
 ```bash
-# Run the staged privacy check (requires gitleaks on PATH)
-python3 scripts/check-privacy.py staged
-# Equivalent npm script:
-npm run privacy:check
-
-# Install local git hooks (.githooks/pre-commit and .githooks/pre-push)
-npm run hooks:install
+cargo fmt --manifest-path src-tauri/Cargo.toml
 ```
 
-`npm install` automatically runs `scripts/install-hooks.mjs`, which sets `core.hooksPath` to `.githooks`. The pre-commit hook runs `scripts/check-privacy.py staged` and then runs `ruff check` and `ruff format --check` on staged Python files.
-
-### Frontend Lint, Tests, and Build
+### Frontend
 
 ```bash
-# Lint TypeScript/React code with oxlint
+npm ci
 npm run lint
-
-# Run frontend/engine unit tests
 npm test
-
-# Type-check and build production bundle
 npm run build
 ```
+
+`npm run build` runs strict TypeScript project-reference typechecking (`tsc -b`, covering `src/`, `vite.config.ts`, and `tests/**/*.ts`) before the Vite production build; `npm run lint` runs `oxlint --deny-warnings`.
+
+### Python lint and format (Ruff)
+
+```bash
+python3 -m pip install ruff==0.17.6
+ruff check forecasting scripts tests
+ruff format --check forecasting scripts tests
+```
+
+### Python Forecasting
+
+```bash
+HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 python -m unittest discover -s forecasting/tests -v
+```
+
+### Privacy and Secrets
+
+```bash
+python3 -m unittest discover -s tests -p 'test_privacy.py' -v
+git ls-files --cached --ignored --exclude-standard
+```
+
+## Guardrails
+
+- Never commit personal financial data, backups, exports, `.env` files, or secrets; keep all test fixtures synthetic.
+- Pin all third-party GitHub Actions in `.github/workflows/` to full 40-character commit SHAs and set `persist-credentials: false` on `actions/checkout`.
+- Keep workflow permissions read-only (`permissions: contents: read`).

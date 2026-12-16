@@ -31,7 +31,9 @@ def blocked_path(name):
         ".venv",
         "__pycache__",
     }
-    if set(parts) & private_dirs or name.startswith(("forecasting/models/", "design/")):
+    if {part.lower() for part in parts} & private_dirs or name.lower().startswith(
+        ("forecasting/models/", "design/")
+    ):
         return True
     base = parts[-1].lower()
     if base.startswith((".env", "credentials", "service-account")):
@@ -82,10 +84,14 @@ def personal_text(text):
     if re.search(r"/(?:Users|home)/[A-Za-z0-9_.-]+/", text):
         return True
     # Italian tax codes and IBANs (including display spaces).
-    if re.search(r"\b[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z]\b", text):
+    if re.search(
+        r"\b[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z]\b", text, re.IGNORECASE
+    ):
         return True
-    for match in re.finditer(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b", text):
-        iban = match.group().replace(" ", "")
+    for match in re.finditer(
+        r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}\b", text, re.IGNORECASE
+    ):
+        iban = match.group().replace(" ", "").upper()
         if not 15 <= len(iban) <= 34:
             continue
         digits = "".join(
@@ -170,6 +176,8 @@ def scan(mode):
                 "gitleaks",
                 "dir",
                 str(root),
+                "--config",
+                str(Path(__file__).resolve().parent.parent / ".gitleaks.toml"),
                 "--redact",
                 "--no-banner",
                 "--timeout",

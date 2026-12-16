@@ -2,15 +2,13 @@
 
 import argparse
 import csv
-import hashlib
-import itertools
 import json
 import math
 import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from .core import read_series
+from .core import max_abs_log_return, read_series, write_price_series_csv
 
 
 def read_portfolio(path):
@@ -66,17 +64,15 @@ def download(position, start, end, output):
     # Keep the raw download and its corporate actions for later data-quality checks.
     frame.to_csv(output / "provider-history.csv")
     path = output / "prices.csv"
-    with path.open("x", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(["timestamp", "target"])
-        for timestamp, value in frame["Adj Close"].items():
-            if not math.isfinite(float(value)) or value <= 0:
-                raise ValueError(f"Invalid adjusted price for {ticker} at {timestamp}")
-            writer.writerow([timestamp.date().isoformat(), float(value)])
+    rows = []
+    for timestamp, value in frame["Adj Close"].items():
+        numeric = float(value)
+        if not math.isfinite(numeric) or numeric <= 0:
+            raise ValueError(f"Invalid adjusted price for {ticker} at {timestamp}")
+        rows.append((timestamp.date().isoformat(), numeric))
+    csv_sha256 = write_price_series_csv(path, rows)
     times, prices = read_series(path, calendar=position["calendar"])
-    largest_jump = max(
-        abs(math.log(b) - math.log(a)) for a, b in itertools.pairwise(prices)
-    )
+    largest_jump = max_abs_log_return(prices)
     return {
         **position,
         "status": "downloaded_and_calendar_checked",
@@ -96,7 +92,7 @@ def download(position, start, end, output):
         "quality_flag": "review_large_price_jump" if largest_jump > 0.5 else None,
         "exchange": provider_metadata.get("exchangeName"),
         "currency_verified": actual_currency,
-        "csv_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "csv_sha256": csv_sha256,
         "file": str(path),
     }
 
@@ -128,7 +124,7 @@ def main():
         folder.mkdir()
         try:
             result = download(position, args.start, args.end, folder)
-        except (OSError, ValueError, LookupError, TypeError, RuntimeError) as error:
+        except Exception as error:  # noqa: BLE001
             result = {**position, "status": "failed", "error": str(error)}
         results.append(result)
         print(f"{position['ticker']}: {result['status']}", flush=True)

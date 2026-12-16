@@ -1,9 +1,11 @@
 """Dependency-free data checks and chronological evaluation."""
 
 import csv
-import itertools
+import hashlib
 import math
 from datetime import datetime
+from itertools import pairwise
+from pathlib import Path
 
 
 def read_series(path, calendar=None):
@@ -16,7 +18,7 @@ def read_series(path, calendar=None):
     values = [float(row["target"]) for row in rows]
     if not all(math.isfinite(value) for value in values):
         raise ValueError("Targets must be finite")
-    intervals = [b - a for a, b in itertools.pairwise(times)]
+    intervals = [b - a for a, b in pairwise(times)]
     if any(x.total_seconds() <= 0 for x in intervals):
         raise ValueError("Timestamps must be ordered and unique")
     if calendar:
@@ -48,7 +50,31 @@ def log_returns(times, prices):
         raise ValueError("Need matching dates and at least two prices")
     if any(not math.isfinite(p) or p <= 0 for p in prices):
         raise ValueError("Log returns require finite positive prices")
-    return times[1:], [math.log(b) - math.log(a) for a, b in itertools.pairwise(prices)]
+    return times[1:], [math.log(b) - math.log(a) for a, b in pairwise(prices)]
+
+
+def max_abs_log_return(prices):
+    prices = list(prices)
+    if len(prices) < 2:
+        raise ValueError("Need at least two prices")
+    if any(not math.isfinite(p) or p <= 0 for p in prices):
+        raise ValueError("Log returns require finite positive prices")
+    return max(abs(math.log(b) - math.log(a)) for a, b in pairwise(prices))
+
+
+def write_price_series_csv(path, rows):
+    """Write a timestamp,target CSV exclusively in UTF-8 and return its SHA-256 hex digest."""
+    target = Path(path)
+    with target.open("x", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["timestamp", "target"])
+        for row in rows:
+            if isinstance(row, dict):
+                writer.writerow([row["timestamp"], row["target"]])
+            else:
+                timestamp, value = row
+                writer.writerow([timestamp, value])
+    return hashlib.sha256(target.read_bytes()).hexdigest()
 
 
 def directional_metrics(actual, predicted):

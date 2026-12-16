@@ -4,7 +4,8 @@ line-length = 88
 include = ["forecasting/**/*.py", "scripts/**/*.py", "tests/**/*.py"]
 
 [tool.ruff.lint]
-# Retain Ruff's strict default rule set without disabling rules globally.
+# Retain Ruff's default rule set. Naive datetimes are intentional (market dates, no timezone).
+extend-ignore = ["DTZ"]
 
 [tool.ruff.format]
 quote-style = "double"

@@ -3,11 +3,12 @@
 import argparse
 import csv
 import hashlib
-import itertools
 import json
 import math
 from datetime import date
 from pathlib import Path
+
+from .core import max_abs_log_return, write_price_series_csv
 
 
 def repair_split(rows, factor, first_adjusted, official_ex_date):
@@ -41,13 +42,7 @@ def repair_split(rows, factor, first_adjusted, official_ex_date):
         {**row, "target": values[i] / factor if i < boundary else values[i]}
         for i, row in enumerate(rows)
     ]
-    if (
-        max(
-            abs(math.log(b["target"]) - math.log(a["target"]))
-            for a, b in itertools.pairwise(output)
-        )
-        > 0.5
-    ):
+    if max_abs_log_return([row["target"] for row in output]) > 0.5:
         raise ValueError("Large discontinuities remain after the adjustment")
     return output, boundary
 
@@ -72,16 +67,13 @@ def main():
         rows, args.factor, args.first_adjusted_date, args.official_ex_date
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["timestamp", "target"])
-        writer.writeheader()
-        writer.writerows(repaired)
+    output_sha256 = write_price_series_csv(path, repaired)
     audit = {
         **vars(args),
         "rows_rescaled": count,
         "reason": "Provider history is only partially adjusted; earlier values are normalized into post-split units",
         "source_sha256": hashlib.sha256(Path(args.csv).read_bytes()).hexdigest(),
-        "output_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "output_sha256": output_sha256,
     }
     path.with_suffix(".audit.json").write_text(json.dumps(audit, indent=2))
     print(f"Rescaled {count} historical observations; original data retained")
