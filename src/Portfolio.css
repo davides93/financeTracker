@@ -14,3 +14,4 @@
 .investment-panel select { font: inherit; padding: 6px; }
 .inline-nav-link { border: 0; padding: 0; background: transparent; color: var(--green); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .inline-nav-link:hover { opacity: 0.8; }
+.investment-panel form { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; margin: 16px 0; }

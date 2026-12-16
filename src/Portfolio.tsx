@@ -5,11 +5,16 @@ import { useRef, useState } from 'react'
 import { formatEur } from './formatters'
 import { parsePortfolioReport } from './portfolioReport'
 import type { Report } from './portfolioReport'
+import { FormErrorSummary, FormField } from './FormField'
+import { useFieldErrors } from './useFieldErrors'
 import './Portfolio.css'
 
 const percent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2 })
 const date = (iso: string) => iso.split('-').reverse().join('/')
 const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut', esempio: 'Esempio', avverso: 'Avverso', favorevole: 'Favorevole', invariato: 'Rendimento zero' }
+
+const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
+const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
 
 export function Portfolio({ showForecast, report, save, onNavigate }: {
   showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
@@ -26,6 +31,8 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
     setError('')
     setDirectaOpen(false)
   }
+  const reportErrors = useFieldErrors()
+  const directaErrors = useFieldErrors()
   async function importReport(read: () => Promise<string>, previewOnly = false) {
     if (saving.current) return
     saving.current = true
@@ -55,16 +62,67 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
       <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. L’importazione sostituisce il rapporto precedente nell’archivio.</p>
-      <form onSubmit={event => {
+      <form noValidate onSubmit={event => {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('report')
-        void importReport(async () => {
-          if (!(file instanceof File) || !file.size || file.size > 3_000_000) throw new Error('Seleziona un rapporto JSON fino a 3 MB.')
-          return file.text()
-        })
+        if (!(file instanceof File) || !file.size) {
+          setError('')
+          reportErrors.setFieldError('report', 'Seleziona un file JSON.')
+          return
+        }
+        if (file.size > 3_000_000) {
+          setError('')
+          reportErrors.setFieldError('report', 'Seleziona un rapporto JSON fino a 3 MB.')
+          return
+        }
+        reportErrors.clearErrors()
+        if (saving.current) return
+        saving.current = true
+        setBusy(true)
+        setError('')
+        void (async () => {
+          let next: Report
+          try {
+            next = parsePortfolioReport(await file.text())
+          } catch (err) {
+            reportErrors.setFieldError('report', err instanceof Error ? err.message : 'Rapporto JSON non valido.')
+            saving.current = false
+            setBusy(false)
+            return
+          }
+          try {
+            await save(next)
+            setPreview(undefined)
+            reportErrors.clearAll()
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Importazione non riuscita.')
+          } finally {
+            saving.current = false
+            setBusy(false)
+          }
+        })()
       }}>
-        <label>Rapporto JSON <input name="report" type="file" accept=".json,application/json" required /></label>
-        <button className="connect" disabled={busy}>Salva rapporto</button>
+        <FormErrorSummary
+          errors={reportErrors.errors}
+          fieldLabels={reportFieldLabels}
+          fieldId={reportErrors.fieldId}
+          submitCount={reportErrors.submitCount}
+        />
+        <FormField label="Rapporto JSON" id={reportErrors.fieldId('report')} error={reportErrors.errors.report}>
+          {props => (
+            <input
+              {...props}
+              name="report"
+              type="file"
+              accept=".json,application/json"
+              required
+              onChange={() => reportErrors.clearField('report')}
+            />
+          )}
+        </FormField>
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy}>Salva rapporto</button>
+        </div>
       </form>
       <button className="quiet-button" disabled={busy || nativeStorage} onClick={() => void importReport(async () => {
         const response = await fetch('/api/portfolio')
@@ -75,12 +133,22 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>Motore CSV non ancora incluso nel pacchetto. Puoi importare il rapporto JSON e il backup cifrato dal browser.</p>}
       <p>Usa l’export PatrimonioTotale. L’anteprima aggiorna Directa e usa la stima Revolut e i PAC del monitor locale.</p>
-      <form onSubmit={event => {
+      <form noValidate onSubmit={event => {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('directa')
         setPreview(undefined)
+        if (!(file instanceof File) || !file.size) {
+          setError('')
+          directaErrors.setFieldError('directa', 'Seleziona un file CSV Directa.')
+          return
+        }
+        if (file.size > 2_000_000) {
+          setError('')
+          directaErrors.setFieldError('directa', 'Seleziona un CSV fino a 2 MB.')
+          return
+        }
+        directaErrors.clearErrors()
         void importReport(async () => {
-          if (!(file instanceof File) || !file.size || file.size > 2_000_000) throw new Error('Seleziona un CSV fino a 2 MB.')
           const response = await fetch('/api/directa-preview', {
             method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await file.arrayBuffer(),
           })
@@ -88,8 +156,28 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           return response.text()
         }, true)
       }}>
-        <label>CSV Directa <input type="file" name="directa" accept=".csv,text/csv" required /></label>
-        <button className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
+        <FormErrorSummary
+          errors={directaErrors.errors}
+          fieldLabels={directaFieldLabels}
+          fieldId={directaErrors.fieldId}
+          submitCount={directaErrors.submitCount}
+          actionLabel="continuare"
+        />
+        <FormField label="CSV Directa" id={directaErrors.fieldId('directa')} error={directaErrors.errors.directa}>
+          {props => (
+            <input
+              {...props}
+              type="file"
+              name="directa"
+              accept=".csv,text/csv"
+              required
+              onChange={() => directaErrors.clearField('directa')}
+            />
+          )}
+        </FormField>
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
+        </div>
       </form>
       {preview?.directa_history && <div>
         <p>Anteprima · Directa {formatEur(preview.config.accounts.directa.initial_eur)} al {date(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
@@ -100,7 +188,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
       </div>}
     </article>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="operational-alert">{error}</p>}
     {!report && <p>Nessun rapporto nell’archivio. Caricalo da Portafoglio.</p>}
     {report && <>
       {!showForecast && <>

@@ -1,6 +1,9 @@
 import { nativeStorage } from './vaultStorage'
 import { useRef, useState } from 'react'
 import { PaginatedList } from './PaginatedList'
+import { FormErrorSummary, FormField } from './FormField'
+import { useFieldErrors } from './useFieldErrors'
+import type { FieldErrors } from './useFieldErrors'
 
 export type RevolutSnapshot = {
   first_transaction: string
@@ -13,6 +16,11 @@ export type RevolutSnapshot = {
   movements: { date: string; type: string; ticker: string; amount: string; currency: string }[]
 }
 
+const revolutFieldLabels: Record<string, string> = {
+  account: 'Estratto Trading CSV',
+  pnl: 'Profitti e perdite CSV',
+}
+
 export function RevolutInvestments({ snapshot, save }: {
   snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>
 }) {
@@ -22,6 +30,7 @@ export function RevolutInvestments({ snapshot, save }: {
   const [error, setError] = useState('')
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [movementsOpen, setMovementsOpen] = useState(false)
+  const revolutErrors = useFieldErrors()
   async function run(action: () => Promise<void>) {
     if (pending.current) return
     pending.current = true
@@ -43,29 +52,75 @@ export function RevolutInvestments({ snapshot, save }: {
   return <article className="panel investment-panel">
     <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>Motore Trading non ancora incluso nel pacchetto. Ripristina un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
     <p>Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo. Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale a zero.</p>
-    <form onSubmit={event => {
+    <form noValidate onSubmit={event => {
       event.preventDefault()
       const form = new FormData(event.currentTarget)
       setPreview(undefined)
+      const account = form.get('account')
+      const pnl = form.get('pnl')
+      const nextErrors: FieldErrors = {}
+      const accountFile = account instanceof File && account.size > 0 ? account : undefined
+      const pnlFile = pnl instanceof File && pnl.size > 0 ? pnl : undefined
+      if (!accountFile) nextErrors.account = 'Seleziona il file CSV dell’estratto Trading.'
+      else if (accountFile.size > 2_000_000) nextErrors.account = 'Il file Estratto Trading supera il limite di 2 MB.'
+      if (!pnlFile) nextErrors.pnl = 'Seleziona il file CSV Profitti e perdite.'
+      else if (pnlFile.size > 2_000_000) nextErrors.pnl = 'Il file Profitti e perdite supera il limite di 2 MB.'
+      if (accountFile && pnlFile && !nextErrors.account && !nextErrors.pnl && accountFile.size + pnlFile.size > 2_000_000) {
+        nextErrors.account = 'La dimensione combinata dei due CSV supera 2 MB.'
+        nextErrors.pnl = 'La dimensione combinata dei due CSV supera 2 MB.'
+      }
+      if (Object.keys(nextErrors).length > 0) {
+        setError('')
+        revolutErrors.setErrors(nextErrors)
+        return
+      }
+      if (!accountFile || !pnlFile) return
+      revolutErrors.clearErrors()
       void run(async () => {
-        const account = form.get('account')
-        const pnl = form.get('pnl')
-        if (!(account instanceof File) || !(pnl instanceof File) || !account.size || !pnl.size || account.size + pnl.size > 2_000_000) {
-          throw new Error('Seleziona entrambi i CSV, fino a 2 MB complessivi.')
-        }
         const response = await fetch('/api/revolut-preview', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ account: await account.text(), pnl: await pnl.text() }),
+          body: JSON.stringify({ account: await accountFile.text(), pnl: await pnlFile.text() }),
         })
         if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e il motore locale.')
         setPreview(await response.json() as RevolutSnapshot)
       })
     }}>
-      <label>Estratto Trading CSV <input type="file" name="account" accept=".csv,text/csv" required /></label>
-      <label>Profitti e perdite CSV <input type="file" name="pnl" accept=".csv,text/csv" required /></label>
-      <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
+      <FormErrorSummary
+        errors={revolutErrors.errors}
+        fieldLabels={revolutFieldLabels}
+        fieldId={revolutErrors.fieldId}
+        submitCount={revolutErrors.submitCount}
+        actionLabel="continuare"
+      />
+      <FormField label="Estratto Trading CSV" id={revolutErrors.fieldId('account')} error={revolutErrors.errors.account}>
+        {props => (
+          <input
+            {...props}
+            type="file"
+            name="account"
+            accept=".csv,text/csv"
+            required
+            onChange={() => revolutErrors.clearField('account')}
+          />
+        )}
+      </FormField>
+      <FormField label="Profitti e perdite CSV" id={revolutErrors.fieldId('pnl')} error={revolutErrors.errors.pnl}>
+        {props => (
+          <input
+            {...props}
+            type="file"
+            name="pnl"
+            accept=".csv,text/csv"
+            required
+            onChange={() => revolutErrors.clearField('pnl')}
+          />
+        )}
+      </FormField>
+      <div className="form-submit-slot">
+        <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
+      </div>
     </form>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert" className="operational-alert">{error}</p>}
     {visible && <>
       <p>{preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti · {visible.positions.filter(p => p.open).length} posizioni aperte · {visible.realized_pnl_lots} lotti venduti riconciliati</p>
       <p>Dal {visible.first_transaction.slice(0, 10)} al {visible.last_transaction.slice(0, 10)} · cassa ricostruita {Object.entries(visible.cash).map(([currency, amount]) => `${amount} ${currency}`).join(', ') || '—'}</p>

@@ -3,13 +3,15 @@ import { prepareHistory } from './historyImport'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
-import { formatCents, parseEurCents } from './formatters'
+import { formatCents } from './formatters'
 import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
-import type { Ledger, Movement } from './ledgerVault'
+import type { Ledger, Movement, Space } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
+import { FormErrorSummary, FormField } from './FormField'
+import { useFieldErrors } from './useFieldErrors'
+import type { FieldErrors } from './useFieldErrors'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
@@ -27,10 +29,131 @@ function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
   }
   return accounts.map(a => `${a.label} al ${formatIsoDateIt(a.asOf)}`).join(' · ')
 }
-function cents(value: string) {
-  const parsed = parseEurCents(value)
-  if (Number.isNaN(parsed)) throw new Error('Inserisci un importo con al massimo due decimali.')
-  return parsed
+function parseCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
+  const normalized = value.replace(',', '.')
+  if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
+    return { ok: false, error: 'Inserisci un importo con al massimo due decimali.' }
+  }
+  return { ok: true, value: Math.round(Number(normalized) * 100) }
+}
+
+const unlockFieldLabels: Record<string, string> = {
+  password: 'Passphrase',
+  backup: 'Ripristina da copia cifrata (facoltativo)',
+}
+
+const accountFieldLabels: Record<string, string> = {
+  name: 'Nome',
+  opening: 'Saldo iniziale in EUR',
+}
+
+const historyFieldLabels: Record<string, string> = {
+  history: 'Estratto CSV',
+}
+
+const movementFieldLabels: Record<string, string> = {
+  target: 'Destinazione per trasferimenti',
+  date: 'Data',
+  label: 'Descrizione',
+  amount: 'Importo in EUR',
+}
+
+const spaceFieldLabels: Record<string, string> = {
+  name: 'Spazio',
+  member: 'Partecipante',
+}
+
+const expenseFieldLabels: Record<string, string> = {
+  label: 'Spesa',
+  amount: 'Importo in EUR',
+}
+
+function SpaceExpenseForm({
+  space,
+  busy,
+  onSave,
+}: {
+  space: Space
+  busy: boolean
+  onSave: (form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
+}) {
+  const expenseErrors = useFieldErrors()
+
+  return (
+    <form
+      noValidate
+      onSubmit={event => {
+        event.preventDefault()
+        const form = event.currentTarget
+        const d = new FormData(form)
+        const label = field(d, 'label')
+        const parsedAmount = parseCents(field(d, 'amount'))
+        const nextErrors: FieldErrors = {}
+        if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
+        if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
+        else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+        if (Object.keys(nextErrors).length > 0) {
+          expenseErrors.setErrors(nextErrors)
+          return
+        }
+        const amount = parsedAmount.ok ? parsedAmount.value : 0
+        const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
+        expenseErrors.clearAll()
+        onSave(
+          form,
+          current => ({
+            ...current,
+            spaces: current.spaces.map(s =>
+              s.id === space.id
+                ? { ...s, expenses: [...s.expenses, { id: crypto.randomUUID(), label, cents: amount, payer }] }
+                : s,
+            ),
+          }),
+          () => expenseErrors.clearAll(),
+        )
+      }}
+    >
+      <FormErrorSummary
+        errors={expenseErrors.errors}
+        fieldLabels={expenseFieldLabels}
+        fieldId={expenseErrors.fieldId}
+        submitCount={expenseErrors.submitCount}
+      />
+      <FormField label="Spesa" id={expenseErrors.fieldId('label')} error={expenseErrors.errors.label}>
+        {props => (
+          <input
+            {...props}
+            name="label"
+            maxLength={120}
+            required
+            onChange={() => expenseErrors.clearField('label')}
+          />
+        )}
+      </FormField>
+      <FormField label="Importo in EUR" id={expenseErrors.fieldId('amount')} error={expenseErrors.errors.amount}>
+        {props => (
+          <input
+            {...props}
+            name="amount"
+            required
+            inputMode="decimal"
+            onChange={() => expenseErrors.clearField('amount')}
+          />
+        )}
+      </FormField>
+      <FormField label="Pagato da" id={expenseErrors.fieldId('payer')}>
+        {props => (
+          <select {...props} name="payer">
+            <option value="me">Io</option>
+            <option value="other">{space.member}</option>
+          </select>
+        )}
+      </FormField>
+      <div className="form-submit-slot">
+        <button className="connect" disabled={busy}>Aggiungi spesa</button>
+      </div>
+    </form>
+  )
 }
 
 export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
@@ -68,6 +191,11 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     setThrough('')
     onLock()
   }
+  const unlockErrors = useFieldErrors()
+  const accountErrors = useFieldErrors()
+  const historyErrors = useFieldErrors()
+  const movementErrors = useFieldErrors()
+  const spaceErrors = useFieldErrors()
   const ledger = vault?.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger?.accounts), [ledger?.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger?.movements), [ledger?.movements])
@@ -85,41 +213,109 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     try { await action() } catch (err) { setError(err instanceof Error ? err.message : 'Operazione non riuscita') }
     finally { locked.current = false; setBusy(false) }
   }
-  function submit(event: FormEvent<HTMLFormElement>, update: (data: FormData, current: Ledger) => Ledger) {
-    event.preventDefault()
+  function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
     if (!vault) return
-    const form = event.currentTarget
-    const data = new FormData(form)
     void run(async () => {
-      const next = update(data, vault.ledger)
+      const next = update(vault.ledger)
       await vault.save(next, vault.ledger)
       onUnlock({ ...vault, ledger: next })
       form.reset()
+      onSuccess?.()
       setNotice('Salvato nell’archivio privato.')
     })
   }
   return <div className="investment private-ledger">
     <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>}</header>
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
     {!ledger ? <article className="panel investment-panel">
       <h2>{hasVault() ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
       <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
-      <form onSubmit={event => {
+      <form noValidate onSubmit={event => {
         event.preventDefault()
         const form = event.currentTarget
         const data = new FormData(form)
         const password = String(data.get('password') ?? '')
         const backup = data.get('backup')
-        form.reset()
+        const file = backup instanceof File && backup.size ? backup : undefined
+        const nextErrors: FieldErrors = {}
+        if (!password || password.length < 12) {
+          nextErrors.password = 'Inserisci una passphrase di almeno 12 caratteri.'
+        }
+        if (file && file.size > 10_000_000) {
+          nextErrors.backup = 'Seleziona un backup JSON fino a 10 MB.'
+        }
+        if (Object.keys(nextErrors).length > 0) {
+          setError('')
+          unlockErrors.setErrors(nextErrors)
+          return
+        }
+        unlockErrors.clearErrors()
         void run(async () => {
-          try {
-            const file = backup instanceof File && backup.size ? backup : undefined
-            if (file && file.size > 10_000_000) throw new Error('Backup troppo grande.')
-            onUnlock(await unlockVault(password, file ? await file.text() : undefined))
+          let backupText: string | undefined
+          if (file) {
+            try {
+              backupText = await file.text()
+              JSON.parse(backupText)
+            } catch {
+              unlockErrors.setFieldError('backup', 'File di backup non valido o danneggiato.')
+              return
+            }
           }
-          catch { throw new Error('Impossibile aprire l’archivio. Controlla passphrase e disponibilità dello spazio del browser.') }
+          try {
+            const opened = await unlockVault(password, backupText)
+            form.reset()
+            unlockErrors.clearAll()
+            onUnlock(opened)
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'OperationError') {
+              unlockErrors.setFieldError('password', 'Passphrase non corretta.')
+              return
+            }
+            if (file && err instanceof Error && (err.message.includes('Formato archivio') || err.message.includes('Ripristino'))) {
+              unlockErrors.setFieldError('backup', err.message)
+              return
+            }
+            throw new Error('Impossibile aprire l’archivio. Controlla la disponibilità dello spazio del browser.')
+          }
         })
-      }}><label>Passphrase<input type="password" name="password" minLength={12} required autoComplete={hasVault() ? 'current-password' : 'new-password'} /></label>{!hasVault() && <label>Ripristina da copia cifrata (facoltativo)<input type="file" name="backup" accept=".json,application/json" /></label>}<button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button></form>
+      }}>
+        <FormErrorSummary
+          errors={unlockErrors.errors}
+          fieldLabels={unlockFieldLabels}
+          fieldId={unlockErrors.fieldId}
+          submitCount={unlockErrors.submitCount}
+          actionLabel="continuare"
+        />
+        <FormField label="Passphrase" id={unlockErrors.fieldId('password')} error={unlockErrors.errors.password}>
+          {props => (
+            <input
+              {...props}
+              type="password"
+              name="password"
+              minLength={12}
+              required
+              autoComplete={hasVault() ? 'current-password' : 'new-password'}
+              onChange={() => unlockErrors.clearField('password')}
+            />
+          )}
+        </FormField>
+        {!hasVault() && (
+          <FormField label="Ripristina da copia cifrata (facoltativo)" id={unlockErrors.fieldId('backup')} error={unlockErrors.errors.backup}>
+            {props => (
+              <input
+                {...props}
+                type="file"
+                name="backup"
+                accept=".json,application/json"
+                onChange={() => unlockErrors.clearField('backup')}
+              />
+            )}
+          </FormField>
+        )}
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button>
+        </div>
+      </form>
     </article> : <>
       {page === 'Panoramica' && netWorth && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
@@ -184,30 +380,127 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{formatCents(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
       </div>}
-      {page === 'Conti' && <article className="panel investment-panel"><h2>Aggiungi conto o carta</h2><form onSubmit={e => submit(e, (d, current) => {
+      {page === 'Conti' && <article className="panel investment-panel"><h2>Aggiungi conto o carta</h2><form noValidate onSubmit={event => {
+        event.preventDefault()
+        const form = event.currentTarget
+        const d = new FormData(form)
         const name = field(d, 'name')
-        if (!name) throw new Error('Inserisci un nome.')
-        return { ...current, accounts: [...current.accounts, { id: crypto.randomUUID(), name, provider: field(d, 'provider'), opening: cents(field(d, 'opening')) }] }
-      })}>
-        <label>Istituto<select name="provider"><option>ING</option><option>Revolut</option><option>American Express</option><option>Altro</option></select></label>
-        <label>Nome<input name="name" required maxLength={80} /></label><label>Saldo iniziale in EUR<input name="opening" defaultValue="0" required inputMode="decimal" /></label>
-        <button className="connect" disabled={busy}>Salva conto</button></form><p>Registrazione manuale. Il collegamento agli istituti richiede un provider Open Banking configurato.</p></article>}
+        const parsedOpening = parseCents(field(d, 'opening'))
+        const nextErrors: FieldErrors = {}
+        if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
+        if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
+        if (Object.keys(nextErrors).length > 0) {
+          setError('')
+          accountErrors.setErrors(nextErrors)
+          return
+        }
+        const opening = parsedOpening.ok ? parsedOpening.value : 0
+        accountErrors.clearAll()
+        saveLedger(
+          form,
+          current => ({ ...current, accounts: [...current.accounts, { id: crypto.randomUUID(), name, provider: field(d, 'provider'), opening }] }),
+          () => accountErrors.clearAll(),
+        )
+      }}>
+        <FormErrorSummary
+          errors={accountErrors.errors}
+          fieldLabels={accountFieldLabels}
+          fieldId={accountErrors.fieldId}
+          submitCount={accountErrors.submitCount}
+        />
+        <FormField label="Istituto" id={accountErrors.fieldId('provider')}>
+          {props => (
+            <select {...props} name="provider">
+              <option>ING</option>
+              <option>Revolut</option>
+              <option>American Express</option>
+              <option>Altro</option>
+            </select>
+          )}
+        </FormField>
+        <FormField label="Nome" id={accountErrors.fieldId('name')} error={accountErrors.errors.name}>
+          {props => (
+            <input
+              {...props}
+              name="name"
+              required
+              maxLength={80}
+              onChange={() => accountErrors.clearField('name')}
+            />
+          )}
+        </FormField>
+        <FormField label="Saldo iniziale in EUR" id={accountErrors.fieldId('opening')} error={accountErrors.errors.opening}>
+          {props => (
+            <input
+              {...props}
+              name="opening"
+              defaultValue="0"
+              required
+              inputMode="decimal"
+              onChange={() => accountErrors.clearField('opening')}
+            />
+          )}
+        </FormField>
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy}>Salva conto</button>
+        </div>
+      </form><p>Registrazione manuale. Il collegamento agli istituti richiede un provider Open Banking configurato.</p></article>}
       {page === 'Conti' && ledger.accounts.length > 0 && <article className="panel investment-panel">
         <h2>Importa storico movimenti</h2>
         <p>CSV in EUR. Usa Data, Descrizione, Importo con segno e Valuta, oppure un estratto Revolut con intestazioni inglesi. Il saldo iniziale deve precedere i movimenti importati.</p>
-        <form onSubmit={event => {
+        <form noValidate onSubmit={event => {
           event.preventDefault()
           const data = new FormData(event.currentTarget)
           const file = data.get('history')
           setPreview(undefined)
+          if (!(file instanceof File) || !file.size) {
+            setError('')
+            historyErrors.setFieldError('history', 'Seleziona un file CSV.')
+            return
+          }
+          if (file.size > 5_000_000) {
+            setError('')
+            historyErrors.setFieldError('history', 'Seleziona un CSV fino a 5 MB.')
+            return
+          }
+          historyErrors.clearErrors()
           void run(async () => {
-            if (!(file instanceof File) || !file.size || file.size > 5_000_000) throw new Error('Seleziona un CSV fino a 5 MB.')
-            setPreview(await prepareHistory(await file.text(), field(data, 'account'), ledger.movements))
+            try {
+              setPreview(await prepareHistory(await file.text(), field(data, 'account'), ledger.movements))
+            } catch (err) {
+              historyErrors.setFieldError('history', err instanceof Error ? err.message : 'Estratto CSV non valido.')
+            }
           })
         }}>
-          <label>Conto di importazione<select name="account">{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-          <label>Estratto CSV<input type="file" name="history" accept=".csv,text/csv" required /></label>
-          <button className="connect" disabled={busy}>Analizza estratto</button>
+          <FormErrorSummary
+            errors={historyErrors.errors}
+            fieldLabels={historyFieldLabels}
+            fieldId={historyErrors.fieldId}
+            submitCount={historyErrors.submitCount}
+            actionLabel="continuare"
+          />
+          <FormField label="Conto di importazione" id={historyErrors.fieldId('account')}>
+            {props => (
+              <select {...props} name="account">
+                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Estratto CSV" id={historyErrors.fieldId('history')} error={historyErrors.errors.history}>
+            {props => (
+              <input
+                {...props}
+                type="file"
+                name="history"
+                accept=".csv,text/csv"
+                required
+                onChange={() => historyErrors.clearField('history')}
+              />
+            )}
+          </FormField>
+          <div className="form-submit-slot">
+            <button className="connect" disabled={busy}>Analizza estratto</button>
+          </div>
         </form>
         {preview && <div>
           <p>{preview.rows} righe · {preview.movements.length} nuovi movimenti · {preview.duplicates} già presenti · {preview.skipped} non contabilizzati</p>
@@ -230,26 +523,111 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
         <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>
         <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label></div>
-        {page === 'Spese' && ledger.accounts.length > 0 && <form onSubmit={e => submit(e, (d, current) => {
-          const amount = cents(field(d, 'amount'))
+        {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
+          event.preventDefault()
+          const form = event.currentTarget
+          const d = new FormData(form)
+          const parsedAmount = parseCents(field(d, 'amount'))
           const label = field(d, 'label')
           const kind = field(d, 'kind') as Movement['kind']
           const account = field(d, 'account')
           const date = field(d, 'date')
-          if (!label || amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
-          const movement: Movement = { id: crypto.randomUUID(), account, date, label, kind, cents: kind === 'income' ? amount : -amount }
-          const movements = [...current.movements, movement]
-          if (kind === 'transfer') {
-            const target = field(d, 'target')
-            if (!target || target === account) throw new Error('Scegli un conto di destinazione diverso.')
-            movements.push({ ...movement, id: crypto.randomUUID(), account: target, cents: amount })
+          const target = field(d, 'target')
+          const nextErrors: FieldErrors = {}
+          if (kind === 'transfer' && (!target || target === account)) {
+            nextErrors.target = 'Scegli un conto di destinazione diverso.'
           }
-          return { ...current, movements }
-        })}><label>Conto<select name="account">{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-          <label>Tipo<select name="kind"><option value="expense">Spesa</option><option value="income">Entrata</option><option value="transfer">Trasferimento</option></select></label>
-          <label>Destinazione per trasferimenti<select name="target"><option value="">Scegli conto</option>{ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
-          <label>Data<input name="date" type="date" required /></label><label>Descrizione<input name="label" required maxLength={120} /></label>
-          <label>Importo in EUR<input name="amount" required inputMode="decimal" /></label><button className="connect" disabled={busy}>Registra movimento</button></form>}
+          if (!date) nextErrors.date = 'Seleziona una data.'
+          if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
+          if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
+          else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+          if (Object.keys(nextErrors).length > 0) {
+            setError('')
+            movementErrors.setErrors(nextErrors)
+            return
+          }
+          const amount = parsedAmount.ok ? parsedAmount.value : 0
+          movementErrors.clearAll()
+          saveLedger(
+            form,
+            current => {
+              const movement: Movement = { id: crypto.randomUUID(), account, date, label, kind, cents: kind === 'income' ? amount : -amount }
+              const movements = [...current.movements, movement]
+              if (kind === 'transfer') {
+                movements.push({ ...movement, id: crypto.randomUUID(), account: target, cents: amount })
+              }
+              return { ...current, movements }
+            },
+            () => movementErrors.clearAll(),
+          )
+        }}>
+          <FormErrorSummary
+            errors={movementErrors.errors}
+            fieldLabels={movementFieldLabels}
+            fieldId={movementErrors.fieldId}
+            submitCount={movementErrors.submitCount}
+          />
+          <FormField label="Conto" id={movementErrors.fieldId('account')}>
+            {props => (
+              <select {...props} name="account" onChange={() => movementErrors.clearField('target')}>
+                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Tipo" id={movementErrors.fieldId('kind')}>
+            {props => (
+              <select {...props} name="kind" onChange={() => movementErrors.clearField('target')}>
+                <option value="expense">Spesa</option>
+                <option value="income">Entrata</option>
+                <option value="transfer">Trasferimento</option>
+              </select>
+            )}
+          </FormField>
+          <FormField label="Destinazione per trasferimenti" id={movementErrors.fieldId('target')} error={movementErrors.errors.target}>
+            {props => (
+              <select {...props} name="target" onChange={() => movementErrors.clearField('target')}>
+                <option value="">Scegli conto</option>
+                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Data" id={movementErrors.fieldId('date')} error={movementErrors.errors.date}>
+            {props => (
+              <input
+                {...props}
+                name="date"
+                type="date"
+                required
+                onChange={() => movementErrors.clearField('date')}
+              />
+            )}
+          </FormField>
+          <FormField label="Descrizione" id={movementErrors.fieldId('label')} error={movementErrors.errors.label}>
+            {props => (
+              <input
+                {...props}
+                name="label"
+                required
+                maxLength={120}
+                onChange={() => movementErrors.clearField('label')}
+              />
+            )}
+          </FormField>
+          <FormField label="Importo in EUR" id={movementErrors.fieldId('amount')} error={movementErrors.errors.amount}>
+            {props => (
+              <input
+                {...props}
+                name="amount"
+                required
+                inputMode="decimal"
+                onChange={() => movementErrors.clearField('amount')}
+              />
+            )}
+          </FormField>
+          <div className="form-submit-slot">
+            <button className="connect" disabled={busy}>Registra movimento</button>
+          </div>
+        </form>}
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
         <PaginatedList
           items={sortedPeriod}
@@ -260,22 +638,65 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       </article>}
       {page === 'Condivisi' && <>
         <article className="panel investment-panel"><h2>Spazi condivisi locali</h2><p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
-          <form onSubmit={e => submit(e, (d, current) => {
-            const name = field(d, 'name'), member = field(d, 'member')
-            if (!name || !member) throw new Error('Inserisci nome dello spazio e partecipante.')
-            return { ...current, spaces: [...current.spaces, { id: crypto.randomUUID(), name, member, expenses: [] }] }
-          })}><label>Spazio<input name="name" maxLength={80} required /></label><label>Partecipante<input name="member" maxLength={80} required /></label><button className="connect" disabled={busy}>Crea spazio</button></form>
+          <form noValidate onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            const d = new FormData(form)
+            const name = field(d, 'name')
+            const member = field(d, 'member')
+            const nextErrors: FieldErrors = {}
+            if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
+            if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
+            if (Object.keys(nextErrors).length > 0) {
+              setError('')
+              spaceErrors.setErrors(nextErrors)
+              return
+            }
+            spaceErrors.clearAll()
+            saveLedger(
+              form,
+              current => ({ ...current, spaces: [...current.spaces, { id: crypto.randomUUID(), name, member, expenses: [] }] }),
+              () => spaceErrors.clearAll(),
+            )
+          }}>
+            <FormErrorSummary
+              errors={spaceErrors.errors}
+              fieldLabels={spaceFieldLabels}
+              fieldId={spaceErrors.fieldId}
+              submitCount={spaceErrors.submitCount}
+            />
+            <FormField label="Spazio" id={spaceErrors.fieldId('name')} error={spaceErrors.errors.name}>
+              {props => (
+                <input
+                  {...props}
+                  name="name"
+                  maxLength={80}
+                  required
+                  onChange={() => spaceErrors.clearField('name')}
+                />
+              )}
+            </FormField>
+            <FormField label="Partecipante" id={spaceErrors.fieldId('member')} error={spaceErrors.errors.member}>
+              {props => (
+                <input
+                  {...props}
+                  name="member"
+                  maxLength={80}
+                  required
+                  onChange={() => spaceErrors.clearField('member')}
+                />
+              )}
+            </FormField>
+            <div className="form-submit-slot">
+              <button className="connect" disabled={busy}>Crea spazio</button>
+            </div>
+          </form>
         </article>
         {ledger.spaces.map(space => {
           const net = spaceNetBalanceCents(space)
           return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
-            <form onSubmit={e => submit(e, (d, current) => {
-              const amount = cents(field(d, 'amount')), label = field(d, 'label')
-              if (!label || amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
-              const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-              return { ...current, spaces: current.spaces.map(s => s.id === space.id ? { ...s, expenses: [...s.expenses, { id: crypto.randomUUID(), label, cents: amount, payer }] } : s) }
-            })}><label>Spesa<input name="label" maxLength={120} required /></label><label>Importo in EUR<input name="amount" required inputMode="decimal" /></label><label>Pagato da<select name="payer"><option value="me">Io</option><option value="other">{space.member}</option></select></label><button className="connect" disabled={busy}>Aggiungi spesa</button></form>
-            <ul>{space.expenses.map(item => <li key={item.id}>{item.label} · {formatCents(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
+            <SpaceExpenseForm space={space} busy={busy} onSave={saveLedger} />
+            <ul>{space.expenses.map(item => <li key={item.id}>{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
           </article>
         })}
       </>}
