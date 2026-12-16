@@ -8,18 +8,33 @@ import { formatCents, parseEurCents } from './formatters'
 import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
 import type { Ledger, Movement } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
+import type { InvestmentAccountSummary } from './netWorth'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
+const money = formatCents
+const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
+function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
+  if (accounts.length === 0) return ''
+  const uniqueDates = new Set(accounts.map(a => a.asOf))
+  if (uniqueDates.size === 1) {
+    const names = accounts.length === 1
+      ? accounts[0].label
+      : `${accounts.slice(0, -1).map(a => a.label).join(', ')} e ${accounts[accounts.length - 1].label}`
+    return `${names} · al ${formatIsoDateIt(accounts[0].asOf)}`
+  }
+  return accounts.map(a => `${a.label} al ${formatIsoDateIt(a.asOf)}`).join(' · ')
+}
 function cents(value: string) {
   const parsed = parseEurCents(value)
   if (Number.isNaN(parsed)) throw new Error('Inserisci un importo con al massimo due decimali.')
   return parsed
 }
 
-export function PrivateLedger({ page, vault, onUnlock, onLock }: {
-  page: string; vault?: Vault; onUnlock: (vault: Vault) => void; onLock: () => void
+export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
+  page: string; vault?: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
@@ -62,6 +77,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
+  const netWorth = ledger ? computeNetWorth(ledger) : undefined
   async function run(action: () => Promise<void>) {
     if (locked.current) return
     locked.current = true
@@ -105,6 +121,65 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
         })
       }}><label>Passphrase<input type="password" name="password" minLength={12} required autoComplete={hasVault() ? 'current-password' : 'new-password'} /></label>{!hasVault() && <label>Ripristina da copia cifrata (facoltativo)<input type="file" name="backup" accept=".json,application/json" /></label>}<button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button></form>
     </article> : <>
+      {page === 'Panoramica' && netWorth && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
+        <div className="net-worth-header">
+          <h2 className="net-worth-label">Patrimonio netto totale</h2>
+          <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
+          <p className="net-worth-subtitle">Aggiornato da conti, investimenti e spazi condivisi</p>
+        </div>
+        <div
+          className="net-worth-bar"
+          role="img"
+          aria-label="Ripartizione patrimonio: Liquidità conti, Investimenti, Spazi condivisi"
+        >
+          {netWorth.allocation.bankPct > 0 && <div
+            className="net-worth-segment net-worth-segment-bank"
+            style={{ width: `${netWorth.allocation.bankPct}%` }}
+            title={`Liquidità conti: ${money(netWorth.bankCashCents)}`}
+          />}
+          {netWorth.allocation.investmentsPct > 0 && <div
+            className="net-worth-segment net-worth-segment-investments"
+            style={{ width: `${netWorth.allocation.investmentsPct}%` }}
+            title={`Investimenti: ${money(netWorth.investmentsCents)}`}
+          />}
+          {netWorth.allocation.sharedPct > 0 && <div
+            className="net-worth-segment net-worth-segment-shared"
+            style={{ width: `${netWorth.allocation.sharedPct}%` }}
+            title={`Spazi condivisi: ${signedMoney(netWorth.sharedNetCents)}`}
+          />}
+        </div>
+        <div className="net-worth-pillars">
+          <div className="net-worth-pillar">
+            <h3>Liquidità conti</h3>
+            <strong className="net-worth-pillar-value">{money(netWorth.bankCashCents)}</strong>
+            <p className="net-worth-pillar-detail">
+              {netWorth.bankAccountCount > 0
+                ? `${netWorth.bankAccountCount} ${netWorth.bankAccountCount === 1 ? 'conto registrato' : 'conti registrati'}`
+                : <>Nessun conto registrato · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Conti')}>Aggiungi in Conti</button> : 'aggiungi in Conti'}</>}
+            </p>
+          </div>
+          <div className="net-worth-pillar">
+            <h3>Investimenti</h3>
+            <strong className="net-worth-pillar-value">{money(netWorth.investmentsCents)}</strong>
+            <p className="net-worth-pillar-detail">
+              {netWorth.hasPortfolio
+                ? formatInvestmentDetails(netWorth.investmentAccounts)
+                : <>Nessun rapporto importato · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Portafoglio')}>Importa in Portafoglio</button> : 'importa in Portafoglio'}</>}
+            </p>
+          </div>
+          <div className="net-worth-pillar">
+            <h3>Spazi condivisi</h3>
+            <strong className={`net-worth-pillar-value${netWorth.sharedNetCents > 0 ? ' positive' : netWorth.sharedNetCents < 0 ? ' negative' : ''}`}>
+              {signedMoney(netWorth.sharedNetCents)}
+            </strong>
+            <p className="net-worth-pillar-detail">
+              {netWorth.sharedSpaceCount > 0
+                ? `${netWorth.sharedSpaceCount} ${netWorth.sharedSpaceCount === 1 ? 'spazio attivo' : 'spazi attivi'}${netWorth.sharedNetCents < 0 ? ' · saldo da saldare' : ''}`
+                : <>Nessuno spazio attivo · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Condivisi')}>Crea in Condivisi</button> : 'crea in Condivisi'}</>}
+            </p>
+          </div>
+        </div>
+      </section>}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{formatCents(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
@@ -192,8 +267,8 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
           })}><label>Spazio<input name="name" maxLength={80} required /></label><label>Partecipante<input name="member" maxLength={80} required /></label><button className="connect" disabled={busy}>Crea spazio</button></form>
         </article>
         {ledger.spaces.map(space => {
-          const net = space.expenses.reduce((sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)), 0)
-          return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${formatCents(net)}` : `Devi ${formatCents(-net)} a ${space.member}`}</p>
+          const net = spaceNetBalanceCents(space)
+          return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
             <form onSubmit={e => submit(e, (d, current) => {
               const amount = cents(field(d, 'amount')), label = field(d, 'label')
               if (!label || amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
@@ -214,7 +289,8 @@ export function PrivateLedger({ page, vault, onUnlock, onLock }: {
         sortedPeriod,
         accountName,
         balance,
-        money: formatCents,
+        money,
+        netWorth,
       })} />}
       {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>

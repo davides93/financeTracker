@@ -30,7 +30,7 @@ const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'walle
 const MOBILE_QUERY = '(max-width: 760px)'
 
 function App() {
-  const [activeNav, setActiveNav] = useState('Portafoglio')
+  const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -141,7 +141,7 @@ function App() {
       )}
     </aside>
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{vault && (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-      ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} save={async report => {
+      ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
           const ledger = { ...vault.ledger, portfolio: report }
           await vault.save(ledger, vault.ledger)
           setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -157,7 +157,7 @@ function App() {
           setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
         }} />}
       </>
-      : <PrivateLedger key={vault ? 'unlocked' : 'locked'} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} />}
+      : <PrivateLedger key={vault ? 'unlocked' : 'locked'} page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
     </section>
   </main>
 }

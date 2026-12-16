@@ -1,4 +1,5 @@
 import type { Account, Ledger, Movement } from './ledgerVault.ts'
+import type { NetWorthSummary } from './netWorth.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -44,6 +45,7 @@ export function buildPrivateLedgerCopilotContext({
   accountName,
   balance,
   money,
+  netWorth,
 }: {
   page: string
   ledger: Ledger
@@ -55,10 +57,25 @@ export function buildPrivateLedgerCopilotContext({
   accountName: (id: string) => string
   balance: (id: string, opening: number) => number
   money: (cents: number) => string
+  netWorth?: NetWorthSummary
 }): string {
   return JSON.stringify(page === 'Condivisi'
     ? { spazi: ledger.spaces }
     : {
+      ...(page === 'Panoramica' && netWorth && {
+        patrimonioNetto: {
+          totale: money(netWorth.totalNetWorthCents),
+          liquiditaConti: money(netWorth.bankCashCents),
+          investimenti: money(netWorth.investmentsCents),
+          spaziCondivisi: netWorth.sharedNetCents > 0 ? `+${money(netWorth.sharedNetCents)}` : money(netWorth.sharedNetCents),
+          contiInvestimento: netWorth.investmentAccounts.map(a => ({
+            nome: a.label,
+            valore: money(a.cents),
+            al: a.asOf,
+          })),
+          numeroSpaziCondivisi: netWorth.sharedSpaceCount,
+        },
+      }),
       conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
       ...(page !== 'Conti' && {
         periodo: { dal: from || null, al: through || null, numeroMovimenti: periodCount, uscite: money(periodExpenses) },
