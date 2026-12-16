@@ -1,8 +1,8 @@
 import csv
-from datetime import datetime, timedelta
-from pathlib import Path
 import tempfile
 import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
 
 from forecasting.core import boundaries, metrics, read_series, seasonal, windows
 
@@ -17,7 +17,10 @@ class EvaluationTests(unittest.TestCase):
             self.assertLess(max(history), min(target))
             self.assertEqual(history[-1], origin - 1)
             self.assertEqual(len(target), 7)
-        self.assertLess(max(y for _, _, ys in validation for y in ys), min(y for _, _, ys in test for y in ys))
+        self.assertLess(
+            max(y for _, _, ys in validation for y in ys),
+            min(y for _, _, ys in test for y in ys),
+        )
 
     def test_known_errors_and_interval_coverage(self):
         result = metrics([2, 4], [1, 5], [[0, 1, 2], [3, 5, 6]])
@@ -40,13 +43,24 @@ class EvaluationTests(unittest.TestCase):
     def test_csv_rejects_gap_duplicate_and_nan(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "series.csv"
-            for offsets, values in [([0, 1, 2], [1, 2, 3]), ([0, 1, 3], [1, 2, 3]),
-                                    ([0, 1, 1], [1, 2, 3]), ([0, 1, 2], [1, 2, "nan"])]:
+            for offsets, values in [
+                ([0, 1, 2], [1, 2, 3]),
+                ([0, 1, 3], [1, 2, 3]),
+                ([0, 1, 1], [1, 2, 3]),
+                ([0, 1, 2], [1, 2, "nan"]),
+            ]:
                 with path.open("w", newline="") as stream:
                     writer = csv.writer(stream)
                     writer.writerow(["timestamp", "target"])
                     for offset, value in zip(offsets, values):
-                        writer.writerow([(datetime(2025, 1, 1) + timedelta(days=offset)).isoformat(), value])
+                        writer.writerow(
+                            [
+                                (
+                                    datetime(2025, 1, 1) + timedelta(days=offset)
+                                ).isoformat(),
+                                value,
+                            ]
+                        )
                 if offsets == [0, 1, 2] and values == [1, 2, 3]:
                     self.assertEqual(read_series(path)[1], [1, 2, 3])
                 else:

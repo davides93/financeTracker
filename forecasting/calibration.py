@@ -21,15 +21,27 @@ def tail_spread_manifest(pipeline, factor):
                 rows.append(index * patch_size + step)
                 references.append(median_index * patch_size + step)
     parameters = dict(model.named_parameters())
-    names = [f'output_patch_embedding.{layer}.{kind}'
-             for layer in ['output_layer', 'residual_layer'] for kind in ['weight', 'bias']]
+    names = [
+        f"output_patch_embedding.{layer}.{kind}"
+        for layer in ["output_layer", "residual_layer"]
+        for kind in ["weight", "bias"]
+    ]
     return {
-        'hypothesis': 'Undercoverage may reflect overly narrow marginal tails. Widen extreme quantile output rows around the median in both residual output paths; preserve the median forecast. This is calibration, not additional directional information.',
-        'method': 'architecture_derived_direct_weight_edit_no_gradients',
-        'spread_factor': factor,
-        'max_validated_horizon': patch_size,
-        'tensors': [{'name': name, 'shape': list(parameters[name].shape),
-                     'sha256': fingerprint(parameters[name]),
-                     'row_spread': {'rows': rows, 'references': references, 'factor': factor}}
-                    for name in names],
+        "hypothesis": "Undercoverage may reflect overly narrow marginal tails. Widen extreme quantile output rows around the median in both residual output paths; preserve the median forecast. This is calibration, not additional directional information.",
+        "method": "architecture_derived_direct_weight_edit_no_gradients",
+        "spread_factor": factor,
+        "max_validated_horizon": patch_size,
+        "tensors": [
+            {
+                "name": name,
+                "shape": list(parameters[name].shape),
+                "sha256": fingerprint(parameters[name]),
+                "row_spread": {
+                    "rows": rows,
+                    "references": references,
+                    "factor": factor,
+                },
+            }
+            for name in names
+        ],
     }
