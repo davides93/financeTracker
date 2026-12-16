@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseQuotes, valueRevolut, applyValuation } from '../src/revolutPricing.ts'
+import type { RevolutSnapshot } from '../src/RevolutInvestments.tsx'
+import { parseQuotes, valueRevolut, applyValuation, type QuoteFile } from '../src/revolutPricing.ts'
 const snapshot = { first_transaction: '2026-11-01', last_transaction: '2026-11-05', transaction_count: 1, realized_pnl_lots: 0, positions: [{ broker_ticker: 'DEMO', quantity: '2.5', currency: 'EUR', open: true }], cash: { EUR: '100' }, warnings: [], movements: [] }
 const quotes = { as_of: '2026-11-06', quotes: [{ broker_ticker: 'DEMO', isin: 'IE0000000000', ticker: 'DEMO', market: 'XETR', currency: 'EUR', price: 40, source: 'https://example.com/synthetic' }] }
 const report = { config: { accounts: { revolut: { initial_eur: 50, as_of: '2026-11-01', weekly_eur: 50 }, directa: { initial_eur: 10000, as_of: '2026-11-01', monthly_eur: 200 } } }, results: { invariato: { rates: { revolut: 0, directa: 0 }, path: [], final: { total_eur: 0, date: '', capital_without_returns_eur: 0 } } }, audit: { snapshot_cash_difference_eur: null } }
@@ -13,13 +14,14 @@ test('fractional positions, cash and five-year PAC; preserve source report', () 
   assert.equal(report.config.accounts.revolut.initial_eur, 50)
 })
 test('missing, stale, currency and corporate actions block updates', () => {
-  for (const [s, q, today] of [
+  const cases: [RevolutSnapshot, QuoteFile, string][] = [
     [snapshot, { ...quotes, quotes: [] }, '2026-11-06'],
     [snapshot, quotes, '2026-11-14'],
     [{ ...snapshot, cash: { USD: '1' } }, quotes, '2026-11-06'],
     [{ ...snapshot, warnings: [{ kind: 'split' }] }, quotes, '2026-11-06'],
     [{ ...snapshot, last_transaction: '2026-11-07' }, quotes, '2026-11-07'],
-  ] as const) {
+  ]
+  for (const [s, q, today] of cases) {
     assert.throws(() => applyValuation(report, valueRevolut(s, q, today)))
   }
 })

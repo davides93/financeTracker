@@ -1,4 +1,5 @@
 """Reconstruct the Revolut trading ledger from two CSV strings on stdin."""
+
 import csv
 import io
 import json
@@ -12,7 +13,9 @@ def main():
     if not raw or len(raw) > 4_000_000:
         raise ValueError("Invalid request size")
     request = json.loads(raw)
-    transactions = list(csv.DictReader(io.StringIO(request["account"].removeprefix("\ufeff"))))
+    transactions = list(
+        csv.DictReader(io.StringIO(request["account"].removeprefix("\ufeff")))
+    )
     if len(transactions) > 10000:
         raise ValueError("Too many movements")
     pnl = io.StringIO(request["pnl"].removeprefix("\ufeff"))
