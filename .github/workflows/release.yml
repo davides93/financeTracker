@@ -19,9 +19,9 @@ env:
 
 jobs:
   verify:
-    name: Verify tag and run checks
+    name: Verify tag and versions
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
@@ -43,25 +43,25 @@ jobs:
           fi
           app_version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           pkg_version="$(node -p "require('./package.json').version")"
+          cargo_version="$(python3 -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('src-tauri/Cargo.toml').read_text(encoding='utf-8'))['package']['version'])")"
           core="${version%%-*}"
-          if [ "$core" != "$app_version" ] || [ "$core" != "$pkg_version" ]; then
-            echo "::error::Tag $tag does not match tauri.conf.json ($app_version) and package.json ($pkg_version)."
+          if [ "$core" != "$app_version" ] || [ "$core" != "$pkg_version" ] || [ "$core" != "$cargo_version" ]; then
+            echo "::error::Tag $tag does not match tauri.conf.json ($app_version), package.json ($pkg_version), and src-tauri/Cargo.toml ($cargo_version)."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           case "$version" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '26'
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
+
+  ci:
+    name: CI checks
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
 
   github-release:
     name: GitHub Release (web bundle)
-    needs: verify
+    needs: [verify, ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -95,7 +95,7 @@ jobs:
 
   container:
     name: Container image on GHCR
-    needs: verify
+    needs: [verify, ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -148,7 +148,7 @@ jobs:
 
   desktop:
     name: Desktop installer (${{ matrix.label }})
-    needs: [verify, github-release]
+    needs: [verify, ci, github-release]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
