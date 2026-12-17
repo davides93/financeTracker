@@ -9,6 +9,11 @@ if [ -n "$staged_py" ]; then
     echo 'Python lint BLOCKED: Install Ruff (python3 -m pip install ruff==0.17.6) before committing Python changes.' >&2
     exit 1
   fi
+  if ! command -v mypy >/dev/null 2>&1; then
+    echo 'Python type check BLOCKED: Install mypy (python3 -m pip install mypy==2.4.1) before committing Python changes.' >&2
+    exit 1
+  fi
   git diff --cached --name-only -z --diff-filter=ACMR -- '*.py' | xargs -0 ruff check --
   git diff --cached --name-only -z --diff-filter=ACMR -- '*.py' | xargs -0 ruff format --check --
+  mypy
 fi
