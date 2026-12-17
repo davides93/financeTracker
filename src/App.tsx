@@ -6,6 +6,8 @@ import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
 import type { unlockVault } from './ledgerVault'
+import { EMPTY_MOVEMENT_FILTERS } from './privateLedgerDerivations'
+import type { MovementFilters } from './privateLedgerDerivations'
 
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
 
@@ -33,6 +35,7 @@ const MOBILE_QUERY = '(max-width: 760px)'
 function App() {
   const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
+  const [movementFilters, setMovementFilters] = useState<MovementFilters>(EMPTY_MOVEMENT_FILTERS)
   const locked = !vault
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -168,7 +171,18 @@ function App() {
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
         </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+        : <PrivateLedger
+          page={activeNav}
+          vault={vault}
+          filters={movementFilters}
+          onFiltersChange={setMovementFilters}
+          onUnlock={setVault}
+          onLock={() => {
+            setMovementFilters(EMPTY_MOVEMENT_FILTERS)
+            setVault(undefined)
+          }}
+          onNavigate={setActiveNav}
+        />}
     </section>
   </main>
 }
