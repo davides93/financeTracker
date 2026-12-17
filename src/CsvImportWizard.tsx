@@ -339,17 +339,32 @@ export function CsvImportWizard({
 
       <ol className="csv-steps" aria-label="Passaggi importazione CSV">
         <li className={step === 1 ? 'active' : step > 1 ? 'done' : ''}>
-          <button type="button" disabled={busy} onClick={() => setStep(1)}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-current={step === 1 ? 'step' : undefined}
+            onClick={() => setStep(1)}
+          >
             <span>1</span> Impostazione file
           </button>
         </li>
         <li className={step === 2 ? 'active' : step > 2 ? 'done' : ''}>
-          <button type="button" disabled={busy || rawRows.length < 2} onClick={() => setStep(2)}>
+          <button
+            type="button"
+            disabled={busy || rawRows.length < 2}
+            aria-current={step === 2 ? 'step' : undefined}
+            onClick={() => setStep(2)}
+          >
             <span>2</span> Mappatura colonne
           </button>
         </li>
         <li className={step === 3 ? 'active' : ''}>
-          <button type="button" disabled={busy || !preview} onClick={() => preview && setStep(3)}>
+          <button
+            type="button"
+            disabled={busy || !preview}
+            aria-current={step === 3 ? 'step' : undefined}
+            onClick={() => preview && setStep(3)}
+          >
             <span>3</span> Anteprima e conferma
           </button>
         </li>
@@ -422,31 +437,41 @@ export function CsvImportWizard({
 
               <div className="csv-raw-preview">
                 <p className="csv-helper">
-                  File caricato: <strong>{fileName}</strong> ({rawRows.length} righe non vuote). Clicca una riga per impostarla come intestazione:
+                  File caricato: <strong>{fileName}</strong> ({rawRows.length} righe non vuote). Seleziona una riga per impostarla come intestazione:
                 </p>
                 <div className="csv-table-scroll">
                   <table className="csv-table">
                     <thead>
                       <tr>
-                        <th>Riga</th>
-                        <th>Stato</th>
-                        <th>Contenuto (prime colonne)</th>
+                        <th scope="col">Riga</th>
+                        <th scope="col">Stato</th>
+                        <th scope="col">Contenuto (prime colonne)</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rawRows.slice(0, 15).map((r, idx) => {
                         const isHeader = idx === headerRow
                         const isPreamble = idx < headerRow
+                        const statusLabel = isHeader ? 'Intestazione' : isPreamble ? 'Preambolo ignorato' : 'Dati'
+                        const rowActionLabel = isHeader
+                          ? `${statusLabel} — riga ${r.lineNumber} selezionata come intestazione`
+                          : `${statusLabel} — imposta riga ${r.lineNumber} come intestazione`
                         return (
                           <tr
                             key={idx}
                             className={isHeader ? 'csv-row-header' : isPreamble ? 'csv-row-preamble' : ''}
-                            onClick={() => handleHeaderRowChange(idx)}
-                            style={{ cursor: 'pointer' }}
                           >
                             <td>{r.lineNumber}</td>
                             <td>
-                              {isHeader ? 'Intestazione' : isPreamble ? 'Preambolo ignorato' : 'Dati'}
+                              <button
+                                type="button"
+                                className="csv-row-select"
+                                aria-pressed={isHeader}
+                                aria-label={rowActionLabel}
+                                onClick={() => handleHeaderRowChange(idx)}
+                              >
+                                {statusLabel}
+                              </button>
                             </td>
                             <td>{r.cells.slice(0, 6).join(' · ')}</td>
                           </tr>
