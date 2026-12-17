@@ -67,10 +67,17 @@ HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 python -m unittest discover -s forec
 
 ### Privacy and Secrets
 
+Requires Python 3 and Gitleaks (`>= 8.30.1`, e.g. `brew install gitleaks` on macOS):
+
 ```bash
-python3 -m unittest discover -s tests -p 'test_privacy.py' -v
 git ls-files --cached --ignored --exclude-standard
+npm run privacy:check
+python3 -m unittest discover -s tests -p 'test_privacy.py' -v
+printf 'HEAD %s HEAD 0000000000000000000000000000000000000000\n' "$(git rev-parse HEAD)" | python3 scripts/check-privacy.py push
+gitleaks git . --log-opts="HEAD" --redact --no-banner
 ```
+
+`npm run privacy:check` runs `python3 scripts/check-privacy.py staged` against the Git index. Piping `HEAD` into `python3 scripts/check-privacy.py push` mirrors `.githooks/pre-push` and the CI `security` job by scanning every ancestor commit of `HEAD` (including deleted historical blobs) without scanning unrelated asset branches; to scan all local and remote refs with Gitleaks, run `gitleaks git . --log-opts="--all" --redact --no-banner`.
 
 ## Guardrails
 
