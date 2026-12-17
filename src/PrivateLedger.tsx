@@ -267,7 +267,7 @@ export function PrivateLedger({
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
-  const netWorth = useMemo(() => computeNetWorth(ledger), [ledger])
+  const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
   const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}`, DEFAULT_PAGE_SIZE)
   const movementPage = paginateItems(sortedPeriod, visibleCount)
