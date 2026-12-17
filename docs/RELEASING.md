@@ -2,10 +2,10 @@
 
 Releases are published internally to this repository only.
 
-1. Make sure `main` is green and bump the version in `package.json`, `package-lock.json` and `src-tauri/tauri.conf.json` (they must match; `src-tauri/Cargo.toml` should follow).
+1. Make sure `main` is green and bump the version in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` (the release tag core version must match `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`).
 2. Tag the commit on `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. The `Release` workflow (`.github/workflows/release.yml`) then:
-   - verifies the tag is on `main`, matches the app version, and runs lint, tests and build;
+   - verifies the tag is on `main` and matches `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`, then runs the full CI verification suite (`.github/workflows/ci.yml`: security/privacy, frontend, Python lint, Python forecasting tests, and Rust/Tauri checks) before publishing;
    - creates a GitHub Release with generated notes and the web bundle (`orizzonte-web-vX.Y.Z.tar.gz` plus SHA-256);
    - builds and pushes the container image `ghcr.io/<owner>/financetracker:X.Y.Z` (and `latest` for non-prerelease tags) after a smoke test;
    - builds unsigned desktop installers (macOS `.dmg`, Linux `.deb`/`.AppImage`) and attaches them with SHA-256 files.
