@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  HASH_CHUNK_SIZE,
   applyImportBatch,
   applySavedColumnMapping,
   detectDateFormat,
@@ -11,6 +12,7 @@ import {
   parseCsvRows,
   parseFormattedDate,
   parseFormattedMoney,
+  prepareHistory,
   prepareHistoryWithOptions,
   rollbackImportBatch,
 } from '../src/historyImport.ts'
@@ -217,4 +219,87 @@ test('date and money parsers validate formats strictly', () => {
   assert.equal(detectDateFormat(['01/25/2026', '01/26/2026']), 'MM/DD/YYYY')
   assert.equal(detectNumberFormat(['1.234,56', '-45,20']), '1.234,56')
   assert.equal(detectNumberFormat(['1,234.56', '-45.20']), '1,234.56')
+})
+
+async function expectedCsvId(account: string, identity: unknown[]): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
+  return 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+test('batched SHA-256 hashing matches direct digest for content and externalId identities and preserves skipped/duplicate counts', async () => {
+  const csv = [
+    'Data,Descrizione,Importo,Valuta,Stato,Tipo,ID',
+    '2026-04-01,Caffe,-2.50,EUR,COMPLETED,CARD,',
+    '2026-04-01,Caffe,-2.50,EUR,PENDING,CARD,',
+    '2026-04-01,Caffe,-2.50,EUR,COMPLETED,CARD,',
+    '2026-04-02,Bonifico,100.00,EUR,COMPLETED,TRANSFER,EXT-001',
+    '2026-04-03,Bonifico duplicato,100.00,EUR,COMPLETED,TRANSFER,EXT-001',
+  ].join('\n')
+
+  const result = await prepareHistory(csv, 'acc-hash', [])
+
+  assert.equal(result.rows, 5)
+  assert.equal(result.skipped, 1)
+  assert.equal(result.duplicates, 1)
+  assert.equal(result.errors.length, 0)
+  assert.equal(result.movements.length, 3)
+
+  const fingerprint = JSON.stringify(['2026-04-01', 'Caffe', -250, 'CARD'])
+  const expectedFirst = await expectedCsvId('acc-hash', ['content', fingerprint, 1])
+  const expectedSecond = await expectedCsvId('acc-hash', ['content', fingerprint, 2])
+  const expectedExternal = await expectedCsvId('acc-hash', ['external', 'EXT-001'])
+
+  assert.equal(result.movements[0].id, expectedFirst)
+  assert.equal(result.movements[1].id, expectedSecond)
+  assert.equal(result.movements[2].id, expectedExternal)
+  assert.equal(result.movements[2].label, 'Bonifico')
+})
+
+test('handles empty header-only CSV, single-row CSV, and multi-chunk boundaries without dropping rows', async () => {
+  const emptyCsv = 'Data,Descrizione,Importo,Valuta'
+  const emptyResult = await prepareHistory(emptyCsv, 'acc-empty', [])
+  assert.equal(emptyResult.rows, 0)
+  assert.equal(emptyResult.movements.length, 0)
+  assert.equal(emptyResult.duplicates, 0)
+  assert.equal(emptyResult.skipped, 0)
+  assert.equal(emptyResult.dateRange, null)
+
+  const singleCsv = 'Data,Descrizione,Importo,Valuta\n2026-05-01,Singolo,-10.00,EUR'
+  const singleResult = await prepareHistory(singleCsv, 'acc-single', [])
+  assert.equal(singleResult.rows, 1)
+  assert.equal(singleResult.movements.length, 1)
+  assert.equal(singleResult.movements[0].cents, -1000)
+
+  const boundaryCounts = [HASH_CHUNK_SIZE - 1, HASH_CHUNK_SIZE, HASH_CHUNK_SIZE + 1, HASH_CHUNK_SIZE * 2 + 7]
+  for (const count of boundaryCounts) {
+    const lines = ['Data,Descrizione,Importo,Valuta,ID']
+    for (let i = 0; i < count; i++) {
+      const day = String((i % 28) + 1).padStart(2, '0')
+      const month = String((Math.floor(i / 28) % 12) + 1).padStart(2, '0')
+      lines.push(`2026-${month}-${day},Row ${i},-1.00,EUR,`)
+    }
+    const csv = lines.join('\n')
+    const first = await prepareHistory(csv, 'acc-chunk', [])
+    assert.equal(first.rows, count)
+    assert.equal(first.movements.length, count)
+    assert.equal(first.duplicates, 0)
+    assert.equal(first.netCents, -count * 100)
+
+    const reimport = await prepareHistory(csv, 'acc-chunk', first.movements)
+    assert.equal(reimport.movements.length, 0)
+    assert.equal(reimport.duplicates, count)
+  }
+
+  // Cross-chunk duplicate externalId: row 0 (chunk 0) vs row HASH_CHUNK_SIZE (chunk 1)
+  const crossChunkLines = ['Data,Descrizione,Importo,Valuta,ID']
+  for (let i = 0; i <= HASH_CHUNK_SIZE; i++) {
+    const extId = i === 0 || i === HASH_CHUNK_SIZE ? 'SHARED-EXT' : `UNIQ-${i}`
+    const label = i === 0 ? 'First Winner' : i === HASH_CHUNK_SIZE ? 'Second Duplicate' : `Item ${i}`
+    crossChunkLines.push(`2026-06-01,${label},-5.00,EUR,${extId}`)
+  }
+  const crossChunk = await prepareHistory(crossChunkLines.join('\n'), 'acc-cross', [])
+  assert.equal(crossChunk.rows, HASH_CHUNK_SIZE + 1)
+  assert.equal(crossChunk.movements.length, HASH_CHUNK_SIZE)
+  assert.equal(crossChunk.duplicates, 1)
+  assert.equal(crossChunk.movements[0].label, 'First Winner')
 })
