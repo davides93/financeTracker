@@ -5,7 +5,8 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             vault::vault_read,
-            vault::vault_write
+            vault::vault_write,
+            vault::vault_clear
         ])
         .setup(|app| {
             app.manage(vault::open(app)?);
