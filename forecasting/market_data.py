@@ -5,10 +5,14 @@ import csv
 import json
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
 
 from .core import max_abs_log_return, read_series, write_price_series_csv
+
+DEFAULT_WORKERS = 5
+DEFAULT_CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "yfinance-tz"
 
 
 def read_portfolio(path):
@@ -97,6 +101,13 @@ def download(position, start, end, output):
     }
 
 
+def _download_position(position, start, end, folder):
+    try:
+        return download(position, start, end, folder)
+    except Exception as error:  # noqa: BLE001
+        return {**position, "status": "failed", "error": str(error)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--portfolio", required=True)
@@ -109,25 +120,51 @@ def main():
     parser.add_argument(
         "--output", required=True, help="New directory, never overwritten"
     )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=DEFAULT_WORKERS,
+        help="Maximum concurrent Yahoo Finance downloads (default: 5)",
+    )
+    parser.add_argument(
+        "--cache-dir",
+        default=str(DEFAULT_CACHE_DIR),
+        help="Persistent yfinance timezone cache directory",
+    )
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
     if date.fromisoformat(args.start) >= date.fromisoformat(args.end):
         parser.error("start must precede end")
     positions = read_portfolio(args.portfolio)
     root = Path(args.output)
     root.mkdir(parents=True, exist_ok=False)
+    cache_dir = Path(args.cache_dir)
+    cache_dir.mkdir(parents=True, exist_ok=True)
     import yfinance as yf
 
-    yf.set_tz_cache_location(str(root / ".provider-cache"))
-    results = []
+    yf.set_tz_cache_location(str(cache_dir))
+    tasks = []
     for index, position in enumerate(positions):
         folder = root / f"{index:03d}-{position['ticker']}"
         folder.mkdir()
-        try:
-            result = download(position, args.start, args.end, folder)
-        except Exception as error:  # noqa: BLE001
-            result = {**position, "status": "failed", "error": str(error)}
-        results.append(result)
-        print(f"{position['ticker']}: {result['status']}", flush=True)
+        tasks.append((index, position, folder))
+    results = [None] * len(positions)
+    with ThreadPoolExecutor(max_workers=min(args.workers, len(tasks))) as executor:
+        futures = [
+            (
+                index,
+                position,
+                executor.submit(
+                    _download_position, position, args.start, args.end, folder
+                ),
+            )
+            for index, position, folder in tasks
+        ]
+        for index, position, future in futures:
+            result = future.result()
+            results[index] = result
+            print(f"{position['ticker']}: {result['status']}", flush=True)
     with (root / "manifest.json").open("x", encoding="utf-8") as stream:
         json.dump(
             {"assets": results, "purpose": "personal_research", "orders_placed": False},
