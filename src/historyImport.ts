@@ -56,6 +56,9 @@ export type CsvImportResult = {
   dateRange: { from: string; to: string } | null
 }
 
+const encoder = new TextEncoder()
+export const HASH_CHUNK_SIZE = 256
+
 const DELIMITERS: CsvDelimiter[] = [';', ',', '\t']
 
 const HEADER_SYNONYMS: Record<keyof CsvColumnMapping, string[]> = {
@@ -472,6 +475,7 @@ export async function prepareHistoryWithOptions(
 
   const known = new Set(existing.map(m => m.id))
   const occurrences = new Map<string, number>()
+  const candidates: Array<{ date: string; label: string; cents: number; payload: string }> = []
   const movements: Movement[] = []
   const errors: CsvRowError[] = []
   let skipped = 0
@@ -655,14 +659,29 @@ export async function prepareHistoryWithOptions(
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
-    const id = 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-    if (known.has(id)) {
-      duplicates++
-      continue
+    candidates.push({
+      date,
+      label,
+      cents,
+      payload: JSON.stringify([account, identity]),
+    })
+  }
+
+  for (let start = 0; start < candidates.length; start += HASH_CHUNK_SIZE) {
+    const chunk = candidates.slice(start, start + HASH_CHUNK_SIZE)
+    const digests = await Promise.all(
+      chunk.map(candidate => crypto.subtle.digest('SHA-256', encoder.encode(candidate.payload))),
+    )
+    for (let i = 0; i < chunk.length; i++) {
+      const id = 'csv-' + Array.from(new Uint8Array(digests[i]), byte => byte.toString(16).padStart(2, '0')).join('')
+      if (known.has(id)) {
+        duplicates++
+        continue
+      }
+      known.add(id)
+      const { date, label, cents } = chunk[i]
+      movements.push({ id, account, date, label, cents, kind: cents < 0 ? 'expense' : 'income' })
     }
-    known.add(id)
-    movements.push({ id, account, date, label, cents, kind: cents < 0 ? 'expense' : 'income' })
   }
 
   movements.sort((a, b) => a.date.localeCompare(b.date))
