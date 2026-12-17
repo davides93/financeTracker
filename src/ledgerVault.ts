@@ -35,8 +35,8 @@ export type ImportBatch = {
   netCents: number
 }
 export type Account = { id: string; name: string; provider: string; opening: number }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; importBatchId?: string }
-export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
+export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; transferGroupId?: string; importBatchId?: string }
+export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other'; kind?: 'expense' | 'settlement'; settledAt?: string }
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
 export type Ledger = {
   accounts: Account[]
