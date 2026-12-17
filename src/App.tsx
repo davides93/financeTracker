@@ -29,10 +29,13 @@ const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
 
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
 const MOBILE_QUERY = '(max-width: 760px)'
+const TOAST_DURATION_MS = 6000
 
 function App() {
   const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null)
+  const toastSeqRef = useRef(0)
   const locked = !vault
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -42,6 +45,22 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), TOAST_DURATION_MS)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  function notify(message: string) {
+    toastSeqRef.current += 1
+    setToast({ id: toastSeqRef.current, message })
+  }
+
+  function handleLock() {
+    setToast(null)
+    setVault(undefined)
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -149,26 +168,69 @@ function App() {
         </>
       )}
     </aside>
-    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
-      ? <VaultGate onUnlock={setVault} />
-      : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-            const ledger = { ...vault.ledger, portfolio: report }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />
-          {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-            const ledger = { ...vault.ledger, revolutInvestments }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />}
-          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-            const ledger = { ...vault.ledger, portfolio, revolutValuation }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />}
-        </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+    <section className="workspace" ref={workspaceRef} tabIndex={-1}>
+      {vault && toast && (
+        <div className="status-toast" role="status" aria-live="polite">
+          <div className="status-toast-content">
+            <svg aria-hidden="true" className="status-toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+            </svg>
+            <span>{toast.message}</span>
+          </div>
+          <button
+            type="button"
+            className="status-toast-close"
+            aria-label="Chiudi notifica"
+            onClick={() => setToast(null)}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
+      {!vault
+        ? <VaultGate onUnlock={setVault} />
+        : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
+          ? <><Portfolio
+              showForecast={activeNav === 'Previsioni'}
+              report={vault.ledger.portfolio}
+              onNavigate={target => selectNav(target)}
+              onLock={handleLock}
+              onNotify={notify}
+              save={async report => {
+                const ledger = { ...vault.ledger, portfolio: report }
+                await vault.save(ledger, vault.ledger)
+                setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+              }}
+            />
+            {activeNav === 'Portafoglio' && <RevolutInvestments
+              snapshot={vault.ledger.revolutInvestments}
+              onNotify={notify}
+              save={async revolutInvestments => {
+                const ledger = { ...vault.ledger, revolutInvestments }
+                await vault.save(ledger, vault.ledger)
+                setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+              }}
+            />}
+            {activeNav === 'Portafoglio' && <RevolutValuation
+              snapshot={vault.ledger.revolutInvestments}
+              report={vault.ledger.portfolio}
+              saved={vault.ledger.revolutValuation}
+              onNotify={notify}
+              save={async (portfolio, revolutValuation) => {
+                const ledger = { ...vault.ledger, portfolio, revolutValuation }
+                await vault.save(ledger, vault.ledger)
+                setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+              }}
+            />}
+          </>
+          : <PrivateLedger
+              page={activeNav}
+              vault={vault}
+              onUnlock={setVault}
+              onLock={handleLock}
+              onNavigate={target => selectNav(target)}
+              onNotify={notify}
+            />}
     </section>
   </main>
 }
