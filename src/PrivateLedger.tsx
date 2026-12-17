@@ -163,17 +163,20 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [confirmingRollbackId, setConfirmingRollbackId] = useState<string | null>(null)
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
+    setConfirmingRollbackId(null)
   }
   function handleLock() {
     setError('')
     setNotice('')
     setFrom('')
     setThrough('')
+    setConfirmingRollbackId(null)
     onLock()
   }
   const accountErrors = useFieldErrors()
@@ -189,12 +192,19 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = computeNetWorth(ledger)
-  async function run(action: () => Promise<void>) {
-    if (locked.current) return
+  async function run(action: () => Promise<void>): Promise<boolean> {
+    if (locked.current) return false
     locked.current = true
     setBusy(true); setError(''); setNotice('')
-    try { await action() } catch (err) { setError(err instanceof Error ? err.message : 'Operazione non riuscita') }
-    finally { locked.current = false; setBusy(false) }
+    try {
+      await action()
+      return true
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Operazione non riuscita')
+      return false
+    } finally {
+      locked.current = false; setBusy(false)
+    }
   }
   function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
     void run(async () => {
@@ -352,32 +362,63 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       />}
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
         <h2>Importazioni recenti</h2>
-        <p>Ogni importazione CSV è tracciata come batch cifrato. Puoi annullare un batch in un clic per rimuovere tutti i suoi movimenti e ripristinare il saldo precedente.</p>
+        <p>Ogni importazione CSV è tracciata come batch cifrato. Seleziona «Annulla importazione» e conferma la rimozione per eliminare tutti i movimenti del batch e ripristinare il saldo precedente.</p>
         <ul className="batch-list">
-          {(ledger.importBatches ?? []).map(batch => (
-            <li key={batch.id} className="batch-item">
-              <div className="batch-meta">
-                <strong>{batch.fileName}</strong>
-                <span>
-                  {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="rollback-button"
-                disabled={busy}
-                onClick={() => void run(async () => {
-                  if (!vault) return
-                  const next = rollbackImportBatch(vault.ledger, batch.id)
-                  await vault.save(next, vault.ledger)
-                  onUnlock({ ...vault, ledger: next })
-                  setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
-                })}
-              >
-                Annulla importazione
-              </button>
-            </li>
-          ))}
+          {(ledger.importBatches ?? []).map(batch => {
+            const isConfirming = confirmingRollbackId === batch.id
+            const movementLabel = batch.rowCount === 1 ? 'movimento' : 'movimenti'
+            return (
+              <li key={batch.id} className={isConfirming ? 'batch-item batch-item-confirming' : 'batch-item'}>
+                <div className="batch-meta">
+                  <strong>{batch.fileName}</strong>
+                  <span>
+                    {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} {movementLabel} · variazione {money(batch.netCents)}
+                  </span>
+                </div>
+                {isConfirming ? (
+                  <div className="batch-confirm-panel" role="group" aria-label={`Conferma rimozione ${batch.fileName}`}>
+                    <p className="batch-confirm-prompt">
+                      Rimuovere {batch.rowCount} {movementLabel} da {batch.fileName} e ripristinare il saldo?
+                    </p>
+                    <div className="batch-confirm-actions">
+                      <button
+                        type="button"
+                        className="rollback-confirm-button"
+                        disabled={busy}
+                        onClick={() => void run(async () => {
+                          if (!vault) return
+                          const next = rollbackImportBatch(vault.ledger, batch.id)
+                          await vault.save(next, vault.ledger)
+                          onUnlock({ ...vault, ledger: next })
+                          setConfirmingRollbackId(null)
+                          setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} ${movementLabel} rimossi).`)
+                        })}
+                      >
+                        Conferma rimozione
+                      </button>
+                      <button
+                        type="button"
+                        className="quiet-button"
+                        disabled={busy}
+                        onClick={() => setConfirmingRollbackId(null)}
+                      >
+                        Mantieni importazione
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="rollback-button"
+                    disabled={busy}
+                    onClick={() => setConfirmingRollbackId(batch.id)}
+                  >
+                    Annulla importazione
+                  </button>
+                )}
+              </li>
+            )
+          })}
         </ul>
       </article>}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>

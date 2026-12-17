@@ -117,6 +117,10 @@
   margin: 0; padding: 10px 12px; border-radius: 8px;
   background: #eef5ef; border: 1px solid #c9decb; color: #244b39; font-size: 13px;
 }
+.csv-banner-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+}
+.csv-banner-row p { margin: 0; flex: 1 1 220px; }
 .csv-alert {
   margin: 0; padding: 10px 12px; border-radius: 8px;
   background: #fdf0ee; border: 1px solid #ebc0b9; color: #8c2d20; font-size: 13px; font-weight: 500;
@@ -126,12 +130,14 @@
 .csv-footnote { margin: 0; font-size: 12px; color: var(--muted); }
 
 .csv-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
+.csv-actions-secondary { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
-.csv-table-scroll { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: white; }
-.csv-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.csv-table-scroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--line); border-radius: 9px; background: white; }
+.csv-table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: 13px; }
 .csv-table th, .csv-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.csv-table th { background: #f6f5ef; color: #545c56; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }
+.csv-table th { background: #f6f5ef; color: #545c56; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; }
 .csv-table tr:last-child td { border-bottom: 0; }
+.csv-table th.csv-col-nowrap, .csv-table td.csv-col-nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .csv-table th.num, .csv-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .csv-row-header td { background: #eaf4ec; font-weight: 600; color: var(--green); }
 .csv-row-preamble td { color: #969b97; background: #faf9f5; }
@@ -168,15 +174,29 @@
   display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
   padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: #faf9f5;
 }
+.batch-item-confirming {
+  flex-direction: column; align-items: stretch;
+  border-color: #eed3ce; background: #fdf5f3;
+}
 .batch-meta { display: grid; gap: 3px; }
 .batch-meta strong { font-size: 14px; color: var(--ink); }
 .batch-meta span { font-size: 12px; color: var(--muted); }
+.batch-confirm-panel { display: grid; gap: 10px; }
+.batch-confirm-prompt { margin: 0; font-size: 13px; font-weight: 600; color: #7a271a; line-height: 1.4; }
+.batch-confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rollback-button {
   border: 1px solid #dfb6af; border-radius: 7px; background: #fff5f3; color: #9c3426;
   font-size: 12px; font-weight: 600; padding: 8px 12px; cursor: pointer;
 }
 .rollback-button:hover:not(:disabled) { background: #fbe4df; }
 .rollback-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.rollback-confirm-button {
+  border: 1px solid #c94a38; border-radius: 7px; background: #c94a38; color: #ffffff;
+  font-size: 12px; font-weight: 600; padding: 8px 12px; cursor: pointer;
+}
+.rollback-confirm-button:hover:not(:disabled) { background: #b23d2d; border-color: #b23d2d; }
+.rollback-confirm-button:disabled { opacity: 0.5; cursor: not-allowed; }
+.batch-confirm-actions .quiet-button { background: #ffffff; }
 
 @media (max-width: 760px) {
   .vault-gate-card { padding: 20px; }
@@ -186,4 +206,13 @@
   .net-worth-pillar:not(:last-child) { padding-right: 0; padding-bottom: 14px; }
   .net-worth-pillar + .net-worth-pillar { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: 14px; }
   .csv-steps { grid-template-columns: 1fr; }
+  .csv-actions { flex-direction: column; align-items: stretch; }
+  .csv-actions .connect {
+    order: -1; flex: none; width: 100%; height: auto; min-height: 44px;
+    padding: 10px 14px; font-size: 13px; justify-content: center; text-align: center;
+  }
+  .csv-actions .quiet-button { width: 100%; text-align: center; padding: 9px 12px; font-size: 12.5px; }
+  .csv-actions-secondary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; }
+  .batch-confirm-actions { display: grid; grid-template-columns: 1fr; }
+  .batch-confirm-actions button { width: 100%; text-align: center; padding: 9px 12px; }
 }
