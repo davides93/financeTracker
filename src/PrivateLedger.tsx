@@ -7,7 +7,7 @@ import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
 import { encryptedBackup } from './ledgerVault'
 import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
-import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements, reconcileAccountBalance } from './privateLedgerDerivations'
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { FormErrorSummary, FormField } from './FormField'
@@ -40,6 +40,34 @@ function parseCents(value: string): { ok: true; value: number } | { ok: false; e
   const normalized = value.replace(',', '.')
   if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
     return { ok: false, error: 'Inserisci un importo con al massimo due decimali.' }
+  }
+  return { ok: true, value: Math.round(Number(normalized) * 100) }
+}
+function todayIsoDate(): string {
+  const now = new Date()
+  const year = now.getFullYear()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+function formatEditableEuros(cents: number): string {
+  return (cents / 100).toFixed(2).replace('.', ',')
+}
+function parseStatementBalanceCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
+  const cleaned = value.replace(/[€\s]/g, '')
+  if (!cleaned) {
+    return { ok: false, error: 'Inserisci il saldo dell’estratto conto.' }
+  }
+  let normalized = cleaned
+  if (/^-?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(cleaned)) {
+    normalized = cleaned.replace(/\./g, '').replace(',', '.')
+  } else if (/^-?\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(cleaned)) {
+    normalized = cleaned.replace(/,/g, '')
+  } else {
+    normalized = cleaned.replace(',', '.')
+  }
+  if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
+    return { ok: false, error: 'Inserisci un importo valido con al massimo due decimali.' }
   }
   return { ok: true, value: Math.round(Number(normalized) * 100) }
 }
@@ -163,17 +191,25 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [reconcilingAccountId, setReconcilingAccountId] = useState<string | null>(null)
+  const [reconcileBalanceInput, setReconcileBalanceInput] = useState('')
+  const [reconcileDateInput, setReconcileDateInput] = useState('')
+  const [reconcileError, setReconcileError] = useState('')
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
+    setReconcilingAccountId(null)
+    setReconcileError('')
   }
   function handleLock() {
     setError('')
     setNotice('')
     setFrom('')
     setThrough('')
+    setReconcilingAccountId(null)
+    setReconcileError('')
     onLock()
   }
   const accountErrors = useFieldErrors()
@@ -269,7 +305,135 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         </div>
       </section>}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
-        {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{formatCents(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
+        {ledger.accounts.map(a => {
+          const currentBalance = balance(a.id, a.opening)
+          const isReconciling = page === 'Conti' && reconcilingAccountId === a.id
+          const parsedStatement = isReconciling ? parseStatementBalanceCents(reconcileBalanceInput) : null
+          const liveDiff = parsedStatement && parsedStatement.ok ? parsedStatement.value - currentBalance : null
+          return (
+            <article className="panel investment-panel account-card" key={a.id}>
+              <div className="account-card-head">
+                <h2>{a.name}</h2>
+                {page === 'Conti' && (
+                  <button
+                    type="button"
+                    className="quiet-button reconcile-trigger"
+                    disabled={busy}
+                    aria-expanded={isReconciling}
+                    onClick={() => {
+                      if (isReconciling) {
+                        setReconcilingAccountId(null)
+                        setReconcileError('')
+                      } else {
+                        setReconcilingAccountId(a.id)
+                        setReconcileBalanceInput(formatEditableEuros(currentBalance))
+                        setReconcileDateInput(todayIsoDate())
+                        setReconcileError('')
+                      }
+                    }}
+                  >
+                    Riconcilia saldo
+                  </button>
+                )}
+              </div>
+              <strong className="investment-total">{formatCents(currentBalance)}</strong>
+              <p className="account-card-meta">
+                {a.provider} · saldo da movimenti registrati
+                {a.lastReconciledAt && (
+                  <> · <span className="reconcile-verified">Verificato il {formatIsoDateIt(a.lastReconciledAt)}</span></>
+                )}
+              </p>
+              {isReconciling && (
+                <div className="reconcile-strip">
+                  <form
+                    className="reconcile-form"
+                    noValidate
+                    onSubmit={event => {
+                      event.preventDefault()
+                      const parsed = parseStatementBalanceCents(reconcileBalanceInput)
+                      if (!parsed.ok) {
+                        setReconcileError(parsed.error)
+                        return
+                      }
+                      if (!reconcileDateInput) {
+                        setReconcileError('Seleziona la data dell’estratto conto.')
+                        return
+                      }
+                      setReconcileError('')
+                      void run(async () => {
+                        const { ledger: next, diffCents } = reconcileAccountBalance(vault.ledger, {
+                          accountId: a.id,
+                          statementBalanceCents: parsed.value,
+                          statementDate: reconcileDateInput,
+                        })
+                        await vault.save(next, vault.ledger)
+                        onUnlock({ ...vault, ledger: next })
+                        setReconcilingAccountId(null)
+                        setNotice(
+                          diffCents === 0
+                            ? `Saldo di ${a.name} verificato al ${formatIsoDateIt(reconcileDateInput)}.`
+                            : `Saldo di ${a.name} riconciliato con rettifica di ${signedMoney(diffCents)}.`,
+                        )
+                      })
+                    }}
+                  >
+                    <label className="reconcile-field">
+                      <span>Saldo estratto conto (€)</span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        name="statementBalance"
+                        value={reconcileBalanceInput}
+                        disabled={busy}
+                        onChange={e => {
+                          setReconcileBalanceInput(e.target.value)
+                          if (reconcileError) setReconcileError('')
+                        }}
+                      />
+                    </label>
+                    <label className="reconcile-field">
+                      <span>Data estratto</span>
+                      <input
+                        type="date"
+                        name="statementDate"
+                        value={reconcileDateInput}
+                        disabled={busy}
+                        onChange={e => {
+                          setReconcileDateInput(e.target.value)
+                          if (reconcileError) setReconcileError('')
+                        }}
+                      />
+                    </label>
+                    <div className="reconcile-diff-slot" aria-live="polite">
+                      {liveDiff !== null && (
+                        <span className={`reconcile-diff${liveDiff === 0 ? ' is-zero' : liveDiff < 0 ? ' negative' : ' positive'}`}>
+                          Differenza: {liveDiff === 0 ? formatCents(0) : signedMoney(liveDiff)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="reconcile-actions">
+                      <button type="submit" className="connect" disabled={busy}>
+                        {liveDiff === 0 ? 'Conferma saldo' : 'Salva con rettifica'}
+                      </button>
+                      <button
+                        type="button"
+                        className="reconcile-cancel"
+                        disabled={busy}
+                        onClick={() => {
+                          setReconcilingAccountId(null)
+                          setReconcileError('')
+                        }}
+                      >
+                        Annulla
+                      </button>
+                    </div>
+                  </form>
+                  {reconcileError && <p className="reconcile-error" role="alert">{reconcileError}</p>}
+                </div>
+              )}
+            </article>
+          )
+        })}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
       </div>}
       {page === 'Conti' && <article className="panel investment-panel"><h2>Aggiungi conto o carta</h2><form noValidate onSubmit={event => {
@@ -493,7 +657,14 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           items={sortedPeriod}
           resetKey={`${page}|${from}|${through}`}
           getKey={m => m.id}
-          renderItem={m => <>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
+          renderItem={m => (
+            <>
+              {m.date} · {m.label}
+              {m.kind === 'transfer' && <span className="movement-kind-badge is-transfer">Trasferimento</span>}
+              {m.kind === 'adjustment' && <span className="movement-kind-badge is-adjustment">Rettifica</span>}
+              {' · '}{accountName(m.account)} · {formatCents(m.cents)}
+            </>
+          )}
         />
       </article>}
       {page === 'Condivisi' && <>
