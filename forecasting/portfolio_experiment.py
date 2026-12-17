@@ -8,6 +8,7 @@ from bisect import bisect_right
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from .calibration import tail_spread_manifest
 from .core import log_returns, read_series
@@ -16,7 +17,7 @@ from .weights import edited
 
 
 def section(series, args, pipeline, split):
-    results = {}
+    results: dict[str, dict[str, Any]] = {}
     for item in series:
         times, values = item["times"], item["returns"]
         validation_start = max(
