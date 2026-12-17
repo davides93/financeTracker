@@ -55,8 +55,8 @@ fn clear(conn: &mut Connection, expected: Option<String>) -> Result<(), String> 
         return Err("Archivio modificato. Chiudi e riapri l’app.".into());
     }
     tx.execute("DELETE FROM vault WHERE id=1", [])
-        .map_err(|_| "Eliminazione non riuscita")?;
-    tx.commit().map_err(|_| "Eliminazione non riuscita".into())
+        .map_err(|_| "Rimozione non riuscita")?;
+    tx.commit().map_err(|_| "Rimozione non riuscita".into())
 }
 #[tauri::command]
 pub fn vault_clear(state: State<'_, Vault>, expected: Option<String>) -> Result<(), String> {
@@ -76,6 +76,10 @@ mod tests {
         assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-1"));
         write(&mut conn, Some("encrypted-1".into()), "encrypted-2".into()).unwrap();
         assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-2"));
+        assert!(clear(&mut conn, Some("encrypted-1".into())).is_err());
+        assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-2"));
+        clear(&mut conn, Some("encrypted-2".into())).unwrap();
+        assert_eq!(read(&conn).unwrap(), None);
     }
     #[test]
     fn clears_vault_with_optimistic_concurrency() {

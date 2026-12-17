@@ -5,16 +5,8 @@ import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
-import {
-  encryptedBackup,
-  hasVault,
-  MAX_BACKUP_BYTES,
-  MIN_PASSPHRASE_LENGTH,
-  resetVault,
-  unlockVault,
-  VaultError,
-} from './ledgerVault'
-import type { Ledger, Movement, Space } from './ledgerVault'
+import { encryptedBackup, MIN_PASSPHRASE_LENGTH } from './ledgerVault'
+import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
 import { exportAccountsCsv, exportMovementsCsv, exportReadableJson } from './ledgerExport'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
@@ -179,7 +171,7 @@ function SpaceExpenseForm({
 }
 
 export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
-  page: string; vault?: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
@@ -187,28 +179,13 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
-  const [confirmOverwrite, setConfirmOverwrite] = useState(false)
-  const [confirmReset, setConfirmReset] = useState(false)
   const [pendingPlainExport, setPendingPlainExport] = useState<PlainExportKind>()
   const [prevPage, setPrevPage] = useState(page)
-  const [hasSession, setHasSession] = useState(Boolean(vault))
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
     setPendingPlainExport(undefined)
-  }
-  if (hasSession !== Boolean(vault)) {
-    setHasSession(Boolean(vault))
-    if (!vault) {
-      setError('')
-      setNotice('')
-      setFrom('')
-      setThrough('')
-      setPendingPlainExport(undefined)
-      setConfirmOverwrite(false)
-      setConfirmReset(false)
-    }
   }
   function handleLock() {
     setError('')
@@ -216,24 +193,21 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     setFrom('')
     setThrough('')
     setPendingPlainExport(undefined)
-    setConfirmOverwrite(false)
-    setConfirmReset(false)
     onLock()
   }
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
-  const ledger = vault?.ledger
-  const vaultExists = !ledger && hasVault()
-  const accountNames = useMemo(() => buildAccountNames(ledger?.accounts), [ledger?.accounts])
-  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger?.movements), [ledger?.movements])
+  const ledger = vault.ledger
+  const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
+  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
   const { period, periodExpenses, sortedPeriod } = useMemo(
-    () => derivePeriodMovements(ledger?.movements, from, through),
-    [ledger?.movements, from, through],
+    () => derivePeriodMovements(ledger.movements, from, through),
+    [ledger.movements, from, through],
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
-  const netWorth = ledger ? computeNetWorth(ledger) : undefined
+  const netWorth = computeNetWorth(ledger)
   async function run(action: () => Promise<void>) {
     if (locked.current) return
     locked.current = true
@@ -242,7 +216,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     finally { locked.current = false; setBusy(false) }
   }
   function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
-    if (!vault) return
     void run(async () => {
       const next = update(vault.ledger)
       await vault.save(next, vault.ledger)
@@ -267,143 +240,9 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     setPendingPlainExport(undefined)
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>}</header>
+    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
     {error && <p className="vault-alert" role="alert">{error}</p>}{notice && <p className="vault-status" role="status">{notice}</p>}
-    {!ledger ? (
-      !vaultExists ? <div className="vault-stack">
-        <article className="panel investment-panel">
-          <h2>Crea archivio privato</h2>
-          <p>Scegli una passphrase di almeno {MIN_PASSPHRASE_LENGTH} caratteri e confermala per evitare errori di battitura. Puoi esportare una copia cifrata dal Profilo.</p>
-          <form onSubmit={event => {
-            event.preventDefault()
-            const form = event.currentTarget
-            const data = new FormData(form)
-            const password = String(data.get('password') ?? '')
-            const confirmPassword = String(data.get('confirmPassword') ?? '')
-            void run(async () => {
-              if (password.length < MIN_PASSPHRASE_LENGTH) {
-                throw new VaultError('PASSPHRASE_TOO_SHORT', `La passphrase deve contenere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
-              }
-              if (password !== confirmPassword) {
-                throw new VaultError('PASSPHRASE_MISMATCH', 'Le due passphrase non coincidono. Controlla e riprova.')
-              }
-              const unlocked = await unlockVault(password)
-              form.reset()
-              onUnlock(unlocked)
-            })
-          }}>
-            <label>Passphrase<input type="password" name="password" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
-            <label>Conferma passphrase<input type="password" name="confirmPassword" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
-            <button className="connect" disabled={busy}>Crea archivio</button>
-          </form>
-        </article>
-        <article className="panel investment-panel">
-          <h2>Ripristina da copia cifrata</h2>
-          <p>Hai già un file di backup cifrato? Caricalo qui con la sua passphrase originale.</p>
-          <form onSubmit={event => {
-            event.preventDefault()
-            const form = event.currentTarget
-            const data = new FormData(form)
-            const password = String(data.get('password') ?? '')
-            const backup = data.get('backup')
-            void run(async () => {
-              if (!(backup instanceof File) || !backup.size) {
-                throw new VaultError('MALFORMED_BACKUP', 'Seleziona un file di backup cifrato (.json).')
-              }
-              if (backup.size > MAX_BACKUP_BYTES) {
-                throw new VaultError('BACKUP_TOO_LARGE', 'Il file di backup supera il limite di 10 MB.')
-              }
-              const unlocked = await unlockVault(password, await backup.text())
-              form.reset()
-              onUnlock(unlocked)
-            })
-          }}>
-            <label>Copia cifrata (.json)<input type="file" name="backup" accept=".json,application/json" required /></label>
-            <label>Passphrase del backup<input type="password" name="password" required autoComplete="current-password" /></label>
-            <button className="quiet-button" disabled={busy}>Ripristina archivio</button>
-          </form>
-        </article>
-      </div> : <div className="vault-stack">
-        <article className="panel investment-panel">
-          <h2>Sblocca archivio</h2>
-          <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
-          <form onSubmit={event => {
-            event.preventDefault()
-            const form = event.currentTarget
-            const data = new FormData(form)
-            const password = String(data.get('password') ?? '')
-            void run(async () => {
-              const unlocked = await unlockVault(password)
-              form.reset()
-              onUnlock(unlocked)
-            })
-          }}>
-            <label>Passphrase<input type="password" name="password" required autoComplete="current-password" /></label>
-            <button className="connect" disabled={busy}>Sblocca</button>
-          </form>
-        </article>
-        <details className="panel investment-panel vault-recovery">
-          <summary>Recupero archivio locale (ripristino da backup o azzeramento)</summary>
-          <p className="vault-warning">Attenzione: le operazioni di recupero sovrascrivono o eliminano definitivamente l’archivio cifrato salvato su questo dispositivo.</p>
-          <div className="vault-recovery-section">
-            <h3>Sostituisci da copia cifrata</h3>
-            <p>Carica una copia cifrata valida per sostituire l’archivio locale bloccato.</p>
-            <form onSubmit={event => {
-              event.preventDefault()
-              const form = event.currentTarget
-              const data = new FormData(form)
-              const password = String(data.get('password') ?? '')
-              const backup = data.get('backup')
-              void run(async () => {
-                if (!confirmOverwrite) {
-                  throw new Error('Conferma la sovrascrittura dell’archivio locale prima di procedere.')
-                }
-                if (!(backup instanceof File) || !backup.size) {
-                  throw new VaultError('MALFORMED_BACKUP', 'Seleziona un file di backup cifrato (.json).')
-                }
-                if (backup.size > MAX_BACKUP_BYTES) {
-                  throw new VaultError('BACKUP_TOO_LARGE', 'Il file di backup supera il limite di 10 MB.')
-                }
-                const unlocked = await unlockVault(password, await backup.text(), { overwrite: true })
-                form.reset()
-                setConfirmOverwrite(false)
-                setConfirmReset(false)
-                onUnlock(unlocked)
-              })
-            }}>
-              <label>Copia cifrata (.json)<input type="file" name="backup" accept=".json,application/json" required /></label>
-              <label>Passphrase del backup<input type="password" name="password" required autoComplete="current-password" /></label>
-              <label className="vault-checkbox">
-                <input type="checkbox" checked={confirmOverwrite} onChange={e => setConfirmOverwrite(e.target.checked)} />
-                <span>Confermo di voler sovrascrivere definitivamente l’archivio locale attuale.</span>
-              </label>
-              <button className="danger-button" disabled={busy || !confirmOverwrite}>Sostituisci e ripristina</button>
-            </form>
-          </div>
-          <div className="vault-recovery-section">
-            <h3>Azzera archivio locale</h3>
-            <p>Se hai dimenticato la passphrase e non hai una copia cifrata, puoi eliminare l’archivio locale e ripartire da zero.</p>
-            {!confirmReset ? (
-              <button type="button" className="quiet-button" disabled={busy} onClick={() => setConfirmReset(true)}>Azzera archivio locale</button>
-            ) : (
-              <div className="vault-confirm-box">
-                <p><strong>Conferma eliminazione definitiva:</strong> tutti i dati cifrati presenti su questo dispositivo saranno rimossi in modo irreversibile.</p>
-                <div className="vault-actions">
-                  <button type="button" className="danger-button" disabled={busy} onClick={() => void run(async () => {
-                    await resetVault()
-                    setConfirmReset(false)
-                    setConfirmOverwrite(false)
-                    setNotice('Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.')
-                  })}>Conferma azzeramento definitivo</button>
-                  <button type="button" className="quiet-button" disabled={busy} onClick={() => setConfirmReset(false)}>Annulla</button>
-                </div>
-              </div>
-            )}
-          </div>
-        </details>
-      </div>
-    ) : <>
-      {page === 'Panoramica' && netWorth && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
+      {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
           <h2 className="net-worth-label">Patrimonio netto totale</h2>
           <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
@@ -802,7 +641,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           <p className="vault-tip">Consiglio: esporta prima una copia cifrata di sicurezza qui sopra nel caso tu voglia tornare alla versione precedente.</p>
           <form onSubmit={event => {
             event.preventDefault()
-            if (!vault) return
             const form = event.currentTarget
             const data = new FormData(form)
             const currentPassword = String(data.get('currentPassword') ?? '')
@@ -821,6 +659,5 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           </form>
         </article>
       </div>}
-    </>}
   </div>
 }

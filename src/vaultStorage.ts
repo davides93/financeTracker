@@ -4,12 +4,12 @@ let nativeValue: string | null = null
 let ready = false
 export const nativeStorage = isTauri()
 
-export type StorageErrorKind = 'CONCURRENT_MODIFICATION' | 'STORAGE_WRITE_ERROR'
+export type StorageErrorKind = 'concurrent-modification' | 'storage-failure'
 
 export class StorageError extends Error {
   readonly kind: StorageErrorKind
-  constructor(kind: StorageErrorKind, message: string) {
-    super(message)
+  constructor(kind: StorageErrorKind, message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'StorageError'
     this.kind = kind
   }
@@ -18,9 +18,9 @@ export class StorageError extends Error {
 function classifyNativeError(err: unknown): StorageError {
   const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
   if (message.includes('modificato')) {
-    return new StorageError('CONCURRENT_MODIFICATION', 'Archivio modificato in un’altra sessione. Chiudi e riapri l’app.')
+    return new StorageError('concurrent-modification', 'Archivio modificato in un’altra sessione. Chiudi e riapri l’app.', { cause: err })
   }
-  return new StorageError('STORAGE_WRITE_ERROR', message || 'Impossibile aggiornare l’archivio nel database locale.')
+  return new StorageError('storage-failure', message || 'Impossibile aggiornare l’archivio nel database locale.', { cause: err })
 }
 
 export async function initializeStorage() {
@@ -41,12 +41,12 @@ export async function writeStorage(expected: string | null, value: string) {
     }
   } else {
     if (localStorage.getItem(key) !== expected) {
-      throw new StorageError('CONCURRENT_MODIFICATION', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+      throw new StorageError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     }
     try {
       localStorage.setItem(key, value)
-    } catch {
-      throw new StorageError('STORAGE_WRITE_ERROR', 'Impossibile salvare l’archivio: spazio del browser esaurito o archiviazione bloccata.')
+    } catch (cause) {
+      throw new StorageError('storage-failure', 'Impossibile salvare l’archivio: spazio del browser esaurito o archiviazione bloccata.', { cause })
     }
   }
 }
@@ -60,12 +60,12 @@ export async function clearStorage(expected: string | null) {
     }
   } else {
     if (localStorage.getItem(key) !== expected) {
-      throw new StorageError('CONCURRENT_MODIFICATION', 'Archivio modificato in un’altra scheda. Ricarica prima di riprovare.')
+      throw new StorageError('concurrent-modification', 'Archivio modificato in un’altra scheda. Ricarica prima di riprovare.')
     }
     try {
       localStorage.removeItem(key)
-    } catch {
-      throw new StorageError('STORAGE_WRITE_ERROR', 'Impossibile eliminare l’archivio locale dal browser.')
+    } catch (cause) {
+      throw new StorageError('storage-failure', 'Impossibile eliminare l’archivio locale dal browser.', { cause })
     }
   }
 }

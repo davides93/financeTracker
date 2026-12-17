@@ -50,20 +50,20 @@ export type Ledger = {
 }
 
 export type VaultErrorCode =
-  | 'PASSPHRASE_TOO_SHORT'
-  | 'PASSPHRASE_MISMATCH'
-  | 'WRONG_PASSPHRASE'
-  | 'MALFORMED_BACKUP'
-  | 'BACKUP_TOO_LARGE'
-  | 'INVALID_SCHEMA'
-  | 'CONCURRENT_MODIFICATION'
-  | 'STORAGE_WRITE_ERROR'
-  | 'VAULT_EXISTS'
+  | 'wrong-passphrase'
+  | 'passphrase-too-short'
+  | 'passphrase-mismatch'
+  | 'invalid-json'
+  | 'backup-too-large'
+  | 'invalid-schema'
+  | 'backup-conflict'
+  | 'concurrent-modification'
+  | 'storage-failure'
 
 export class VaultError extends Error {
   readonly code: VaultErrorCode
-  constructor(code: VaultErrorCode, message: string) {
-    super(message)
+  constructor(code: VaultErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options)
     this.name = 'VaultError'
     this.code = code
   }
@@ -72,7 +72,7 @@ export class VaultError extends Error {
 export const MIN_PASSPHRASE_LENGTH = 12
 export const MAX_BACKUP_BYTES = 10_000_000
 
-export type UnlockOptions = { overwrite?: boolean }
+export type UnlockOptions = { replace?: boolean; overwrite?: boolean }
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -81,6 +81,16 @@ const DECODE_CHUNK_CHARS = 16_384 // Multiple of 4 base64 characters.
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 
 type DecodedEnvelope = { salt: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; data: Uint8Array<ArrayBuffer> }
+
+function invalidEnvelopeError(fromBackup: boolean, cause?: unknown): VaultError {
+  return new VaultError(
+    'invalid-json',
+    fromBackup
+      ? 'Il file selezionato non è una copia cifrata valida di Orizzonte. Scegli un altro file .json.'
+      : 'Il formato cifrato dell’archivio locale è danneggiato. Ripristina una copia cifrata o azzera l’archivio da «Recupero archivio».',
+    cause !== undefined ? { cause } : undefined,
+  )
+}
 
 function encodeBase64(bytes: Uint8Array): string {
   const chunks: string[] = []
@@ -91,9 +101,9 @@ function encodeBase64(bytes: Uint8Array): string {
   return chunks.join('')
 }
 
-function decodeBase64(value: unknown, errorMessage: string): Uint8Array<ArrayBuffer> {
+function decodeBase64(value: unknown, fromBackup: boolean): Uint8Array<ArrayBuffer> {
   if (typeof value !== 'string' || value.length % 4 !== 0 || !BASE64_PATTERN.test(value)) {
-    throw new VaultError('MALFORMED_BACKUP', errorMessage)
+    throw invalidEnvelopeError(fromBackup)
   }
   if (value.length === 0) return new Uint8Array(0)
   const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
@@ -106,13 +116,13 @@ function decodeBase64(value: unknown, errorMessage: string): Uint8Array<ArrayBuf
   return output
 }
 
-function decodeByteArray(value: unknown, errorMessage: string): Uint8Array<ArrayBuffer> {
-  if (!Array.isArray(value)) throw new VaultError('MALFORMED_BACKUP', errorMessage)
+function decodeByteArray(value: unknown, fromBackup: boolean): Uint8Array<ArrayBuffer> {
+  if (!Array.isArray(value)) throw invalidEnvelopeError(fromBackup)
   const bytes = new Uint8Array(value.length)
   for (let i = 0; i < value.length; i++) {
     const n = value[i]
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 255) {
-      throw new VaultError('MALFORMED_BACKUP', errorMessage)
+      throw invalidEnvelopeError(fromBackup)
     }
     bytes[i] = n
   }
@@ -123,56 +133,68 @@ export const emptyLedger: Ledger = { accounts: [], movements: [], spaces: [] }
 export const hasVault = () => readStorage() !== null
 export const encryptedBackup = () => readStorage()
 
-function parseEnvelope(source: string, isBackup: boolean): DecodedEnvelope {
+function parseEnvelope(source: string, fromBackup: boolean): DecodedEnvelope {
   let parsed: unknown
   try {
     parsed = JSON.parse(source)
-  } catch {
+  } catch (cause) {
     throw new VaultError(
-      'MALFORMED_BACKUP',
-      isBackup ? 'Il file di backup non è un JSON valido.' : 'L’archivio locale non è in un formato JSON valido.',
+      'invalid-json',
+      fromBackup
+        ? 'Il file di backup non è un JSON valido. Seleziona una copia cifrata esportata da Orizzonte.'
+        : 'I dati salvati nell’archivio locale non sono leggibili. Ripristina una copia cifrata o azzera l’archivio da «Recupero archivio».',
+      { cause },
     )
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new VaultError(
-      'MALFORMED_BACKUP',
-      isBackup ? 'Il file di backup non contiene un archivio cifrato valido.' : 'Struttura cifrata dell’archivio locale non valida.',
-    )
+    throw invalidEnvelopeError(fromBackup)
   }
-  const formatError = isBackup
-    ? 'Il file di backup non ha il formato cifrato atteso (salt, iv, data).'
-    : 'L’archivio locale è danneggiato o incompleto.'
   const record = parsed as Record<string, unknown>
   let envelope: DecodedEnvelope
   if ('v' in record && record.v !== undefined) {
-    if (record.v !== 2) throw new VaultError('MALFORMED_BACKUP', formatError)
+    if (record.v !== 2) throw invalidEnvelopeError(fromBackup)
     envelope = {
-      salt: decodeBase64(record.salt, formatError),
-      iv: decodeBase64(record.iv, formatError),
-      data: decodeBase64(record.data, formatError),
+      salt: decodeBase64(record.salt, fromBackup),
+      iv: decodeBase64(record.iv, fromBackup),
+      data: decodeBase64(record.data, fromBackup),
     }
   } else {
     envelope = {
-      salt: decodeByteArray(record.salt, formatError),
-      iv: decodeByteArray(record.iv, formatError),
-      data: decodeByteArray(record.data, formatError),
+      salt: decodeByteArray(record.salt, fromBackup),
+      iv: decodeByteArray(record.iv, fromBackup),
+      data: decodeByteArray(record.data, fromBackup),
     }
   }
   if (envelope.salt.byteLength !== 16 || envelope.iv.byteLength !== 12 || envelope.data.byteLength < 16) {
-    throw new VaultError('MALFORMED_BACKUP', formatError)
+    throw invalidEnvelopeError(fromBackup)
   }
   return envelope
 }
 
-function validateLedger(value: unknown): Ledger {
-  if (!value || typeof value !== 'object') {
-    throw new VaultError('INVALID_SCHEMA', 'Struttura dell’archivio non valida o non supportata.')
+function parseLedger(plaintext: string): Ledger {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(plaintext)
+  } catch (cause) {
+    throw new VaultError(
+      'invalid-schema',
+      'Il contenuto decifrato dell’archivio non è valido. Verifica il file di backup o azzera l’archivio locale.',
+      { cause },
+    )
   }
-  const candidate = value as Partial<Ledger>
-  if (!Array.isArray(candidate.accounts) || !Array.isArray(candidate.movements) || !Array.isArray(candidate.spaces)) {
-    throw new VaultError('INVALID_SCHEMA', 'Struttura dell’archivio non valida o non supportata.')
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray((parsed as Ledger).accounts) ||
+    !Array.isArray((parsed as Ledger).movements) ||
+    !Array.isArray((parsed as Ledger).spaces)
+  ) {
+    throw new VaultError(
+      'invalid-schema',
+      'La struttura dell’archivio non è valida. Seleziona una copia cifrata compatibile con Orizzonte.',
+    )
   }
-  return candidate as Ledger
+  return parsed as Ledger
 }
 
 async function deriveKey(password: string, salt: Uint8Array<ArrayBuffer>) {
@@ -191,58 +213,75 @@ async function decryptEnvelope(envelope: DecodedEnvelope, key: CryptoKey, wrongP
       key,
       envelope.data,
     )
-  } catch {
-    throw new VaultError('WRONG_PASSPHRASE', wrongPassphraseMessage)
+  } catch (cause) {
+    throw new VaultError('wrong-passphrase', wrongPassphraseMessage, { cause })
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(decoder.decode(decrypted))
-  } catch {
-    throw new VaultError('INVALID_SCHEMA', 'Contenuto dell’archivio non leggibile o danneggiato.')
-  }
-  return validateLedger(parsed)
+  return parseLedger(decoder.decode(decrypted))
 }
 
-function mapStorageError(err: unknown): VaultError {
-  if (err instanceof VaultError) return err
-  if (err instanceof StorageError) {
-    return new VaultError(err.kind, err.message)
+function toStorageError(cause: unknown, fallback: string): VaultError {
+  if (cause instanceof VaultError) return cause
+  if (cause instanceof StorageError) {
+    return new VaultError(cause.kind, cause.message, { cause })
   }
-  return new VaultError('STORAGE_WRITE_ERROR', 'Impossibile salvare l’archivio: spazio del browser esaurito o archiviazione non disponibile.')
+  if (cause instanceof Error && cause.message.startsWith('Archivio modificato')) {
+    return new VaultError('concurrent-modification', cause.message, { cause })
+  }
+  return new VaultError('storage-failure', fallback, { cause })
 }
 
 export async function resetVault() {
-  const expected = readStorage()
+  let raw: string | null
   try {
-    await clearStorage(expected)
-  } catch (err) {
-    throw mapStorageError(err)
+    raw = readStorage()
+  } catch (cause) {
+    throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Ricarica la pagina e riprova.')
+  }
+  try {
+    await clearStorage(raw)
+  } catch (cause) {
+    throw toStorageError(cause, 'Impossibile azzerare l’archivio locale. Verifica i permessi di archiviazione e riprova.')
   }
 }
 
 export async function unlockVault(password: string, backup?: string, options?: UnlockOptions) {
-  const raw = readStorage()
-  const isBackup = backup !== undefined
-  if (isBackup && raw !== null && !options?.overwrite) {
-    throw new VaultError('VAULT_EXISTS', 'Esiste già un archivio locale. Usa la sezione di recupero con conferma per sostituirlo.')
+  let raw: string | null
+  try {
+    raw = readStorage()
+  } catch (cause) {
+    throw toStorageError(cause, 'Impossibile leggere lo spazio locale del dispositivo. Ricarica la pagina e riprova.')
   }
-  if (isBackup && encoder.encode(backup).byteLength > MAX_BACKUP_BYTES) {
-    throw new VaultError('BACKUP_TOO_LARGE', 'Il file di backup supera il limite di 10 MB.')
+  const fromBackup = backup !== undefined
+  const allowReplace = Boolean(options?.replace || options?.overwrite)
+  if (fromBackup && raw !== null && !allowReplace) {
+    throw new VaultError(
+      'backup-conflict',
+      'Esiste già un archivio locale. Apri «Recupero archivio» e conferma la sostituzione per ripristinare questa copia.',
+    )
   }
-  const source = isBackup ? backup : raw
+  if (fromBackup && encoder.encode(backup).byteLength > MAX_BACKUP_BYTES) {
+    throw new VaultError('backup-too-large', 'Il file di backup supera il limite di 10 MB.')
+  }
+  const source = fromBackup ? backup : raw
   if (!source && password.length < MIN_PASSPHRASE_LENGTH) {
-    throw new VaultError('PASSPHRASE_TOO_SHORT', `La passphrase deve contenere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+    throw new VaultError('passphrase-too-short', `La passphrase deve contenere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
   }
   if (!password) {
-    throw new VaultError('WRONG_PASSPHRASE', 'Inserisci la passphrase per sbloccare l’archivio.')
+    throw new VaultError('wrong-passphrase', 'Inserisci la passphrase per sbloccare l’archivio.')
   }
 
-  const stored = source !== null ? parseEnvelope(source, isBackup) : undefined
+  const stored = source !== null ? parseEnvelope(source, fromBackup) : undefined
   let salt = stored ? stored.salt : crypto.getRandomValues(new Uint8Array(16))
   let saltBase64 = encodeBase64(salt)
   let key = await deriveKey(password, salt)
   const ledger = stored
-    ? await decryptEnvelope(stored, key, isBackup ? 'Passphrase errata per questo file di backup.' : 'Passphrase errata. Riprova.')
+    ? await decryptEnvelope(
+      stored,
+      key,
+      fromBackup
+        ? 'Passphrase errata per questa copia cifrata. Verifica la passphrase e riprova.'
+        : 'Passphrase errata. Controlla eventuali maiuscole o usa «Recupero archivio» per ripristinare una copia o azzerare i dati locali.',
+    )
     : emptyLedger
 
   let revision = raw
@@ -250,19 +289,25 @@ export async function unlockVault(password: string, backup?: string, options?: U
 
   async function save(next: Ledger, previous: Ledger = currentLedger) {
     if (previous !== currentLedger) {
-      throw new VaultError('CONCURRENT_MODIFICATION', 'Archivio aggiornato durante l’operazione. Riprova.')
+      throw new VaultError('concurrent-modification', 'Archivio aggiornato durante l’operazione. Riprova.')
     }
     const expected = revision
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
-    if (readStorage() !== expected) {
-      throw new VaultError('CONCURRENT_MODIFICATION', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+    let currentStored: string | null
+    try {
+      currentStored = readStorage()
+    } catch (cause) {
+      throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
+    }
+    if (currentStored !== expected) {
+      throw new VaultError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     }
     const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
     try {
       await writeStorage(expected, serialized)
-    } catch (err) {
-      throw mapStorageError(err)
+    } catch (cause) {
+      throw toStorageError(cause, 'Impossibile salvare l’archivio nello spazio locale. Verifica lo spazio disponibile o le impostazioni di privacy del browser e riprova.')
     }
     revision = serialized
     currentLedger = next
@@ -270,18 +315,23 @@ export async function unlockVault(password: string, backup?: string, options?: U
 
   async function changePassphrase(currentPassword: string, nextPassword: string, confirmNextPassword?: string) {
     if (!currentPassword) {
-      throw new VaultError('WRONG_PASSPHRASE', 'Inserisci la passphrase attuale.')
+      throw new VaultError('wrong-passphrase', 'Inserisci la passphrase attuale.')
     }
     if (nextPassword.length < MIN_PASSPHRASE_LENGTH) {
-      throw new VaultError('PASSPHRASE_TOO_SHORT', `La nuova passphrase deve contenere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
+      throw new VaultError('passphrase-too-short', `La nuova passphrase deve contenere almeno ${MIN_PASSPHRASE_LENGTH} caratteri.`)
     }
     if (confirmNextPassword !== undefined && nextPassword !== confirmNextPassword) {
-      throw new VaultError('PASSPHRASE_MISMATCH', 'La nuova passphrase e la conferma non coincidono.')
+      throw new VaultError('passphrase-mismatch', 'La nuova passphrase e la conferma non coincidono.')
     }
     const expected = revision
-    const currentRaw = readStorage()
+    let currentRaw: string | null
+    try {
+      currentRaw = readStorage()
+    } catch (cause) {
+      throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
+    }
     if (expected === null || currentRaw !== expected) {
-      throw new VaultError('CONCURRENT_MODIFICATION', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+      throw new VaultError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     }
     const currentEnvelope = parseEnvelope(expected, false)
     const verifyKey = await deriveKey(currentPassword, currentEnvelope.salt)
@@ -292,14 +342,20 @@ export async function unlockVault(password: string, backup?: string, options?: U
     const nextIv = crypto.getRandomValues(new Uint8Array(12))
     const nextKey = await deriveKey(nextPassword, nextSalt)
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nextIv }, nextKey, encoder.encode(JSON.stringify(currentLedger)))
-    if (readStorage() !== expected) {
-      throw new VaultError('CONCURRENT_MODIFICATION', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+    let latestRaw: string | null
+    try {
+      latestRaw = readStorage()
+    } catch (cause) {
+      throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
+    }
+    if (latestRaw !== expected) {
+      throw new VaultError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     }
     const serialized = JSON.stringify({ v: 2, salt: nextSaltBase64, iv: encodeBase64(nextIv), data: encodeBase64(new Uint8Array(data)) })
     try {
       await writeStorage(expected, serialized)
-    } catch (err) {
-      throw mapStorageError(err)
+    } catch (cause) {
+      throw toStorageError(cause, 'Impossibile salvare l’archivio ricifrato nello spazio locale. Riprova.')
     }
     salt = nextSalt
     saltBase64 = nextSaltBase64
@@ -307,6 +363,6 @@ export async function unlockVault(password: string, backup?: string, options?: U
     revision = serialized
   }
 
-  if (!stored || isBackup) await save(ledger)
+  if (!stored || fromBackup) await save(ledger)
   return { ledger, save, changePassphrase }
 }
