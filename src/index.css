@@ -6,7 +6,7 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --focus-ring-color: #1e6a50;
+  --focus-ring-color: var(--control-border-strong, #1e6a50);
   --focus-halo-color: #fcfbf7;
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
