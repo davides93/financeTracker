@@ -1,6 +1,7 @@
 import { nativeStorage } from './vaultStorage'
 import { useRef, useState } from 'react'
 import { PaginatedList } from './PaginatedList'
+import { LiveStatus } from './LiveStatus'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
@@ -27,17 +28,22 @@ export function RevolutInvestments({ snapshot, save }: {
   const [preview, setPreview] = useState<RevolutSnapshot>()
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
-  const [error, setError] = useState('')
+  const [error, setError] = useState({ text: '', seq: 0 })
+  const [statusAnnouncement, setStatusAnnouncement] = useState({ text: '', seq: 0 })
+  const [warningAnnouncement, setWarningAnnouncement] = useState({ text: '', seq: 0 })
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [movementsOpen, setMovementsOpen] = useState(false)
   const revolutErrors = useFieldErrors()
+  const showError = (text: string) => setError(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
+  const showStatus = (text: string) => setStatusAnnouncement(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
+  const showWarning = (text: string) => setWarningAnnouncement(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   async function run(action: () => Promise<void>) {
     if (pending.current) return
     pending.current = true
     setBusy(true)
-    setError('')
+    showError('')
     try { await action() }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Operazione non riuscita.') }
+    catch (failure) { showError(failure instanceof Error ? failure.message : 'Operazione non riuscita.') }
     finally { pending.current = false; setBusy(false) }
   }
   const visible = preview ?? snapshot
@@ -70,19 +76,29 @@ export function RevolutInvestments({ snapshot, save }: {
         nextErrors.pnl = 'La dimensione combinata dei due CSV supera 2 MB.'
       }
       if (Object.keys(nextErrors).length > 0) {
-        setError('')
+        showError('')
         revolutErrors.setErrors(nextErrors)
         return
       }
       if (!accountFile || !pnlFile) return
       revolutErrors.clearErrors()
+      showStatus('')
+      showWarning('')
       void run(async () => {
         const response = await fetch('/api/revolut-preview', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ account: await accountFile.text(), pnl: await pnlFile.text() }),
         })
         if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e il motore locale.')
-        setPreview(await response.json() as RevolutSnapshot)
+        const next = await response.json() as RevolutSnapshot
+        setPreview(next)
+        const openCount = next.positions.filter(p => p.open).length
+        showStatus(
+          `Anteprima Revolut pronta: ${next.transaction_count} movimenti, ${openCount} posizioni aperte, ${next.realized_pnl_lots} lotti venduti riconciliati.`,
+        )
+        if (next.warnings.length > 0) {
+          showWarning(`${next.warnings.length} variazioni di prezzo anomale da verificare, ad esempio per frazionamenti.`)
+        }
       })
     }}>
       <FormErrorSummary
@@ -120,7 +136,9 @@ export function RevolutInvestments({ snapshot, save }: {
         <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
       </div>
     </form>
-    {error && <p role="alert" className="operational-alert">{error}</p>}
+    <LiveStatus politeness="assertive" message={error.text} announcementKey={error.seq} className="operational-alert" />
+    <LiveStatus politeness="assertive" visuallyHidden message={warningAnnouncement.text} announcementKey={warningAnnouncement.seq} />
+    <LiveStatus politeness="polite" visuallyHidden message={statusAnnouncement.text} announcementKey={statusAnnouncement.seq} />
     {visible && <>
       <p>{preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti · {visible.positions.filter(p => p.open).length} posizioni aperte · {visible.realized_pnl_lots} lotti venduti riconciliati</p>
       <p>Dal {visible.first_transaction.slice(0, 10)} al {visible.last_transaction.slice(0, 10)} · cassa ricostruita {Object.entries(visible.cash).map(([currency, amount]) => `${amount} ${currency}`).join(', ') || '—'}</p>
@@ -135,8 +153,17 @@ export function RevolutInvestments({ snapshot, save }: {
       <p>Questo import salva lo storico Trading separatamente. Per aggiornare il rapporto e gli scenari usa “Valorizza le posizioni Revolut” e conferma l’anteprima delle quotazioni.</p>
     </>}
     {preview && <>
-      <button className="connect" disabled={busy} onClick={() => void run(async () => { await save(preview); setPreview(undefined) })}>Salva storico Revolut</button>
-      <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
+      <button className="connect" disabled={busy} onClick={() => void run(async () => {
+        const savedPreview = preview
+        await save(savedPreview)
+        setPreview(undefined)
+        showWarning('')
+        const openCount = savedPreview.positions.filter(p => p.open).length
+        showStatus(
+          `Storico salvato · ${savedPreview.transaction_count} movimenti · ${openCount} posizioni aperte · ${savedPreview.realized_pnl_lots} lotti venduti riconciliati.`,
+        )
+      })}>Salva storico Revolut</button>
+      <button className="quiet-button" disabled={busy} onClick={() => { setPreview(undefined); showStatus(''); showWarning('') }}>Scarta anteprima</button>
     </>}
   </article>
 }

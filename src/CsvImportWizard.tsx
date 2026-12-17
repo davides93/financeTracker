@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { LiveStatus } from './LiveStatus'
 import {
   applySavedColumnMapping,
   detectDateFormat,
@@ -79,11 +80,14 @@ export function CsvImportWizard({
   const [defaultCurrency, setDefaultCurrency] = useState<'EUR' | ''>('EUR')
   const [skipInvalidRows, setSkipInvalidRows] = useState(true)
   const [appliedSavedProfile, setAppliedSavedProfile] = useState(false)
-  const [wizardError, setWizardError] = useState('')
+  const [wizardError, setWizardError] = useState({ text: '', seq: 0 })
+  const [previewStatus, setPreviewStatus] = useState({ text: '', seq: 0 })
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState<CsvImportResult>()
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
+  const showWizardError = (text: string) => setWizardError(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
+  const showPreviewStatus = (text: string) => setPreviewStatus(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
 
   const selectedAccountId = accounts.some(a => a.id === account) ? account : (accounts[0]?.id ?? '')
   const selectedAccountName = accounts.find(a => a.id === selectedAccountId)?.name ?? 'Conto'
@@ -127,11 +131,12 @@ export function CsvImportWizard({
   }
 
   async function handleFileChange(file: File | undefined) {
-    setWizardError('')
+    showWizardError('')
+    showPreviewStatus('')
     setPreview(undefined)
     if (!file) return
     if (!file.size || file.size > MAX_CSV_BYTES) {
-      setWizardError('Seleziona un file CSV non vuoto fino a 5 MB.')
+      showWizardError('Seleziona un file CSV non vuoto fino a 5 MB.')
       return
     }
     try {
@@ -141,7 +146,7 @@ export function CsvImportWizard({
       const activeDelimiter = saved?.delimiter ?? detected
       const rows = parseCsvRows(text, activeDelimiter)
       if (rows.length < 2) {
-        setWizardError('Il file CSV contiene troppo poche righe per essere importato.')
+        showWizardError('Il file CSV contiene troppo poche righe per essere importato.')
         return
       }
       const chosenHeader =
@@ -157,14 +162,15 @@ export function CsvImportWizard({
       initializeFromRows(rows, chosenHeader, saved)
       setStep(1)
     } catch (err) {
-      setWizardError(err instanceof Error ? err.message : 'Impossibile leggere il file CSV.')
+      showWizardError(err instanceof Error ? err.message : 'Impossibile leggere il file CSV.')
     }
   }
 
   function handleAccountChange(nextAccountId: string) {
     setAccount(nextAccountId)
     setPreview(undefined)
-    setWizardError('')
+    showWizardError('')
+    showPreviewStatus('')
     if (!rawText) return
     try {
       const saved = savedMappings?.[nextAccountId]
@@ -178,13 +184,14 @@ export function CsvImportWizard({
       setRawRows(rows)
       initializeFromRows(rows, chosenHeader, saved)
     } catch (err) {
-      setWizardError(err instanceof Error ? err.message : 'Errore nella rilettura del CSV.')
+      showWizardError(err instanceof Error ? err.message : 'Errore nella rilettura del CSV.')
     }
   }
 
   function handleDelimiterChange(nextDelimiter: CsvDelimiter) {
     setDelimiter(nextDelimiter)
-    setWizardError('')
+    showWizardError('')
+    showPreviewStatus('')
     setPreview(undefined)
     if (!rawText) return
     try {
@@ -193,12 +200,13 @@ export function CsvImportWizard({
       const detectedHeader = detectHeaderRow(rows)
       initializeFromRows(rows, detectedHeader, savedMappings?.[selectedAccountId])
     } catch (err) {
-      setWizardError(err instanceof Error ? err.message : 'Errore nel parsing con il delimitatore scelto.')
+      showWizardError(err instanceof Error ? err.message : 'Errore nel parsing con il delimitatore scelto.')
     }
   }
 
   function handleHeaderRowChange(nextHeaderRow: number) {
-    setWizardError('')
+    showWizardError('')
+    showPreviewStatus('')
     setPreview(undefined)
     initializeFromRows(rawRows, nextHeaderRow, savedMappings?.[selectedAccountId])
   }
@@ -216,12 +224,13 @@ export function CsvImportWizard({
   }, [columns, defaultCurrency])
 
   async function runPreview() {
-    setWizardError('')
+    showWizardError('')
     if (mappingValidationError) {
-      setWizardError(mappingValidationError)
+      showWizardError(mappingValidationError)
       return
     }
     setAnalyzing(true)
+    showPreviewStatus('Analisi del file CSV in corso…')
     try {
       const result = await prepareHistoryWithOptions(rawText, selectedAccountId, existingMovements, {
         delimiter,
@@ -235,8 +244,12 @@ export function CsvImportWizard({
       setSearchQuery('')
       setPage(1)
       setStep(3)
+      showPreviewStatus(
+        `Anteprima CSV pronta: ${result.movements.length} nuovi movimenti, ${result.duplicates} già presenti, ${result.errors.length} righe con errori, variazione netta ${money(result.netCents)}.`,
+      )
     } catch (err) {
-      setWizardError(err instanceof Error ? err.message : 'Errore durante l’analisi del CSV.')
+      showPreviewStatus('')
+      showWizardError(err instanceof Error ? err.message : 'Errore durante l’analisi del CSV.')
     } finally {
       setAnalyzing(false)
     }
@@ -250,7 +263,8 @@ export function CsvImportWizard({
     setHeaderRow(0)
     setColumns(EMPTY_INDICES)
     setPreview(undefined)
-    setWizardError('')
+    showWizardError('')
+    showPreviewStatus('')
     setAppliedSavedProfile(false)
     setSearchQuery('')
     setPage(1)
@@ -354,7 +368,18 @@ export function CsvImportWizard({
         </li>
       </ol>
 
-      {wizardError && <p className="csv-alert" role="alert">{wizardError}</p>}
+      <LiveStatus
+        politeness="assertive"
+        message={wizardError.text}
+        announcementKey={wizardError.seq}
+        className="csv-alert"
+      />
+      <LiveStatus
+        politeness="polite"
+        visuallyHidden
+        message={previewStatus.text}
+        announcementKey={previewStatus.seq}
+      />
 
       {step === 1 && (
         <div className="csv-step-body">

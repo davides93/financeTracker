@@ -2,8 +2,9 @@ import { nativeStorage } from './vaultStorage'
 import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import { CsvImportWizard } from './CsvImportWizard'
 import { LocalCopilot } from './LocalCopilot'
+import { LiveStatus } from './LiveStatus'
 import { PaginatedList } from './PaginatedList'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
 import { encryptedBackup } from './ledgerVault'
 import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
@@ -159,21 +160,27 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const [error, setError] = useState({ text: '', seq: 0 })
+  const [notice, setNotice] = useState({ text: '', seq: 0 })
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [filterChangeCount, setFilterChangeCount] = useState(0)
+  const [filterAnnouncement, setFilterAnnouncement] = useState({ text: '', seq: 0 })
   const [prevPage, setPrevPage] = useState(page)
+  const showError = (text: string) => setError(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
+  const showNotice = (text: string) => setNotice(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   if (prevPage !== page) {
     setPrevPage(page)
-    setError('')
-    setNotice('')
+    setError(prev => ({ text: '', seq: prev.seq }))
+    setNotice(prev => ({ text: '', seq: prev.seq }))
   }
   function handleLock() {
-    setError('')
-    setNotice('')
+    showError('')
+    showNotice('')
     setFrom('')
     setThrough('')
+    setFilterChangeCount(0)
+    setFilterAnnouncement({ text: '', seq: 0 })
     onLock()
   }
   const accountErrors = useFieldErrors()
@@ -186,14 +193,22 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     () => derivePeriodMovements(ledger.movements, from, through),
     [ledger.movements, from, through],
   )
+  useEffect(() => {
+    if (filterChangeCount === 0) return
+    const timer = window.setTimeout(() => {
+      const text = `Uscite nel periodo ${formatCents(periodExpenses)} · ${period.length} movimenti`
+      setFilterAnnouncement(prev => ({ text, seq: prev.seq + 1 }))
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [filterChangeCount, from, through, periodExpenses, period.length])
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = computeNetWorth(ledger)
   async function run(action: () => Promise<void>) {
     if (locked.current) return
     locked.current = true
-    setBusy(true); setError(''); setNotice('')
-    try { await action() } catch (err) { setError(err instanceof Error ? err.message : 'Operazione non riuscita') }
+    setBusy(true); showError(''); showNotice('')
+    try { await action() } catch (err) { showError(err instanceof Error ? err.message : 'Operazione non riuscita') }
     finally { locked.current = false; setBusy(false) }
   }
   function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
@@ -203,12 +218,13 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       onUnlock({ ...vault, ledger: next })
       form.reset()
       onSuccess?.()
-      setNotice('Salvato nell’archivio privato.')
+      showNotice('Salvato nell’archivio privato.')
     })
   }
   return <div className="investment private-ledger">
     <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
-    {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    <LiveStatus politeness="assertive" message={error.text} announcementKey={error.seq} className="operational-alert" />
+    <LiveStatus politeness="polite" message={notice.text} announcementKey={notice.seq} />
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
           <h2 className="net-worth-label">Patrimonio netto totale</h2>
@@ -282,7 +298,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
         if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
         if (Object.keys(nextErrors).length > 0) {
-          setError('')
+          showError('')
           accountErrors.setErrors(nextErrors)
           return
         }
@@ -347,7 +363,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           const next = applyImportBatch(vault.ledger, params)
           await vault.save(next, vault.ledger)
           onUnlock({ ...vault, ledger: next })
-          setNotice(`Importati ${params.movements.length} movimenti da ${params.fileName} nell’archivio privato.`)
+          showNotice(`Importati ${params.movements.length} movimenti da ${params.fileName} nell’archivio privato.`)
         })}
       />}
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
@@ -371,7 +387,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
                   const next = rollbackImportBatch(vault.ledger, batch.id)
                   await vault.save(next, vault.ledger)
                   onUnlock({ ...vault, ledger: next })
-                  setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
+                  showNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
                 })}
               >
                 Annulla importazione
@@ -382,7 +398,8 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       </article>}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
         <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>
-        <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label></div>
+        <LiveStatus politeness="polite" visuallyHidden message={filterAnnouncement.text} announcementKey={filterAnnouncement.seq} />
+        <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => { setFrom(e.target.value); setFilterChangeCount(c => c + 1) }} /></label><label>Al <input type="date" value={through} onChange={e => { setThrough(e.target.value); setFilterChangeCount(c => c + 1) }} /></label></div>
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget
@@ -402,7 +419,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
           else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
           if (Object.keys(nextErrors).length > 0) {
-            setError('')
+            showError('')
             movementErrors.setErrors(nextErrors)
             return
           }
@@ -508,7 +525,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
             if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
             if (Object.keys(nextErrors).length > 0) {
-              setError('')
+              showError('')
               spaceErrors.setErrors(nextErrors)
               return
             }

@@ -1,5 +1,6 @@
 import { nativeStorage } from './vaultStorage'
 import { useState } from 'react'
+import { LiveStatus } from './LiveStatus'
 
 export function LocalCopilot({ context }: { context: string | (() => string) }) {
   const [messages, setMessages] = useState<{ question: string; answer: string }[]>([])
@@ -7,7 +8,8 @@ export function LocalCopilot({ context }: { context: string | (() => string) }) 
   return <article className="panel investment-panel">
     <h2>Copilota locale</h2>
     <p>{nativeStorage ? 'Motore non ancora incluso nel pacchetto nativo. Nessun fallback cloud.' : 'Apple Intelligence · contesto della schermata · prototipo macOS'}</p>
-    <div aria-live="polite">{messages.map(({ question, answer }, i) => <div key={i}><p><strong>{question}</strong></p><p>{answer}</p></div>)}</div>
+    <LiveStatus politeness="polite" visuallyHidden message={busy ? 'Elaborazione in corso…' : ''} />
+    <div role="log" aria-live="polite">{messages.map(({ question, answer }, i) => <div key={i}><p><strong>{question}</strong></p><p>{answer}</p></div>)}</div>
     <form onSubmit={async event => {
       event.preventDefault()
       if (busy) return
