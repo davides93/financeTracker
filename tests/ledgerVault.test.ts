@@ -377,3 +377,40 @@ test('rejects stale-writer CAS conflicts without overwriting storage, including 
   )
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
 })
+
+test('preserves backward compatibility for legacy accounts without reconciliation fields and persists reconciliation metadata', async () => {
+  const legacyLedger: Ledger = {
+    accounts: [{ id: 'a1', name: 'Conto ING', provider: 'ING', opening: 425_000 }],
+    movements: [],
+    spaces: [],
+  }
+  const legacyV1 = await createLegacyV1Envelope(PASSPHRASE, legacyLedger)
+  store.set(STORAGE_KEY, legacyV1)
+
+  const unlocked = await unlockVault(PASSPHRASE)
+  assert.equal(unlocked.ledger.accounts[0].lastReconciledAt, undefined)
+  assert.equal(unlocked.ledger.accounts[0].lastReconciledBalanceCents, undefined)
+
+  const reconciledLedger: Ledger = {
+    ...unlocked.ledger,
+    accounts: [{
+      ...unlocked.ledger.accounts[0],
+      lastReconciledAt: '2026-12-16',
+      lastReconciledBalanceCents: 423_500,
+    }],
+    movements: [{
+      id: 'adj-1',
+      account: 'a1',
+      date: '2026-12-16',
+      label: 'Rettifica di riconciliazione',
+      cents: -1_500,
+      kind: 'adjustment',
+    }],
+  }
+  await unlocked.save(reconciledLedger)
+
+  const reopened = await unlockVault(PASSPHRASE)
+  assert.equal(reopened.ledger.accounts[0].lastReconciledAt, '2026-12-16')
+  assert.equal(reopened.ledger.accounts[0].lastReconciledBalanceCents, 423_500)
+  assert.equal(reopened.ledger.movements[0].kind, 'adjustment')
+})

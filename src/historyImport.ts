@@ -51,9 +51,21 @@ export type CsvImportResult = {
   malformedCount: number
   skipped: number
   duplicates: number
+  transferCount: number
   rows: number
   netCents: number
   dateRange: { from: string; to: string } | null
+}
+
+const TRANSFER_KEYWORD_PATTERN = /\b(?:transfers?|trasferiment[oi]|girocont[oi]|top[\s_-]?up|ricaric[ae]|bonifico\s+interno)\b/i
+
+export function isTransferCsvRow(typeVal: string, label: string): boolean {
+  return TRANSFER_KEYWORD_PATTERN.test(typeVal) || TRANSFER_KEYWORD_PATTERN.test(label)
+}
+
+export function classifyCsvMovementKind(cents: number, typeVal: string, label: string): Movement['kind'] {
+  if (isTransferCsvRow(typeVal, label)) return 'transfer'
+  return cents < 0 ? 'expense' : 'income'
 }
 
 const DELIMITERS: CsvDelimiter[] = [';', ',', '\t']
@@ -662,11 +674,13 @@ export async function prepareHistoryWithOptions(
       continue
     }
     known.add(id)
-    movements.push({ id, account, date, label, cents, kind: cents < 0 ? 'expense' : 'income' })
+    const kind = classifyCsvMovementKind(cents, typeVal, label)
+    movements.push({ id, account, date, label, cents, kind })
   }
 
   movements.sort((a, b) => a.date.localeCompare(b.date))
   const netCents = movements.reduce((sum, m) => sum + m.cents, 0)
+  const transferCount = movements.reduce((count, m) => count + (m.kind === 'transfer' ? 1 : 0), 0)
   const dateRange = movements.length > 0
     ? { from: movements[0].date, to: movements[movements.length - 1].date }
     : null
@@ -678,6 +692,7 @@ export async function prepareHistoryWithOptions(
     malformedCount,
     skipped,
     duplicates,
+    transferCount,
     rows: dataRows.length,
     netCents,
     dateRange,

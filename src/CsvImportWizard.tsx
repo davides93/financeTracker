@@ -32,6 +32,13 @@ const DELIMITER_LABELS: Record<CsvDelimiter, string> = {
   '\t': 'Tabulazione (Tab)',
 }
 
+const KIND_SEARCH_LABELS: Record<Movement['kind'], string> = {
+  transfer: 'trasferimento',
+  expense: 'spesa',
+  income: 'entrata',
+  adjustment: 'rettifica',
+}
+
 const EMPTY_INDICES: CsvColumnIndices = {
   date: -1,
   label: -1,
@@ -82,6 +89,7 @@ export function CsvImportWizard({
   const [wizardError, setWizardError] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState<CsvImportResult>()
+  const [kindOverrides, setKindOverrides] = useState<Record<string, Movement['kind']>>({})
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
 
@@ -129,6 +137,7 @@ export function CsvImportWizard({
   async function handleFileChange(file: File | undefined) {
     setWizardError('')
     setPreview(undefined)
+    setKindOverrides({})
     if (!file) return
     if (!file.size || file.size > MAX_CSV_BYTES) {
       setWizardError('Seleziona un file CSV non vuoto fino a 5 MB.')
@@ -164,6 +173,7 @@ export function CsvImportWizard({
   function handleAccountChange(nextAccountId: string) {
     setAccount(nextAccountId)
     setPreview(undefined)
+    setKindOverrides({})
     setWizardError('')
     if (!rawText) return
     try {
@@ -186,6 +196,7 @@ export function CsvImportWizard({
     setDelimiter(nextDelimiter)
     setWizardError('')
     setPreview(undefined)
+    setKindOverrides({})
     if (!rawText) return
     try {
       const rows = parseCsvRows(rawText, nextDelimiter)
@@ -200,6 +211,7 @@ export function CsvImportWizard({
   function handleHeaderRowChange(nextHeaderRow: number) {
     setWizardError('')
     setPreview(undefined)
+    setKindOverrides({})
     initializeFromRows(rawRows, nextHeaderRow, savedMappings?.[selectedAccountId])
   }
 
@@ -232,6 +244,7 @@ export function CsvImportWizard({
         columns,
       })
       setPreview(result)
+      setKindOverrides({})
       setSearchQuery('')
       setPage(1)
       setStep(3)
@@ -250,20 +263,33 @@ export function CsvImportWizard({
     setHeaderRow(0)
     setColumns(EMPTY_INDICES)
     setPreview(undefined)
+    setKindOverrides({})
     setWizardError('')
     setAppliedSavedProfile(false)
     setSearchQuery('')
     setPage(1)
   }
 
-  const filteredMovements = useMemo(() => {
+  const previewMovements = useMemo(() => {
     if (!preview) return []
+    return preview.movements.map(m => (kindOverrides[m.id] ? { ...m, kind: kindOverrides[m.id] } : m))
+  }, [preview, kindOverrides])
+
+  const transferCount = useMemo(
+    () => previewMovements.reduce((count, m) => count + (m.kind === 'transfer' ? 1 : 0), 0),
+    [previewMovements],
+  )
+
+  const filteredMovements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return preview.movements
-    return preview.movements.filter(
-      m => m.label.toLowerCase().includes(q) || m.date.includes(q),
+    if (!q) return previewMovements
+    return previewMovements.filter(
+      m =>
+        m.label.toLowerCase().includes(q) ||
+        m.date.includes(q) ||
+        KIND_SEARCH_LABELS[m.kind].includes(q),
     )
-  }, [preview, searchQuery])
+  }, [previewMovements, searchQuery])
 
   const totalPages = Math.max(1, Math.ceil(filteredMovements.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -289,7 +315,7 @@ export function CsvImportWizard({
     await onConfirmImport({
       account: selectedAccountId,
       fileName: fileName || 'estratto.csv',
-      movements: preview.movements,
+      movements: previewMovements,
       profile,
     })
     resetWizard()
@@ -573,6 +599,10 @@ export function CsvImportWizard({
               <strong className="positive">{preview.movements.length}</strong>
             </div>
             <div className="csv-stat">
+              <span>Trasferimenti rilevati</span>
+              <strong className={transferCount > 0 ? 'csv-stat-transfer' : ''}>{transferCount}</strong>
+            </div>
+            <div className="csv-stat">
               <span>Già presenti</span>
               <strong>{preview.duplicates}</strong>
             </div>
@@ -709,7 +739,22 @@ export function CsvImportWizard({
                       <tr key={m.id}>
                         <td>{m.date}</td>
                         <td>{m.label}</td>
-                        <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
+                        <td>
+                          <select
+                            aria-label={`Tipo movimento ${m.label}`}
+                            className={`csv-kind-select${m.kind === 'transfer' ? ' is-transfer' : ''}`}
+                            value={m.kind}
+                            disabled={busy}
+                            onChange={e => {
+                              const nextKind = e.target.value as Movement['kind']
+                              setKindOverrides(prev => ({ ...prev, [m.id]: nextKind }))
+                            }}
+                          >
+                            <option value="transfer">Trasferimento</option>
+                            <option value="expense">Spesa</option>
+                            <option value="income">Entrata</option>
+                          </select>
+                        </td>
                         <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
                           {money(m.cents)}
                         </td>

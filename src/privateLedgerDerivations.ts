@@ -34,6 +34,49 @@ export function derivePeriodMovements(
   return { period, periodExpenses, sortedPeriod }
 }
 
+export function reconcileAccountBalance(
+  ledger: Ledger,
+  params: {
+    accountId: string
+    statementBalanceCents: number
+    statementDate: string
+    adjustmentId?: string
+  },
+): { ledger: Ledger; diffCents: number; adjustmentMovement: Movement | null } {
+  const account = ledger.accounts.find(a => a.id === params.accountId)
+  if (!account) {
+    throw new Error('Conto non trovato per la riconciliazione.')
+  }
+  const totals = buildAccountMovementTotals(ledger.movements)
+  const currentBalanceCents = account.opening + (totals.get(account.id) ?? 0)
+  const diffCents = params.statementBalanceCents - currentBalanceCents
+  const adjustmentMovement: Movement | null = diffCents === 0
+    ? null
+    : {
+      id: params.adjustmentId ?? crypto.randomUUID(),
+      account: account.id,
+      date: params.statementDate,
+      label: 'Rettifica di riconciliazione',
+      cents: diffCents,
+      kind: 'adjustment',
+    }
+
+  const nextLedger: Ledger = {
+    ...ledger,
+    accounts: ledger.accounts.map(a =>
+      a.id === account.id
+        ? {
+          ...a,
+          lastReconciledAt: params.statementDate,
+          lastReconciledBalanceCents: params.statementBalanceCents,
+        }
+        : a,
+    ),
+    movements: adjustmentMovement ? [...ledger.movements, adjustmentMovement] : ledger.movements,
+  }
+  return { ledger: nextLedger, diffCents, adjustmentMovement }
+}
+
 export function buildPrivateLedgerCopilotContext({
   page,
   ledger,
