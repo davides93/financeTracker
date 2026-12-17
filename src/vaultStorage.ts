@@ -20,3 +20,12 @@ export async function writeStorage(expected: string | null, value: string) {
     localStorage.setItem(key, value)
   }
 }
+export async function clearStorage(expected: string | null) {
+  if (nativeStorage) {
+    await invoke('vault_clear', { expected })
+    nativeValue = null
+  } else {
+    if (localStorage.getItem(key) !== expected) throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
+    localStorage.removeItem(key)
+  }
+}
