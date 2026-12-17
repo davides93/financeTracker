@@ -1,8 +1,42 @@
-import type { Ledger, Space } from './ledgerVault'
+import type { Account, AccountClassification, AccountSubtype, Ledger, Space } from './ledgerVault'
+import { isValidIsoDate } from './formatters.ts'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
   revolut: 'Revolut',
+}
+
+const ITALIAN_MONTH_SHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'] as const
+const MAX_TREND_MONTHS = 6
+
+export const ACCOUNT_CLASSIFICATION_LABELS: Record<AccountClassification, string> = {
+  asset: 'Attività',
+  liability: 'Passività',
+}
+
+export const ACCOUNT_SUBTYPE_LABELS: Record<AccountSubtype, string> = {
+  checking: 'Conto corrente',
+  savings: 'Conto deposito',
+  credit_card: 'Carta di credito',
+  loan: 'Prestito / Mutuo',
+  other: 'Altro',
+}
+
+export function getAccountClassification(account: Pick<Account, 'classification'>): AccountClassification {
+  return account.classification === 'liability' ? 'liability' : 'asset'
+}
+
+export function defaultClassificationForProvider(provider: string): {
+  classification: AccountClassification
+  subtype: AccountSubtype
+} {
+  if (provider === 'American Express') {
+    return { classification: 'liability', subtype: 'credit_card' }
+  }
+  if (provider === 'Altro') {
+    return { classification: 'asset', subtype: 'other' }
+  }
+  return { classification: 'asset', subtype: 'checking' }
 }
 
 export type InvestmentAccountSummary = {
@@ -16,19 +50,45 @@ export type NetWorthAllocation = {
   bankPct: number
   investmentsPct: number
   sharedPct: number
+  liabilitiesPct: number
+}
+
+export type NetWorthTrendPoint = {
+  month: string
+  label: string
+  netWorthCents: number
+}
+
+export type NetWorthTrend = {
+  points: NetWorthTrendPoint[]
+  momChangeCents: number | null
+  momChangePct: number | null
+  hasConstantInvestments: boolean
+  hasConstantSharedSpaces: boolean
 }
 
 export type NetWorthSummary = {
   bankCashCents: number
   investmentsCents: number
   sharedNetCents: number
+  sharedAssetsCents: number
+  sharedLiabilitiesCents: number
+  totalAssetsCents: number
+  liabilitiesCents: number
   totalNetWorthCents: number
   bankAccountCount: number
+  assetAccountCount: number
+  assetAccountProviders: string[]
+  liabilityAccountCount: number
+  liabilityAccountProviders: string[]
+  overdraftAccountCount: number
+  negativeSharedSpaceCount: number
   sharedSpaceCount: number
   hasPortfolio: boolean
   investmentAccounts: InvestmentAccountSummary[]
   latestInvestmentAsOf: string | null
   allocation: NetWorthAllocation
+  trend: NetWorthTrend
 }
 
 export function formatIsoDateIt(iso: string): string {
@@ -50,16 +110,126 @@ export function spaceNetBalanceCents(space: Space): number {
   )
 }
 
+function enumerateMonths(firstMonth: string, lastMonth: string): string[] {
+  const [startYear, startMonth] = firstMonth.split('-').map(Number)
+  const [endYear, endMonth] = lastMonth.split('-').map(Number)
+  const months: string[] = []
+  let year = startYear
+  let month = startMonth
+  while (year < endYear || (year === endYear && month <= endMonth)) {
+    months.push(`${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`)
+    month += 1
+    if (month > 12) {
+      month = 1
+      year += 1
+    }
+  }
+  return months
+}
+
+function formatMonthShortIt(ym: string): string {
+  const monthNum = Number(ym.slice(5, 7))
+  return ITALIAN_MONTH_SHORT[monthNum - 1] ?? ym
+}
+
+export function deriveMonthlyNetWorthTrend(
+  ledger: Ledger,
+  currentTotalNetWorthCents: number,
+  options?: { hasPortfolio?: boolean },
+): NetWorthTrend {
+  const hasConstantInvestments = options?.hasPortfolio ?? Object.keys(ledger.portfolio?.config.accounts ?? {}).length > 0
+  const hasConstantSharedSpaces = ledger.spaces.some(s => s.expenses.length > 0)
+  const accountIds = new Set(ledger.accounts.map(a => a.id))
+  const monthlyDelta = new Map<string, number>()
+
+  for (const movement of ledger.movements) {
+    if (!accountIds.has(movement.account)) continue
+    if (!isValidIsoDate(movement.date)) continue
+    const ym = movement.date.slice(0, 7)
+    monthlyDelta.set(ym, (monthlyDelta.get(ym) ?? 0) + movement.cents)
+  }
+
+  const distinctMonths = [...monthlyDelta.keys()].sort()
+  if (distinctMonths.length < 2) {
+    return {
+      points: [],
+      momChangeCents: null,
+      momChangePct: null,
+      hasConstantInvestments,
+      hasConstantSharedSpaces,
+    }
+  }
+
+  const firstMonth = distinctMonths[0]
+  const lastMonth = distinctMonths[distinctMonths.length - 1]
+  const allMonths = enumerateMonths(firstMonth, lastMonth)
+  const windowMonths = allMonths.slice(-MAX_TREND_MONTHS)
+
+  const balancesDescending: number[] = []
+  let runningCents = currentTotalNetWorthCents
+  for (let i = windowMonths.length - 1; i >= 0; i--) {
+    balancesDescending.push(runningCents)
+    const monthKey = windowMonths[i]
+    runningCents -= monthlyDelta.get(monthKey) ?? 0
+  }
+  balancesDescending.reverse()
+
+  const points: NetWorthTrendPoint[] = windowMonths.map((month, idx) => ({
+    month,
+    label: formatMonthShortIt(month),
+    netWorthCents: balancesDescending[idx],
+  }))
+
+  const latest = points[points.length - 1].netWorthCents
+  const previous = points[points.length - 2].netWorthCents
+  const momChangeCents = latest - previous
+  const momChangePct = previous !== 0 ? (momChangeCents / Math.abs(previous)) * 100 : null
+
+  return {
+    points,
+    momChangeCents,
+    momChangePct,
+    hasConstantInvestments,
+    hasConstantSharedSpaces,
+  }
+}
+
 export function computeNetWorth(ledger: Ledger): NetWorthSummary {
   const movementsByAccount = new Map<string, number>()
   for (const movement of ledger.movements) {
     movementsByAccount.set(movement.account, (movementsByAccount.get(movement.account) ?? 0) + movement.cents)
   }
 
-  const bankCashCents = ledger.accounts.reduce(
-    (sum, account) => sum + account.opening + (movementsByAccount.get(account.id) ?? 0),
-    0,
-  )
+  let bankCashCents = 0
+  let liabilitiesCents = 0
+  let assetAccountCount = 0
+  let liabilityAccountCount = 0
+  let overdraftAccountCount = 0
+  const assetProviders = new Set<string>()
+  const liabilityProviders = new Set<string>()
+
+  for (const account of ledger.accounts) {
+    const balance = account.opening + (movementsByAccount.get(account.id) ?? 0)
+    const classification = getAccountClassification(account)
+    if (classification === 'liability') {
+      liabilityAccountCount += 1
+      if (account.provider) liabilityProviders.add(account.provider)
+      if (balance <= 0) {
+        liabilitiesCents += -balance
+      } else {
+        bankCashCents += balance
+      }
+    } else {
+      assetAccountCount += 1
+      if (account.provider) assetProviders.add(account.provider)
+      if (balance >= 0) {
+        bankCashCents += balance
+      } else {
+        overdraftAccountCount += 1
+        liabilitiesCents += -balance
+      }
+    }
+  }
 
   const investmentAccounts: InvestmentAccountSummary[] = Object.entries(ledger.portfolio?.config.accounts ?? {}).map(
     ([key, account]) => ({
@@ -71,39 +241,69 @@ export function computeNetWorth(ledger: Ledger): NetWorthSummary {
   )
 
   const investmentsCents = investmentAccounts.reduce((sum, account) => sum + account.cents, 0)
+  const positiveInvestments = Math.max(0, investmentsCents)
+  if (investmentsCents < 0) {
+    liabilitiesCents += -investmentsCents
+  }
 
   const latestInvestmentAsOf = investmentAccounts.reduce<string | null>(
     (latest, account) => (latest === null || account.asOf > latest ? account.asOf : latest),
     null,
   )
 
-  const sharedNetCents = ledger.spaces.reduce((sum, space) => sum + spaceNetBalanceCents(space), 0)
+  let sharedNetCents = 0
+  let sharedAssetsCents = 0
+  let sharedLiabilitiesCents = 0
+  let negativeSharedSpaceCount = 0
+  for (const space of ledger.spaces) {
+    const spaceNet = spaceNetBalanceCents(space)
+    sharedNetCents += spaceNet
+    if (spaceNet >= 0) {
+      sharedAssetsCents += spaceNet
+    } else {
+      negativeSharedSpaceCount += 1
+      sharedLiabilitiesCents += -spaceNet
+    }
+  }
+  liabilitiesCents += sharedLiabilitiesCents
 
-  const totalNetWorthCents = bankCashCents + investmentsCents + sharedNetCents
+  const totalAssetsCents = bankCashCents + positiveInvestments + sharedAssetsCents
+  const totalNetWorthCents = totalAssetsCents - liabilitiesCents
 
-  const positiveBank = Math.max(0, bankCashCents)
-  const positiveInvestments = Math.max(0, investmentsCents)
-  const positiveShared = Math.max(0, sharedNetCents)
-  const positiveTotal = positiveBank + positiveInvestments + positiveShared
-
-  const allocation: NetWorthAllocation = positiveTotal > 0
+  const grossTotal = totalAssetsCents + liabilitiesCents
+  const allocation: NetWorthAllocation = grossTotal > 0
     ? {
-        bankPct: (positiveBank / positiveTotal) * 100,
-        investmentsPct: (positiveInvestments / positiveTotal) * 100,
-        sharedPct: (positiveShared / positiveTotal) * 100,
+        bankPct: (bankCashCents / grossTotal) * 100,
+        investmentsPct: (positiveInvestments / grossTotal) * 100,
+        sharedPct: (sharedAssetsCents / grossTotal) * 100,
+        liabilitiesPct: (liabilitiesCents / grossTotal) * 100,
       }
-    : { bankPct: 0, investmentsPct: 0, sharedPct: 0 }
+    : { bankPct: 0, investmentsPct: 0, sharedPct: 0, liabilitiesPct: 0 }
+
+  const hasPortfolio = investmentAccounts.length > 0
+  const trend = deriveMonthlyNetWorthTrend(ledger, totalNetWorthCents, { hasPortfolio })
 
   return {
     bankCashCents,
     investmentsCents,
     sharedNetCents,
+    sharedAssetsCents,
+    sharedLiabilitiesCents,
+    totalAssetsCents,
+    liabilitiesCents,
     totalNetWorthCents,
     bankAccountCount: ledger.accounts.length,
+    assetAccountCount,
+    assetAccountProviders: [...assetProviders],
+    liabilityAccountCount,
+    liabilityAccountProviders: [...liabilityProviders],
+    overdraftAccountCount,
+    negativeSharedSpaceCount,
     sharedSpaceCount: ledger.spaces.length,
-    hasPortfolio: investmentAccounts.length > 0,
+    hasPortfolio,
     investmentAccounts,
     latestInvestmentAsOf,
     allocation,
+    trend,
   }
 }

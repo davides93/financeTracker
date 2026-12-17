@@ -65,9 +65,14 @@ export function buildPrivateLedgerCopilotContext({
       ...(page === 'Panoramica' && netWorth && {
         patrimonioNetto: {
           totale: money(netWorth.totalNetWorthCents),
+          attivita: money(netWorth.totalAssetsCents),
+          passivita: netWorth.liabilitiesCents > 0 ? money(-netWorth.liabilitiesCents) : money(0),
           liquiditaConti: money(netWorth.bankCashCents),
           investimenti: money(netWorth.investmentsCents),
           spaziCondivisi: netWorth.sharedNetCents > 0 ? `+${money(netWorth.sharedNetCents)}` : money(netWorth.sharedNetCents),
+          variazioneMensile: netWorth.trend.momChangeCents !== null
+            ? (netWorth.trend.momChangeCents > 0 ? `+${money(netWorth.trend.momChangeCents)}` : money(netWorth.trend.momChangeCents))
+            : null,
           contiInvestimento: netWorth.investmentAccounts.map(a => ({
             nome: a.label,
             valore: money(a.cents),
