@@ -212,7 +212,9 @@ export function PrivateLedger({
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
 
-  // Inline editing & confirmation states
+  const [searchQuery, setSearchQuery] = useState('')
+  const [accountFilter, setAccountFilter] = useState('')
+  const [kindFilter, setKindFilter] = useState<Movement['kind'] | ''>('')
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null)
   const [reassignTargetId, setReassignTargetId] = useState<string>('')
@@ -226,6 +228,10 @@ export function PrivateLedger({
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
 
+  const accountErrors = useFieldErrors()
+  const movementErrors = useFieldErrors()
+  const spaceErrors = useFieldErrors()
+
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
@@ -235,12 +241,26 @@ export function PrivateLedger({
     setEditingMovementId(null)
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
+    accountErrors.clearAll()
+    movementErrors.clearAll()
+    spaceErrors.clearAll()
   }
+
+  function resetFilters() {
+    setSearchQuery('')
+    setAccountFilter('')
+    setKindFilter('')
+    setFrom('')
+    setThrough('')
+  }
+  const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || from || through)
 
   function handleLock() {
     clearError()
-    setFrom('')
-    setThrough('')
+    resetFilters()
+    accountErrors.clearAll()
+    movementErrors.clearAll()
+    spaceErrors.clearAll()
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -252,23 +272,24 @@ export function PrivateLedger({
     onLock()
   }
 
-  const accountErrors = useFieldErrors()
-  const movementErrors = useFieldErrors()
-  const spaceErrors = useFieldErrors()
-
   const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
   const { period, periodExpenses, sortedPeriod } = useMemo(
-    () => derivePeriodMovements(ledger.movements, from, through),
-    [ledger.movements, from, through],
+    () => derivePeriodMovements(ledger.movements, from, through, {
+      query: searchQuery,
+      accountId: accountFilter,
+      kind: kindFilter,
+      accountNames,
+    }),
+    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames],
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}`, DEFAULT_PAGE_SIZE)
+  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}`, DEFAULT_PAGE_SIZE)
   const movementPage = paginateItems(sortedPeriod, visibleCount)
 
   const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
@@ -621,15 +642,52 @@ export function PrivateLedger({
           ))}
         </ul>
       </article>}
-
-      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel">
-        <h2>Movimenti personali</h2>
-        <p>Uscite nel periodo {money(periodExpenses)} · {period.length} movimenti</p>
-        <div className="history-filters">
-          <label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
-          <label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label>
+      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
+        <p className="movements-summary">
+          Uscite nel periodo {formatCents(periodExpenses)} · {movementPage.hasMore
+            ? `Mostrati ${movementPage.shown} di ${movementPage.total} movimenti`
+            : `${movementPage.total} movimenti`}
+        </p>
+        <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
+          <label className="history-filter-search">
+            <span>Cerca</span>
+            <input
+              type="search"
+              placeholder="Cerca descrizione..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </label>
+          <label className="history-filter-select">
+            <span>Conto</span>
+            <select value={accountFilter} onChange={e => setAccountFilter(e.target.value)}>
+              <option value="">Tutti i conti</option>
+              {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <label className="history-filter-select">
+            <span>Tipo</span>
+            <select value={kindFilter} onChange={e => setKindFilter(e.target.value as Movement['kind'] | '')}>
+              <option value="">Tutti i tipi</option>
+              <option value="expense">Spesa</option>
+              <option value="income">Entrata</option>
+              <option value="transfer">Trasferimento</option>
+            </select>
+          </label>
+          <label className="history-filter-date">
+            <span>Dal</span>
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)} />
+          </label>
+          <label className="history-filter-date">
+            <span>Al</span>
+            <input type="date" value={through} onChange={e => setThrough(e.target.value)} />
+          </label>
+          {hasActiveFilters && (
+            <button type="button" className="quiet-button history-filter-reset" onClick={resetFilters}>
+              Azzera filtri
+            </button>
+          )}
         </div>
-
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget

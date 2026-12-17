@@ -17,18 +17,42 @@ export function buildAccountMovementTotals(movements: readonly Movement[] = []):
   return totals
 }
 
+export type MovementFilters = {
+  query?: string
+  accountId?: string
+  kind?: Movement['kind'] | ''
+  accountNames?: ReadonlyMap<string, string>
+}
+
 export function derivePeriodMovements(
   movements: readonly Movement[] = [],
   from: string,
   through: string,
+  filters?: MovementFilters,
 ): { period: Movement[]; periodExpenses: number; sortedPeriod: Movement[] } {
+  const normalizedQuery = filters?.query?.trim().toLowerCase() ?? ''
+  const accountId = filters?.accountId ?? ''
+  const kind = filters?.kind ?? ''
+  const accountNames = filters?.accountNames
   const period: Movement[] = []
   let periodExpenses = 0
   for (const movement of movements) {
-    if ((!from || movement.date >= from) && (!through || movement.date <= through)) {
-      period.push(movement)
-      if (movement.kind === 'expense') periodExpenses -= movement.cents
+    if (from && movement.date < from) continue
+    if (through && movement.date > through) continue
+    if (accountId && movement.account !== accountId) continue
+    if (kind && movement.kind !== kind) continue
+    if (normalizedQuery) {
+      const resolvedAccount = accountNames?.get(movement.account) ?? 'Conto'
+      if (
+        !movement.label.toLowerCase().includes(normalizedQuery)
+        && !movement.date.toLowerCase().includes(normalizedQuery)
+        && !resolvedAccount.toLowerCase().includes(normalizedQuery)
+      ) {
+        continue
+      }
     }
+    period.push(movement)
+    if (movement.kind === 'expense') periodExpenses -= movement.cents
   }
   const sortedPeriod = [...period].sort((a, b) => b.date.localeCompare(a.date))
   return { period, periodExpenses, sortedPeriod }
