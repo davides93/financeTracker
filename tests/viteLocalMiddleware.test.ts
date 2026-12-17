@@ -1,7 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { access, chmod, mkdir, rm, writeFile } from 'node:fs/promises'
 import { PassThrough, Readable } from 'node:stream'
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import type { Plugin, ViteDevServer } from 'vite'
 import config from '../vite.config.ts'
 
@@ -90,8 +92,9 @@ test('POST endpoints return 403 on invalid method, host, origin, or content-type
     const handler = middlewares.get(route)
     assert.ok(handler, `handler for ${route} should exist`)
 
+    const invalidMethod = route === '/api/local-copilot' ? 'PUT' : 'GET'
     const invalidRequests = [
-      createMockReq({ method: 'GET', headers: { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'content-type': contentType } }),
+      createMockReq({ method: invalidMethod, headers: { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'content-type': contentType } }),
       createMockReq({ headers: { host: 'localhost:5173', origin: 'http://localhost:5173', 'content-type': contentType } }),
       createMockReq({ headers: { host: '127.0.0.1:5173', origin: 'http://evil.example', 'content-type': contentType } }),
       createMockReq({ headers: { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'content-type': 'text/plain' } }),
@@ -214,5 +217,64 @@ test('stream errors and invalid payloads return 400 across POST endpoints', asyn
     await copilotHandler(createMockReq({ body }), mockRes.res)
     assert.equal(mockRes.statusCode, 400)
     assert.equal(mockRes.ended, true)
+  }
+})
+
+test('GET /api/local-copilot health probe validates same-origin 127.0.0.1 and binary executability', async () => {
+  const middlewares = getLocalPortfolioMiddlewares()
+  const handler = middlewares.get('/api/local-copilot')
+  assert.ok(handler)
+
+  // Rejects non-loopback host, cross-origin Origin, and non-same-origin Sec-Fetch-Site.
+  const blockedHeaders: IncomingHttpHeaders[] = [
+    { host: 'localhost:5173' },
+    { host: '127.0.0.1:5173', origin: 'http://evil.example' },
+    { host: '127.0.0.1:5173', 'sec-fetch-site': 'cross-site' },
+  ]
+  for (const headers of blockedHeaders) {
+    const mockRes = createMockRes()
+    await handler(createMockReq({ method: 'GET', headers }), mockRes.res)
+    assert.equal(mockRes.statusCode, 403)
+    assert.equal(mockRes.ended, true)
+  }
+
+  const buildDir = fileURLToPath(new URL('../native/apple/.build', import.meta.url))
+  const binaryPath = fileURLToPath(new URL('../native/apple/.build/local-copilot', import.meta.url))
+  const existedBefore = await access(binaryPath).then(() => true, () => false)
+  if (existedBefore) return
+
+  const validGetReq = () => createMockReq({
+    method: 'GET',
+    headers: { host: '127.0.0.1:5173', 'sec-fetch-site': 'same-origin' },
+  })
+
+  try {
+    // Missing binary returns 503 with no-store JSON.
+    const missingRes = createMockRes()
+    await handler(validGetReq(), missingRes.res)
+    assert.equal(missingRes.statusCode, 503)
+    assert.equal(missingRes.getHeader('cache-control'), 'no-store')
+    assert.equal(missingRes.getHeader('content-type'), 'application/json')
+    assert.deepEqual(JSON.parse(missingRes.body), { status: 'unavailable' })
+
+    // Non-executable file returns 503.
+    await mkdir(buildDir, { recursive: true })
+    await writeFile(binaryPath, '#!/bin/sh\necho "{}"\n', { mode: 0o644 })
+    await chmod(binaryPath, 0o644)
+    const nonExecRes = createMockRes()
+    await handler(validGetReq(), nonExecRes.res)
+    assert.equal(nonExecRes.statusCode, 503)
+    assert.deepEqual(JSON.parse(nonExecRes.body), { status: 'unavailable' })
+
+    // Executable regular file returns 200.
+    await chmod(binaryPath, 0o755)
+    const okRes = createMockRes()
+    await handler(validGetReq(), okRes.res)
+    assert.equal(okRes.statusCode, 200)
+    assert.equal(okRes.getHeader('cache-control'), 'no-store')
+    assert.equal(okRes.getHeader('content-type'), 'application/json')
+    assert.deepEqual(JSON.parse(okRes.body), { status: 'ok' })
+  } finally {
+    await rm(binaryPath, { force: true })
   }
 })
