@@ -16,8 +16,8 @@ const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut',
 const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
 const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
 
-export function Portfolio({ showForecast, report, save, onNavigate }: {
-  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
+export function Portfolio({ showForecast, report, save, onNavigate, onLock }: {
+  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void; onLock?: () => void
 }) {
   const [preview, setPreview] = useState<Report>()
   const [error, setError] = useState('')
@@ -58,7 +58,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
   ).join(' ')
 
   return <div className="investment">
-    <header className="topbar"><div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div></header>
+    <header className="topbar"><div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div>{onLock && <button type="button" className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button>}</header>
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
       <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. L’importazione sostituisce il rapporto precedente nell’archivio.</p>

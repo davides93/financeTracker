@@ -60,7 +60,7 @@ function App() {
       if (event.key !== 'Escape') return
       event.preventDefault()
       setMenuOpen(false)
-      menuButtonRef.current?.focus()
+      menuButtonRef.current?.focus({ preventScroll: true })
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -69,10 +69,13 @@ function App() {
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
     setActiveNav(target)
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+    }
     if (isMobile) {
       setMenuOpen(false)
       if (moveFocusToWorkspace) {
-        requestAnimationFrame(() => workspaceRef.current?.focus())
+        requestAnimationFrame(() => workspaceRef.current?.focus({ preventScroll: true }))
       }
     }
   }
@@ -89,9 +92,13 @@ function App() {
       disabled={locked}
       className={!locked && activeNav === 'Profilo' ? 'profile active' : 'profile'}
       aria-current={!locked && activeNav === 'Profilo' ? 'page' : undefined}
+      title={vault ? 'Archivio aperto' : 'Accesso e privacy'}
       onClick={() => selectNav('Profilo')}
     >
-      <Icon name="lock" />
+      <span className="profile-icon">
+        <Icon name="lock" />
+        {vault && <span className="vault-status-dot" aria-hidden="true" />}
+      </span>
       <span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
     </button>
   )
@@ -152,7 +159,7 @@ function App() {
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={selectNav} onLock={() => setVault(undefined)} save={async report => {
             const ledger = { ...vault.ledger, portfolio: report }
             await vault.save(ledger, vault.ledger)
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -168,7 +175,7 @@ function App() {
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
         </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={selectNav} />}
     </section>
   </main>
 }
