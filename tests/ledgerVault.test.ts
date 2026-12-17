@@ -1,10 +1,11 @@
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { initializeStorage } from '../src/vaultStorage.ts'
+import { initializeStorage, readRevision, writeStorage } from '../src/vaultStorage.ts'
 import { emptyLedger, encryptedBackup, hasVault, resetVault, unlockVault, VaultError } from '../src/ledgerVault.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 
 const STORAGE_KEY = 'orizzonte.private-ledger.v1' // Public localStorage identifier, not a credential. gitleaks:allow
+const REV_KEY = `${STORAGE_KEY}.rev`
 const PASSPHRASE = 'passphrase-di-test-molto-lunga'
 const encoder = new TextEncoder()
 
@@ -228,7 +229,7 @@ test('round-trips v2 base64 envelopes for empty, small, and multi-megabyte ledge
   assert.deepEqual(reopenedLarge.ledger.movements.at(-1), largeMovements.at(-1))
 })
 
-test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exact v1 CAS expected value', async () => {
+test('unlocks legacy v1 integer-array vault without .rev sibling and upgrades to v2 on save with zero full-envelope reads', async () => {
   const initialLedger: Ledger = {
     accounts: [{ id: 'a1', name: 'Revolut', provider: 'Revolut', opening: 50000 }],
     movements: [{ id: 'm1', account: 'a1', date: '2026-10-01', label: 'Stipendio', cents: 200000, kind: 'income' }],
@@ -236,11 +237,14 @@ test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exac
   }
   const legacyV1 = await createLegacyV1Envelope(PASSPHRASE, initialLedger)
   store.set(STORAGE_KEY, legacyV1)
+  assert.equal(store.has(REV_KEY), false)
+  assert.equal(readRevision(), 1)
 
   const vault = await unlockVault(PASSPHRASE)
   assert.deepEqual(vault.ledger, initialLedger)
   // Unlocking a legacy vault does not mutate storage until save() is called.
   assert.equal(store.get(STORAGE_KEY), legacyV1)
+  assert.equal(store.has(REV_KEY), false)
 
   const updatedLedger: Ledger = {
     ...initialLedger,
@@ -249,8 +253,10 @@ test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exac
   storageReads = []
   await vault.save(updatedLedger)
 
-  // Verify CAS checked storage (both in ledgerVault and writeStorage) against the legacy v1 value.
-  assert.ok(storageReads.includes(STORAGE_KEY))
+  // Verify CAS used the lightweight revision check with zero full-envelope reads.
+  assert.equal(storageReads.includes(STORAGE_KEY), false)
+  assert.ok(storageReads.includes(REV_KEY))
+  assert.equal(store.get(REV_KEY), '2')
   const upgradedRaw = store.get(STORAGE_KEY)!
   assert.notEqual(upgradedRaw, legacyV1)
   const upgraded = JSON.parse(upgradedRaw) as Record<string, unknown>
@@ -259,8 +265,15 @@ test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exac
   assert.equal(typeof upgraded.iv, 'string')
   assert.equal(typeof upgraded.data, 'string')
 
+  // Subsequent saves also execute zero full-envelope localStorage.getItem(STORAGE_KEY) reads.
+  storageReads = []
+  await vault.save({ ...updatedLedger, spaces: [{ id: 's1', name: 'Casa', member: 'Alex', expenses: [] }] })
+  assert.equal(storageReads.includes(STORAGE_KEY), false)
+  assert.equal(store.get(REV_KEY), '3')
+
   const reopened = await unlockVault(PASSPHRASE)
-  assert.deepEqual(reopened.ledger, updatedLedger)
+  assert.equal(reopened.ledger.spaces.length, 1)
+  assert.deepEqual(reopened.ledger.movements, updatedLedger.movements)
 })
 
 test('restores legacy v1 and v2 encrypted backups onto empty profile and persists v2', async () => {
@@ -348,18 +361,24 @@ test('rejects stale-writer CAS conflicts without overwriting storage, including 
   const vaultFromV1 = await unlockVault(PASSPHRASE)
   const concurrentWrite = '{"v":2,"concurrent":"external"}'
   store.set(STORAGE_KEY, concurrentWrite)
+  store.set(REV_KEY, '2')
 
   await assert.rejects(
     () => vaultFromV1.save({ ...initialLedger, accounts: [] }),
     /Archivio modificato/,
   )
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
+  assert.equal(store.get(REV_KEY), '2')
 
   // Also verify stale-writer conflict on a v2 vault and stale previous-ledger guard.
   store.clear()
   const vaultV2 = await unlockVault(PASSPHRASE)
+  assert.equal(store.get(REV_KEY), '1')
   const firstNext: Ledger = { ...emptyLedger, accounts: [{ id: 'a2', name: 'A2', provider: 'ING', opening: 100 }] }
+  storageReads = []
   await vaultV2.save(firstNext)
+  assert.equal(storageReads.includes(STORAGE_KEY), false)
+  assert.equal(store.get(REV_KEY), '2')
   const afterFirstSave = store.get(STORAGE_KEY)!
 
   // Stale `previous` ledger reference must reject without overwriting.
@@ -368,12 +387,30 @@ test('rejects stale-writer CAS conflicts without overwriting storage, including 
     /Archivio aggiornato/,
   )
   assert.equal(store.get(STORAGE_KEY), afterFirstSave)
+  assert.equal(store.get(REV_KEY), '2')
 
-  // External storage mutation must reject without overwriting.
+  // External tab mutation advancing revision must reject without overwriting.
   store.set(STORAGE_KEY, concurrentWrite)
+  store.set(REV_KEY, '3')
   await assert.rejects(
     () => vaultV2.save(emptyLedger),
     /Archivio modificato/,
   )
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
+  assert.equal(store.get(REV_KEY), '3')
+
+  // Direct writeStorage CAS check in browser mode rejects stale revision and returns monotonic revisions.
+  const rev4 = await writeStorage(3, '{"v":2,"direct":true}')
+  assert.equal(rev4, 4)
+  assert.equal(store.get(REV_KEY), '4')
+  await assert.rejects(
+    () => writeStorage(3, '{"v":2,"stale":true}'),
+    /Archivio modificato in un’altra scheda\. Blocca e riapri\./,
+  )
+  assert.equal(store.get(STORAGE_KEY), '{"v":2,"direct":true}')
+  assert.equal(store.get(REV_KEY), '4')
+
+  await resetVault()
+  assert.equal(store.has(STORAGE_KEY), false)
+  assert.equal(store.has(REV_KEY), false)
 })
