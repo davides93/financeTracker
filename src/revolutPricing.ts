@@ -6,6 +6,22 @@ export type Quote = { broker_ticker: string; isin: string; ticker: string; marke
 export type QuoteFile = { as_of: string; quotes: Quote[] }
 export type Valuation = { as_of: string; total_eur: number; rows: (Quote & { quantity: number; value_eur: number })[]; cash_eur: number; missing: string[]; blockers: string[] }
 const day = 86400000
+export function buildQuoteTemplate(snapshot: RevolutSnapshot, today = new Date().toISOString().slice(0, 10)): QuoteFile {
+  return {
+    as_of: today,
+    quotes: snapshot.positions
+      .filter(p => p.open)
+      .map(p => ({
+        broker_ticker: p.broker_ticker,
+        isin: 'SOSTITUISCI_ISIN_12_CARATTERI',
+        ticker: 'SOSTITUISCI_TICKER_MERCATO',
+        market: 'SOSTITUISCI_MIC_4_CARATTERI',
+        currency: p.currency,
+        price: 0,
+        source: 'https://esempio.invalid/sostituisci-con-fonte-https',
+      })),
+  }
+}
 export function parseQuotes(text: string, today = new Date().toISOString().slice(0, 10)): QuoteFile {
   if (text.length > 500000) throw new Error('File quotazioni troppo grande.')
   const file = JSON.parse(text) as QuoteFile

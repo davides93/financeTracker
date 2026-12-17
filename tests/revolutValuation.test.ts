@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RevolutSnapshot } from '../src/RevolutInvestments.tsx'
-import { parseQuotes, valueRevolut, applyValuation, type QuoteFile } from '../src/revolutPricing.ts'
+import { applyValuation, buildQuoteTemplate, parseQuotes, valueRevolut, type QuoteFile } from '../src/revolutPricing.ts'
 const snapshot = { first_transaction: '2026-11-01', last_transaction: '2026-11-05', transaction_count: 1, realized_pnl_lots: 0, positions: [{ broker_ticker: 'DEMO', quantity: '2.5', currency: 'EUR', open: true }], cash: { EUR: '100' }, warnings: [], movements: [] }
 const quotes = { as_of: '2026-11-06', quotes: [{ broker_ticker: 'DEMO', isin: 'IE0000000000', ticker: 'DEMO', market: 'XETR', currency: 'EUR', price: 40, source: 'https://example.com/synthetic' }] }
 const report = { config: { accounts: { revolut: { initial_eur: 50, as_of: '2026-11-01', weekly_eur: 50 }, directa: { initial_eur: 10000, as_of: '2026-11-01', monthly_eur: 200 } } }, results: { invariato: { rates: { revolut: 0, directa: 0 }, path: [], final: { total_eur: 0, date: '', capital_without_returns_eur: 0 } } }, audit: { snapshot_cash_difference_eur: null } }
@@ -52,4 +52,42 @@ test('matches the Python engine with growth and end-of-month contributions', asy
     assert.ok(Math.abs(point.total_eur - python.path[i].total_eur) < 1e-7)
     assert.equal(point.capital_without_returns_eur, python.path[i].capital_without_returns_eur)
   })
+})
+test('buildQuoteTemplate generates starter JSON for open positions only with safe placeholders', () => {
+  const mixedSnapshot: RevolutSnapshot = {
+    ...snapshot,
+    positions: [
+      { broker_ticker: 'VWCE', quantity: '3.5', currency: 'EUR', open: true },
+      { broker_ticker: 'CLOSED', quantity: '0', currency: 'EUR', open: false },
+      { broker_ticker: 'SXR8', quantity: '1.2', currency: 'EUR', open: true },
+    ],
+  }
+  const template = buildQuoteTemplate(mixedSnapshot, '2026-11-06')
+  assert.equal(template.as_of, '2026-11-06')
+  assert.equal(template.quotes.length, 2)
+  assert.deepEqual(template.quotes.map(q => ({ broker_ticker: q.broker_ticker, currency: q.currency })), [
+    { broker_ticker: 'VWCE', currency: 'EUR' },
+    { broker_ticker: 'SXR8', currency: 'EUR' },
+  ])
+  for (const entry of template.quotes) {
+    assert.ok(entry.isin.length > 0 && entry.ticker.length > 0 && entry.market.length > 0)
+    assert.equal(entry.price, 0)
+    assert.ok(entry.source.startsWith('https://'))
+  }
+  // Unedited placeholders must remain rejected by strict parseQuotes validation.
+  assert.throws(() => parseQuotes(JSON.stringify(template), '2026-11-06'))
+  // Filling placeholders produces a valid QuoteFile accepted by parseQuotes.
+  const filled: QuoteFile = {
+    ...template,
+    quotes: template.quotes.map((entry, idx) => ({
+      ...entry,
+      isin: `IE000000000${idx}`,
+      ticker: entry.broker_ticker,
+      market: 'XETR',
+      price: 100 + idx * 10,
+      source: 'https://example.com/synthetic-quote',
+    })),
+  }
+  const parsed = parseQuotes(JSON.stringify(filled), '2026-11-06')
+  assert.equal(parsed.quotes.length, 2)
 })
