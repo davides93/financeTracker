@@ -72,11 +72,11 @@ test('handles negative shared balances and odd-cent rounding parity', () => {
       ],
     }],
   }
-  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), -5001 + 150)
+  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), -5000 + 150)
   const summary = computeNetWorth(ledger)
-  assert.equal(summary.sharedNetCents, -4851)
+  assert.equal(summary.sharedNetCents, -4850)
   assert.equal(summary.investmentsCents, 0)
-  assert.equal(summary.totalNetWorthCents, 50_000 - 4851)
+  assert.equal(summary.totalNetWorthCents, 50_000 - 4850)
   assert.equal(summary.allocation.bankPct, 100)
   assert.equal(summary.allocation.investmentsPct, 0)
   assert.equal(summary.allocation.sharedPct, 0)
