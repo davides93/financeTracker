@@ -13,6 +13,7 @@ import type { InvestmentAccountSummary } from './netWorth'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
+import { useFocusHandoff } from './useFocusHandoff'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
@@ -154,11 +155,13 @@ function SpaceExpenseForm({
   )
 }
 
-export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
+export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate, focusHeading, onFocusHandled }: {
   page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+  focusHeading?: boolean; onFocusHandled?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
@@ -169,6 +172,12 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     setError('')
     setNotice('')
   }
+  useFocusHandoff({
+    targetRef: headingRef,
+    ready: true,
+    active: focusHeading,
+    onHandled: onFocusHandled,
+  })
   function handleLock() {
     setError('')
     setNotice('')
@@ -207,7 +216,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     })
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
+    <header className="topbar"><div><h1 ref={headingRef} tabIndex={-1}>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
     {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">

@@ -1,12 +1,17 @@
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { hasVault, resetVault, unlockVault } from './ledgerVault'
+import { useFocusHandoff } from './useFocusHandoff'
 import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 
-export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
+export function VaultGate({ onUnlock, focusHeading, onFocusHandled }: {
+  onUnlock: (vault: Vault) => void
+  focusHeading?: boolean
+  onFocusHandled?: () => void
+}) {
   const [vaultExists, setVaultExists] = useState(() => hasVault())
   const [passphrase, setPassphrase] = useState('')
   const [confirmPassphrase, setConfirmPassphrase] = useState('')
@@ -19,7 +24,14 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const locked = useRef(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const headingFocusHandoff = useFocusHandoff({
+    targetRef: headingRef,
+    ready: !busy,
+    active: focusHeading,
+    onHandled: onFocusHandled,
+  })
 
   function clearInputs() {
     setPassphrase('')
@@ -105,6 +117,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
       clearInputs()
       setRecoveryOpen(false)
       setVaultExists(false)
+      headingFocusHandoff.arm()
       setNotice('Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.')
     })
   }
@@ -120,7 +133,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
 
       <section className="panel vault-gate-card">
         <div className="vault-gate-intro">
-          <h2>{vaultExists ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
+          <h2 ref={headingRef} tabIndex={-1}>{vaultExists ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
           <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
         </div>
 

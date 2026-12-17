@@ -1,6 +1,6 @@
 import { RevolutValuation } from './RevolutValuation'
 import { RevolutInvestments } from './RevolutInvestments'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
@@ -30,9 +30,12 @@ const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
 const MOBILE_QUERY = '(max-width: 760px)'
 
+type VaultFocusTarget = 'portfolio' | 'ledger-unlocked' | 'vault-locked' | null
+
 function App() {
   const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
+  const [vaultFocus, setVaultFocus] = useState<VaultFocusTarget>(null)
   const locked = !vault
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -66,8 +69,28 @@ function App() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [isMobile, menuOpen])
 
+  const clearVaultFocus = useCallback(() => setVaultFocus(null), [])
+
+  function navigateTo(target: string) {
+    setVaultFocus(null)
+    setActiveNav(target)
+  }
+
+  function handleUnlock(nextVault: Awaited<ReturnType<typeof unlockVault>>) {
+    if (!vault) {
+      setVaultFocus(activeNav === 'Portafoglio' || activeNav === 'Previsioni' ? 'portfolio' : 'ledger-unlocked')
+    }
+    setVault(nextVault)
+  }
+
+  function handleLock() {
+    setVault(undefined)
+    setVaultFocus('vault-locked')
+  }
+
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
+    setVaultFocus(null)
     setActiveNav(target)
     if (isMobile) {
       setMenuOpen(false)
@@ -150,9 +173,19 @@ function App() {
       )}
     </aside>
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
-      ? <VaultGate onUnlock={setVault} />
+      ? <VaultGate
+          onUnlock={handleUnlock}
+          focusHeading={vaultFocus === 'vault-locked'}
+          onFocusHandled={clearVaultFocus}
+        />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+        ? <><Portfolio
+            showForecast={activeNav === 'Previsioni'}
+            report={vault.ledger.portfolio}
+            onNavigate={navigateTo}
+            focusHeading={vaultFocus === 'portfolio'}
+            onFocusHandled={clearVaultFocus}
+            save={async report => {
             const ledger = { ...vault.ledger, portfolio: report }
             await vault.save(ledger, vault.ledger)
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -168,7 +201,15 @@ function App() {
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
         </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+        : <PrivateLedger
+            page={activeNav}
+            vault={vault}
+            focusHeading={vaultFocus === 'ledger-unlocked'}
+            onFocusHandled={clearVaultFocus}
+            onUnlock={handleUnlock}
+            onLock={handleLock}
+            onNavigate={navigateTo}
+          />}
     </section>
   </main>
 }

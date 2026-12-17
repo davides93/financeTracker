@@ -7,6 +7,7 @@ import { parsePortfolioReport } from './portfolioReport'
 import type { Report } from './portfolioReport'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
+import { useFocusHandoff } from './useFocusHandoff'
 import './Portfolio.css'
 
 const percent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2 })
@@ -16,13 +17,17 @@ const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut',
 const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
 const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
 
-export function Portfolio({ showForecast, report, save, onNavigate }: {
+export function Portfolio({ showForecast, report, save, onNavigate, focusHeading = false, onFocusHandled }: {
   showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
+  focusHeading?: boolean; onFocusHandled?: () => void
 }) {
   const [preview, setPreview] = useState<Report>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const directaHeadingRef = useRef<HTMLHeadingElement>(null)
+  const directaAnalyzeRef = useRef<HTMLButtonElement>(null)
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
@@ -33,7 +38,17 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
   }
   const reportErrors = useFieldErrors()
   const directaErrors = useFieldErrors()
-  async function importReport(read: () => Promise<string>, previewOnly = false) {
+  useFocusHandoff({
+    targetRef: headingRef,
+    active: focusHeading,
+    onHandled: onFocusHandled,
+  })
+  const directaFocusHandoff = useFocusHandoff({
+    targetRef: directaAnalyzeRef,
+    fallbackRef: directaHeadingRef,
+    ready: !preview && !busy,
+  })
+  async function importReport(read: () => Promise<string>, previewOnly = false, restoreDirectaFocus = false) {
     if (saving.current) return
     saving.current = true
     setBusy(true)
@@ -41,7 +56,11 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
     try {
       const next = parsePortfolioReport(await read())
       if (previewOnly) setPreview(next)
-      else { await save(next); setPreview(undefined) }
+      else {
+        await save(next)
+        if (restoreDirectaFocus) directaFocusHandoff.arm()
+        setPreview(undefined)
+      }
     }
     catch (err) { setError(err instanceof Error ? err.message : 'Importazione non riuscita.') }
     finally { saving.current = false; setBusy(false) }
@@ -58,7 +77,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
   ).join(' ')
 
   return <div className="investment">
-    <header className="topbar"><div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div></header>
+    <header className="topbar"><div><h1 ref={headingRef} tabIndex={-1}>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div></header>
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
       <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. L’importazione sostituisce il rapporto precedente nell’archivio.</p>
@@ -131,7 +150,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
       })}>Importa dal monitor locale</button>
     </article>}
     {!showForecast && <article className="panel investment-panel">
-      <h2>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>Motore CSV non ancora incluso nel pacchetto. Puoi importare il rapporto JSON e il backup cifrato dal browser.</p>}
+      <h2 ref={directaHeadingRef} tabIndex={-1}>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>Motore CSV non ancora incluso nel pacchetto. Puoi importare il rapporto JSON e il backup cifrato dal browser.</p>}
       <p>Usa l’export PatrimonioTotale. L’anteprima aggiorna Directa e usa la stima Revolut e i PAC del monitor locale.</p>
       <form noValidate onSubmit={event => {
         event.preventDefault()
@@ -176,16 +195,16 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           )}
         </FormField>
         <div className="form-submit-slot">
-          <button className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
+          <button ref={directaAnalyzeRef} className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
         </div>
       </form>
       {preview?.directa_history && <div>
         <p>Anteprima · Directa {formatEur(preview.config.accounts.directa.initial_eur)} al {date(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
         <button className="connect" disabled={busy} onClick={() => {
           const payload = { ...preview, config: { ...preview.config, currency: 'EUR' } }
-          void importReport(async () => JSON.stringify(payload))
+          void importReport(async () => JSON.stringify(payload), false, true)
         }}>Conferma aggiornamento Directa</button>
-        <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
+        <button className="quiet-button" disabled={busy} onClick={() => { directaFocusHandoff.arm(); setPreview(undefined) }}>Scarta anteprima</button>
       </div>}
     </article>}
     {error && <p role="alert" className="operational-alert">{error}</p>}
