@@ -6,7 +6,7 @@ import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 
-export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
+export function VaultGate({ onUnlock, onStartDemo }: { onUnlock: (vault: Vault) => void; onStartDemo?: () => void }) {
   const [vaultExists, setVaultExists] = useState(() => hasVault())
   const [passphrase, setPassphrase] = useState('')
   const [confirmPassphrase, setConfirmPassphrase] = useState('')
@@ -203,6 +203,26 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
             </button>
           </div>
         </form>
+
+        {onStartDemo && (
+          <>
+            <hr className="vault-divider" />
+            <div className="vault-demo-row">
+              <div className="vault-demo-copy">
+                <h3>Oppure prova Orizzonte subito</h3>
+                <p>Esplora Panoramica, Conti, Spese e Portafoglio con dati di esempio in memoria. Nulla viene salvato sul dispositivo.</p>
+              </div>
+              <button
+                type="button"
+                className="vault-demo-button"
+                disabled={busy}
+                onClick={onStartDemo}
+              >
+                Esplora con dati di esempio
+              </button>
+            </div>
+          </>
+        )}
 
         <hr className="vault-divider" />
 

@@ -5,7 +5,8 @@ import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
-import type { unlockVault } from './ledgerVault'
+import type { Ledger, unlockVault } from './ledgerVault'
+import { createSampleLedger } from './sampleLedger'
 
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
 
@@ -33,6 +34,7 @@ const MOBILE_QUERY = '(max-width: 760px)'
 function App() {
   const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
+  const [isDemo, setIsDemo] = useState(false)
   const locked = !vault
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -66,6 +68,39 @@ function App() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [isMobile, menuOpen])
 
+  function handleUnlock(nextVault: Awaited<ReturnType<typeof unlockVault>>) {
+    setIsDemo(false)
+    setVault(nextVault)
+  }
+
+  function handleLock() {
+    setVault(undefined)
+    setIsDemo(false)
+    setMenuOpen(false)
+  }
+
+  function startDemo() {
+    const initialLedger = createSampleLedger()
+    let currentLedger = initialLedger
+    const save = async (next: Ledger, previous: Ledger = currentLedger) => {
+      if (previous !== currentLedger) {
+        throw new Error('Archivio aggiornato durante l’operazione. Riprova.')
+      }
+      currentLedger = next
+    }
+    setVault({ ledger: initialLedger, save })
+    setIsDemo(true)
+    setActiveNav('Panoramica')
+    setMenuOpen(false)
+  }
+
+  function exitDemo() {
+    setVault(undefined)
+    setIsDemo(false)
+    setActiveNav('Panoramica')
+    setMenuOpen(false)
+  }
+
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
     setActiveNav(target)
@@ -92,7 +127,7 @@ function App() {
       onClick={() => selectNav('Profilo')}
     >
       <Icon name="lock" />
-      <span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
+      <span><strong>Profilo</strong><small>{isDemo ? 'Modalità esempio' : vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
     </button>
   )
 
@@ -150,9 +185,9 @@ function App() {
       )}
     </aside>
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
-      ? <VaultGate onUnlock={setVault} />
+      ? <VaultGate onUnlock={handleUnlock} onStartDemo={startDemo} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={setActiveNav} save={async report => {
             const ledger = { ...vault.ledger, portfolio: report }
             await vault.save(ledger, vault.ledger)
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -168,7 +203,7 @@ function App() {
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
         </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+        : <PrivateLedger page={activeNav} vault={vault} isDemo={isDemo} onUnlock={setVault} onLock={handleLock} onExitDemo={exitDemo} onNavigate={setActiveNav} />}
     </section>
   </main>
 }

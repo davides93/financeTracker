@@ -16,8 +16,8 @@ const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut',
 const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
 const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
 
-export function Portfolio({ showForecast, report, save, onNavigate }: {
-  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
+export function Portfolio({ showForecast, report, save, onNavigate, isDemo = false, onExitDemo }: {
+  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void; isDemo?: boolean; onExitDemo?: () => void
 }) {
   const [preview, setPreview] = useState<Report>()
   const [error, setError] = useState('')
@@ -58,7 +58,17 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
   ).join(' ')
 
   return <div className="investment">
-    <header className="topbar"><div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div></header>
+    <header className="topbar"><div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>{isDemo ? 'Modalità esempio · dati in memoria non salvati' : 'Rapporto salvato nell’archivio privato'}</p></div></header>
+    {isDemo && (
+      <div className="demo-banner" role="status">
+        <p><strong>Modalità esempio</strong> · Stai esplorando dati sintetici in memoria. Nessuna modifica viene salvata sul dispositivo.</p>
+        {onExitDemo && (
+          <button type="button" className="demo-banner-cta" disabled={busy} onClick={onExitDemo}>
+            Crea il tuo archivio
+          </button>
+        )}
+      </div>
+    )}
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
       <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. L’importazione sostituisce il rapporto precedente nell’archivio.</p>
@@ -189,7 +199,22 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
       </div>}
     </article>}
     {error && <p role="alert" className="operational-alert">{error}</p>}
-    {!report && <p>Nessun rapporto nell’archivio. Caricalo da Portafoglio.</p>}
+    {!report && (showForecast ? (
+      <article className="panel investment-panel guided-empty-state">
+        <h2>Nessun rapporto per le previsioni</h2>
+        <p>Le previsioni a cinque anni richiedono un rapporto investimenti importato. Carica un file JSON o un CSV Directa{onNavigate ? ' dalla sezione Portafoglio.' : ' in Portafoglio.'}</p>
+        {onNavigate && (
+          <button type="button" className="connect" onClick={() => onNavigate('Portafoglio')}>
+            Vai a Portafoglio
+          </button>
+        )}
+      </article>
+    ) : (
+      <article className="panel investment-panel guided-empty-state">
+        <h2>Nessun rapporto importato</h2>
+        <p>Carica un rapporto JSON o un CSV patrimoniale Directa nei pannelli qui sopra per visualizzare posizioni, allocazione e scenari a cinque anni.</p>
+      </article>
+    ))}
     {report && <>
       {!showForecast && <>
         <article className="panel investment-panel">

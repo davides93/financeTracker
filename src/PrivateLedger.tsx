@@ -154,8 +154,8 @@ function SpaceExpenseForm({
   )
 }
 
-export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
-  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate, isDemo = false, onExitDemo }: {
+  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void; isDemo?: boolean; onExitDemo?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
@@ -203,11 +203,21 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       onUnlock({ ...vault, ledger: next })
       form.reset()
       onSuccess?.()
-      setNotice('Salvato nell’archivio privato.')
+      setNotice(isDemo ? 'Modifica applicata solo in memoria (modalità esempio).' : 'Salvato nell’archivio privato.')
     })
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
+    <header className="topbar"><div><h1>{page}</h1><p>{isDemo ? 'Modalità esempio · dati in memoria non salvati' : nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={isDemo && onExitDemo ? onExitDemo : handleLock}>{isDemo ? 'Esci dall’esempio' : 'Blocca archivio'}</button></header>
+    {isDemo && (
+      <div className="demo-banner" role="status">
+        <p><strong>Modalità esempio</strong> · Stai esplorando dati sintetici in memoria. Nessuna modifica viene salvata sul dispositivo.</p>
+        {onExitDemo && (
+          <button type="button" className="demo-banner-cta" disabled={busy} onClick={onExitDemo}>
+            Crea il tuo archivio
+          </button>
+        )}
+      </div>
+    )}
     {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
@@ -488,7 +498,17 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             <button className="connect" disabled={busy}>Registra movimento</button>
           </div>
         </form>}
-        {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
+        {page === 'Spese' && ledger.accounts.length === 0 && (
+          <div className="guided-empty-state">
+            <p>Per registrare spese, entrate o trasferimenti aggiungi prima almeno un conto{onNavigate ? '.' : ' nella sezione Conti.'}</p>
+            {onNavigate && (
+              <button type="button" className="connect" onClick={() => onNavigate('Conti')}>
+                Vai a Conti
+              </button>
+            )}
+          </div>
+        )}
+        {ledger.movements.length === 0 && !(page === 'Spese' && ledger.accounts.length === 0) && <p>Nessun movimento registrato.</p>}
         <PaginatedList
           items={sortedPeriod}
           resetKey={`${page}|${from}|${through}`}
@@ -573,9 +593,17 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         money,
         netWorth,
       })} />}
-      {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
-        <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
-        <button className="quiet-button" disabled={busy} onClick={() => {
+      {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2>
+        {isDemo ? (
+          <p>Modalità esempio attiva: i dati sintetici restano solo in memoria e non vengono cifrati né salvati sul dispositivo. Crea il tuo archivio per esportare copie cifrate.</p>
+        ) : (
+          <>
+            <p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
+            <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
+          </>
+        )}
+        <button className="quiet-button" disabled={busy || isDemo} onClick={() => {
+          if (isDemo) return
           const backup = encryptedBackup()
           if (!backup) return
           const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }))
