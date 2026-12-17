@@ -1,5 +1,12 @@
 import type { Account, Ledger, Movement } from './ledgerVault.ts'
 import type { NetWorthSummary } from './netWorth.ts'
+import {
+  buildCategoryMap,
+  computeMonthlyCategoryBreakdown,
+  computePeriodCategorySpending,
+  getDefaultBudgetMonth,
+  UNCATEGORIZED_FILTER,
+} from './categoriesBudgets.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -22,6 +29,8 @@ export type MovementFilters = {
   accountId?: string
   kind?: Movement['kind'] | ''
   accountNames?: ReadonlyMap<string, string>
+  categoryId?: string
+  validCategoryIds?: ReadonlySet<string>
 }
 
 export function derivePeriodMovements(
@@ -34,6 +43,8 @@ export function derivePeriodMovements(
   const accountId = filters?.accountId ?? ''
   const kind = filters?.kind ?? ''
   const accountNames = filters?.accountNames
+  const categoryId = filters?.categoryId ?? ''
+  const validCategoryIds = filters?.validCategoryIds
   const period: Movement[] = []
   let periodExpenses = 0
   for (const movement of movements) {
@@ -41,6 +52,16 @@ export function derivePeriodMovements(
     if (through && movement.date > through) continue
     if (accountId && movement.account !== accountId) continue
     if (kind && movement.kind !== kind) continue
+    if (categoryId) {
+      if (categoryId === UNCATEGORIZED_FILTER) {
+        const hasValidCategory = Boolean(
+          movement.categoryId && (!validCategoryIds || validCategoryIds.has(movement.categoryId)),
+        )
+        if (hasValidCategory) continue
+      } else if (movement.categoryId !== categoryId) {
+        continue
+      }
+    }
     if (normalizedQuery) {
       const resolvedAccount = accountNames?.get(movement.account) ?? 'Conto'
       if (
@@ -70,6 +91,7 @@ export function buildPrivateLedgerCopilotContext({
   balance,
   money,
   netWorth,
+  budgetMonth,
 }: {
   page: string
   ledger: Ledger
@@ -82,7 +104,22 @@ export function buildPrivateLedgerCopilotContext({
   balance: (id: string, opening: number) => number
   money: (cents: number) => string
   netWorth?: NetWorthSummary
+  budgetMonth?: string
 }): string {
+  const categories = ledger.categories ?? []
+  const budgets = ledger.budgets ?? []
+  const hasCategoriesOrBudgets = categories.length > 0 || budgets.length > 0
+  const categoryMap = hasCategoriesOrBudgets ? buildCategoryMap(categories) : undefined
+  const activeMonth = hasCategoriesOrBudgets
+    ? (budgetMonth || getDefaultBudgetMonth(ledger.movements, from, through))
+    : ''
+  const monthlyBreakdown = hasCategoriesOrBudgets
+    ? computeMonthlyCategoryBreakdown(ledger, activeMonth)
+    : undefined
+  const periodCategorySpending = hasCategoriesOrBudgets
+    ? computePeriodCategorySpending(sortedPeriod, categories)
+    : undefined
+
   return JSON.stringify(page === 'Condivisi'
     ? { spazi: ledger.spaces }
     : {
@@ -103,13 +140,41 @@ export function buildPrivateLedgerCopilotContext({
       conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
       ...(page !== 'Conti' && {
         periodo: { dal: from || null, al: through || null, numeroMovimenti: periodCount, uscite: money(periodExpenses) },
-        movimentiRecenti: sortedPeriod.slice(0, 12).map(m => ({
-          data: m.date,
-          descrizione: m.label,
-          conto: accountName(m.account),
-          importo: money(m.cents),
-          tipo: m.kind,
-        })),
+        ...(hasCategoriesOrBudgets && periodCategorySpending && {
+          categoriePeriodo: periodCategorySpending.map(entry => ({
+            categoria: entry.name,
+            speso: money(entry.spentCents),
+          })),
+        }),
+        ...(hasCategoriesOrBudgets && monthlyBreakdown && {
+          budgetMensile: {
+            mese: monthlyBreakdown.month,
+            totaleBudget: money(monthlyBreakdown.totalBudgetedCents),
+            totaleRiporto: money(monthlyBreakdown.totalRolloverCents),
+            totaleSpeso: money(monthlyBreakdown.totalSpentCents),
+            totaleResiduo: money(monthlyBreakdown.totalRemainingCents),
+            senzaCategoria: money(monthlyBreakdown.uncategorizedSpentCents),
+            categorie: monthlyBreakdown.rows.map(row => ({
+              nome: row.category.name,
+              budget: row.hasBudget ? money(row.budgetedCents) : null,
+              riporto: row.rolloverEnabled ? money(row.rolloverCents) : null,
+              speso: money(row.spentCents),
+              residuo: row.hasBudget ? money(row.remainingCents) : null,
+              rollover: row.rolloverEnabled,
+            })),
+          },
+        }),
+        movimentiRecenti: sortedPeriod.slice(0, 12).map(m => {
+          const categoryName = m.categoryId ? categoryMap?.get(m.categoryId)?.name : undefined
+          return {
+            data: m.date,
+            descrizione: m.label,
+            conto: accountName(m.account),
+            importo: money(m.cents),
+            tipo: m.kind,
+            ...(categoryName ? { categoria: categoryName } : {}),
+          }
+        }),
       }),
     })
 }

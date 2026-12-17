@@ -1,5 +1,13 @@
 import type { FormEvent } from 'react'
 import { useMemo, useState } from 'react'
+import {
+  assignMovementCategory,
+  buildCategoryMap,
+  computeMonthlyCategoryBreakdown,
+  getDefaultBudgetMonth,
+  UNCATEGORIZED_FILTER,
+} from './categoriesBudgets'
+import { CategoryBadge, CategoryManagementPanel, MonthlyBudgetPanel } from './CategoriesBudgetsSection'
 import { CsvImportWizard } from './CsvImportWizard'
 import { FormErrorSummary, FormField } from './FormField'
 import { LocalCopilot } from './LocalCopilot'
@@ -213,6 +221,8 @@ export function PrivateLedger({
   const [through, setThrough] = useState('')
 
   const [searchQuery, setSearchQuery] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [selectedBudgetMonth, setSelectedBudgetMonth] = useState('')
   const [accountFilter, setAccountFilter] = useState('')
   const [kindFilter, setKindFilter] = useState<Movement['kind'] | ''>('')
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
@@ -252,8 +262,9 @@ export function PrivateLedger({
     setKindFilter('')
     setFrom('')
     setThrough('')
+    setCategoryFilter('')
   }
-  const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || from || through)
+  const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || categoryFilter || from || through)
 
   function handleLock() {
     clearError()
@@ -269,6 +280,7 @@ export function PrivateLedger({
     setBulkDate('')
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
+    setSelectedBudgetMonth('')
     onLock()
   }
 
@@ -276,14 +288,28 @@ export function PrivateLedger({
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
+  const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
+  const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
+  const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
+  const effectiveCategoryFilter =
+    page === 'Spese' && categoryFilter && (categoryFilter === UNCATEGORIZED_FILTER || validCategoryIds.has(categoryFilter))
+      ? categoryFilter
+      : ''
+  const activeBudgetMonth = selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through)
+  const monthlyBreakdown = useMemo(
+    () => computeMonthlyCategoryBreakdown(ledger, activeBudgetMonth),
+    [ledger, activeBudgetMonth],
+  )
   const { period, periodExpenses, sortedPeriod } = useMemo(
     () => derivePeriodMovements(ledger.movements, from, through, {
       query: searchQuery,
       accountId: accountFilter,
       kind: kindFilter,
       accountNames,
+      categoryId: effectiveCategoryFilter,
+      validCategoryIds,
     }),
-    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames],
+    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds],
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
@@ -348,6 +374,13 @@ export function PrivateLedger({
   }
 
   const displayError = error || statusError
+
+  function updateLedgerDirect(update: (current: Ledger) => Ledger, noticeMessage: string) {
+    return run(async () => {
+      const next = update(vault.ledger)
+      if (next !== vault.ledger) await onCommit(next, noticeMessage)
+    })
+  }
 
   return <div className="investment private-ledger">
     <header className="topbar">
@@ -608,6 +641,8 @@ export function PrivateLedger({
         accounts={ledger.accounts}
         existingMovements={ledger.movements}
         savedMappings={ledger.importMappings}
+        categories={categories}
+        payeeRules={ledger.payeeRules}
         busy={busy}
         onConfirmImport={params => run(async () => {
                 const next = applyImportBatch(vault.ledger, params)
@@ -642,6 +677,22 @@ export function PrivateLedger({
           ))}
         </ul>
       </article>}
+      {(page === 'Spese' || page === 'Panoramica') && monthlyBreakdown && (
+        <MonthlyBudgetPanel
+          breakdown={monthlyBreakdown}
+          selectedMonth={activeBudgetMonth}
+          onChangeMonth={setSelectedBudgetMonth}
+          onNavigateToSpese={page === 'Panoramica' && onNavigate ? () => onNavigate('Spese') : undefined}
+        />
+      )}
+      {page === 'Spese' && (
+        <CategoryManagementPanel
+          ledger={ledger}
+          activeMonth={activeBudgetMonth}
+          busy={busy}
+          onUpdateLedger={updateLedgerDirect}
+        />
+      )}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
         <p className="movements-summary">
           Uscite nel periodo {formatCents(periodExpenses)} · {movementPage.hasMore
@@ -674,6 +725,22 @@ export function PrivateLedger({
               <option value="transfer">Trasferimento</option>
             </select>
           </label>
+          {page === 'Spese' && categories.length > 0 && (
+            <label className="history-filter-select">
+              <span>Categoria</span>
+              <select
+                aria-label="Filtra movimenti per categoria"
+                value={effectiveCategoryFilter}
+                onChange={e => setCategoryFilter(e.target.value)}
+              >
+                <option value="">Tutte le categorie</option>
+                <option value={UNCATEGORIZED_FILTER}>Senza categoria</option>
+                {categories.map(cat => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="history-filter-date">
             <span>Dal</span>
             <input type="date" value={from} onChange={e => setFrom(e.target.value)} />
@@ -698,6 +765,8 @@ export function PrivateLedger({
           const account = field(d, 'account')
           const date = field(d, 'date')
           const target = field(d, 'target')
+          const rawCategoryId = field(d, 'categoryId')
+          const categoryId = kind !== 'transfer' && rawCategoryId && validCategoryIds.has(rawCategoryId) ? rawCategoryId : undefined
           const nextErrors: FieldErrors = {}
           if (kind === 'transfer' && (!target || target === account)) {
             nextErrors.target = 'Scegli un conto di destinazione diverso.'
@@ -723,6 +792,7 @@ export function PrivateLedger({
               amount,
               kind,
               targetAccount: target || undefined,
+              categoryId: categoryId || undefined,
             }),
             () => movementErrors.clearAll(),
           )
@@ -754,6 +824,16 @@ export function PrivateLedger({
               <select {...props} name="target" onChange={() => movementErrors.clearField('target')}>
                 <option value="">Scegli conto</option>
                 {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Categoria (facoltativa)" id={movementErrors.fieldId('categoryId')}>
+            {props => (
+              <select {...props} name="categoryId" defaultValue="">
+                <option value="">Senza categoria</option>
+                {categories.map(cat => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
               </select>
             )}
           </FormField>
@@ -908,6 +988,24 @@ export function PrivateLedger({
                       {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
                       {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
                       {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
+                      {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
+                        <select
+                          className="movement-category-select"
+                          aria-label={`Categoria per ${m.label} del ${m.date}`}
+                          disabled={busy}
+                          value={m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : ''}
+                          onChange={e => {
+                            const nextCategoryId = e.target.value || undefined
+                            void updateLedgerDirect(
+                              current => assignMovementCategory(current, m.id, nextCategoryId),
+                              'Categoria del movimento aggiornata.',
+                            )
+                          }}
+                        >
+                          <option value="">Senza categoria</option>
+                          {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                        </select>
+                      ) : m.categoryId && categoryMap.get(m.categoryId) ? <CategoryBadge category={categoryMap.get(m.categoryId)!} /> : null)}
                     </span>
                   </div>
                   <div className="inline-actions">
@@ -1094,6 +1192,7 @@ export function PrivateLedger({
         balance,
         money,
         netWorth,
+        budgetMonth: activeBudgetMonth,
       })} />}
 
       {page === 'Profilo' && <article className="panel investment-panel">

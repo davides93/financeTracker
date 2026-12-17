@@ -16,10 +16,12 @@ import {
 import type { CsvColumnIndices, CsvImportResult, CsvRowError, RawCsvRow } from './historyImport'
 import type {
   Account,
+  Category,
   CsvDateFormat,
   CsvDelimiter,
   CsvNumberFormat,
   Movement,
+  PayeeRule,
   SavedImportProfile,
 } from './ledgerVault'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
@@ -50,6 +52,8 @@ type Props = {
   accounts: Account[]
   existingMovements: Movement[]
   savedMappings?: Record<string, SavedImportProfile>
+  categories?: Category[]
+  payeeRules?: PayeeRule[]
   busy: boolean
   onConfirmImport: (params: {
     account: string
@@ -136,6 +140,8 @@ export function CsvImportWizard({
   accounts,
   existingMovements,
   savedMappings,
+  categories = [],
+  payeeRules = [],
   busy,
   onConfirmImport,
 }: Props) {
@@ -157,6 +163,7 @@ export function CsvImportWizard({
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState<CsvImportResult>()
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [categoryOverrides, setCategoryOverrides] = useState<Record<string, string>>({})
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
 
@@ -308,9 +315,12 @@ export function CsvImportWizard({
         defaultCurrency,
         columns,
         rawRows,
+        payeeRules,
+        categories,
       })
       setPreview(result)
       setDiagnosticsOpen(false)
+      setCategoryOverrides({})
       setSearchQuery('')
       setPage(1)
       setStep(3)
@@ -330,20 +340,50 @@ export function CsvImportWizard({
     setColumns(EMPTY_INDICES)
     setPreview(undefined)
     setDiagnosticsOpen(false)
+    setCategoryOverrides({})
     setWizardError('')
     setAppliedSavedProfile(false)
     setSearchQuery('')
     setPage(1)
   }
 
-  const filteredMovements = useMemo(() => {
+  const resolvedPreviewMovements = useMemo(() => {
     if (!preview) return []
+    const validIds = new Set(categories.map(c => c.id))
+    return preview.movements.map(m => {
+      if (Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)) {
+        const chosen = categoryOverrides[m.id]
+        if (chosen && validIds.has(chosen)) return { ...m, categoryId: chosen }
+        const copy: Movement = { ...m }
+        delete copy.categoryId
+        return copy
+      }
+      if (m.categoryId && !validIds.has(m.categoryId)) {
+        const copy: Movement = { ...m }
+        delete copy.categoryId
+        return copy
+      }
+      return m
+    })
+  }, [preview, categoryOverrides, categories])
+
+  const autoMatchedCount = useMemo(
+    () => (preview ? preview.movements.filter(m => Boolean(m.categoryId)).length : 0),
+    [preview],
+  )
+
+  const categorizedCount = useMemo(
+    () => resolvedPreviewMovements.filter(m => Boolean(m.categoryId)).length,
+    [resolvedPreviewMovements],
+  )
+
+  const filteredMovements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return preview.movements
-    return preview.movements.filter(
+    if (!q) return resolvedPreviewMovements
+    return resolvedPreviewMovements.filter(
       m => m.label.toLowerCase().includes(q) || m.date.includes(q),
     )
-  }, [preview, searchQuery])
+  }, [resolvedPreviewMovements, searchQuery])
 
   const totalPages = Math.max(1, Math.ceil(filteredMovements.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -369,7 +409,7 @@ export function CsvImportWizard({
     await onConfirmImport({
       account: selectedAccountId,
       fileName: fileName || 'estratto.csv',
-      movements: preview.movements,
+      movements: resolvedPreviewMovements,
       profile,
     })
     resetWizard()
@@ -695,7 +735,18 @@ export function CsvImportWizard({
                 {formatCents(preview.netCents)}
               </strong>
             </div>
+            {categories.length > 0 && (
+              <div className="csv-stat">
+                <span>Categorizzati</span>
+                <strong>{categorizedCount} / {preview.movements.length}</strong>
+              </div>
+            )}
           </div>
+          {autoMatchedCount > 0 && (
+            <p className="csv-info-banner">
+              Le regole automatiche hanno classificato <strong>{autoMatchedCount}</strong> {autoMatchedCount === 1 ? 'movimento' : 'movimenti'}. Puoi modificare la categoria di qualsiasi riga prima di confermare.
+            </p>
+          )}
 
           <p className="csv-helper">
             Conto di destinazione: <strong>{selectedAccountName}</strong>
@@ -779,23 +830,48 @@ export function CsvImportWizard({
                       <th>Data</th>
                       <th>Descrizione</th>
                       <th>Tipo</th>
+                      {categories.length > 0 && <th>Categoria</th>}
                       <th className="num">Importo</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {paginatedMovements.map(m => (
-                      <tr key={m.id}>
-                        <td>{m.date}</td>
-                        <td>{m.label}</td>
-                        <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
-                        <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
-                          {formatCents(m.cents)}
-                        </td>
-                      </tr>
-                    ))}
+                    {paginatedMovements.map(m => {
+                      const original = preview.movements.find(item => item.id === m.id)
+                      const isOverridden = Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)
+                      const isRuleMatched = Boolean(!isOverridden && original?.categoryId && original.categoryId === m.categoryId)
+                      return (
+                        <tr key={m.id}>
+                          <td>{m.date}</td>
+                          <td>{m.label}</td>
+                          <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
+                          {categories.length > 0 && (
+                            <td>
+                              <div className="csv-category-cell">
+                                <select
+                                  aria-label={`Categoria per ${m.label} del ${m.date}`}
+                                  value={m.categoryId ?? ''}
+                                  onChange={e =>
+                                    setCategoryOverrides(prev => ({ ...prev, [m.id]: e.target.value }))
+                                  }
+                                >
+                                  <option value="">Senza categoria</option>
+                                  {categories.map(cat => (
+                                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                                  ))}
+                                </select>
+                                {isRuleMatched && <span className="rule-auto-badge">Regola</span>}
+                              </div>
+                            </td>
+                          )}
+                          <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
+                            {formatCents(m.cents)}
+                          </td>
+                        </tr>
+                      )
+                    })}
                     {paginatedMovements.length === 0 && (
                       <tr>
-                        <td colSpan={4}>Nessun movimento corrisponde al filtro inserito.</td>
+                        <td colSpan={categories.length > 0 ? 5 : 4}>Nessun movimento corrisponde al filtro inserito.</td>
                       </tr>
                     )}
                   </tbody>
