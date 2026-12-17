@@ -5,8 +5,8 @@ import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
-import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
-import type { Ledger, Movement, Space } from './ledgerVault'
+import { encryptedBackup } from './ledgerVault'
+import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
@@ -42,11 +42,6 @@ function parseCents(value: string): { ok: true; value: number } | { ok: false; e
     return { ok: false, error: 'Inserisci un importo con al massimo due decimali.' }
   }
   return { ok: true, value: Math.round(Number(normalized) * 100) }
-}
-
-const unlockFieldLabels: Record<string, string> = {
-  password: 'Passphrase',
-  backup: 'Ripristina da copia cifrata (facoltativo)',
 }
 
 const accountFieldLabels: Record<string, string> = {
@@ -160,7 +155,7 @@ function SpaceExpenseForm({
 }
 
 export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
-  page: string; vault?: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
@@ -169,20 +164,10 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const [prevPage, setPrevPage] = useState(page)
-  const [hasSession, setHasSession] = useState(Boolean(vault))
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
-  }
-  if (hasSession !== Boolean(vault)) {
-    setHasSession(Boolean(vault))
-    if (!vault) {
-      setError('')
-      setNotice('')
-      setFrom('')
-      setThrough('')
-    }
   }
   function handleLock() {
     setError('')
@@ -191,21 +176,20 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     setThrough('')
     onLock()
   }
-  const unlockErrors = useFieldErrors()
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
-  const ledger = vault?.ledger
-  const accountNames = useMemo(() => buildAccountNames(ledger?.accounts), [ledger?.accounts])
-  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger?.movements), [ledger?.movements])
+  const ledger = vault.ledger
+  const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
+  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
   const { period, periodExpenses, sortedPeriod } = useMemo(
-    () => derivePeriodMovements(ledger?.movements, from, through),
-    [ledger?.movements, from, through],
+    () => derivePeriodMovements(ledger.movements, from, through),
+    [ledger.movements, from, through],
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(
-    () => (ledger ? computeNetWorth(ledger, accountMovementTotals) : undefined),
+    () => computeNetWorth(ledger, accountMovementTotals),
     [ledger, accountMovementTotals],
   )
   async function run(action: () => Promise<void>) {
@@ -216,7 +200,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     finally { locked.current = false; setBusy(false) }
   }
   function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
-    if (!vault) return
     void run(async () => {
       const next = update(vault.ledger)
       await vault.save(next, vault.ledger)
@@ -227,99 +210,9 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     })
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>{vault && <button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>}</header>
+    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
     {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-    {!ledger ? <article className="panel investment-panel">
-      <h2>{hasVault() ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
-      <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
-      <form noValidate onSubmit={event => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const data = new FormData(form)
-        const password = String(data.get('password') ?? '')
-        const backup = data.get('backup')
-        const file = backup instanceof File && backup.size ? backup : undefined
-        const nextErrors: FieldErrors = {}
-        if (!password || password.length < 12) {
-          nextErrors.password = 'Inserisci una passphrase di almeno 12 caratteri.'
-        }
-        if (file && file.size > 10_000_000) {
-          nextErrors.backup = 'Seleziona un backup JSON fino a 10 MB.'
-        }
-        if (Object.keys(nextErrors).length > 0) {
-          setError('')
-          unlockErrors.setErrors(nextErrors)
-          return
-        }
-        unlockErrors.clearErrors()
-        void run(async () => {
-          let backupText: string | undefined
-          if (file) {
-            try {
-              backupText = await file.text()
-              JSON.parse(backupText)
-            } catch {
-              unlockErrors.setFieldError('backup', 'File di backup non valido o danneggiato.')
-              return
-            }
-          }
-          try {
-            const opened = await unlockVault(password, backupText)
-            form.reset()
-            unlockErrors.clearAll()
-            onUnlock(opened)
-          } catch (err) {
-            if (err instanceof DOMException && err.name === 'OperationError') {
-              unlockErrors.setFieldError('password', 'Passphrase non corretta.')
-              return
-            }
-            if (file && err instanceof Error && (err.message.includes('Formato archivio') || err.message.includes('Ripristino'))) {
-              unlockErrors.setFieldError('backup', err.message)
-              return
-            }
-            throw new Error('Impossibile aprire l’archivio. Controlla la disponibilità dello spazio del browser.')
-          }
-        })
-      }}>
-        <FormErrorSummary
-          errors={unlockErrors.errors}
-          fieldLabels={unlockFieldLabels}
-          fieldId={unlockErrors.fieldId}
-          submitCount={unlockErrors.submitCount}
-          actionLabel="continuare"
-        />
-        <FormField label="Passphrase" id={unlockErrors.fieldId('password')} error={unlockErrors.errors.password}>
-          {props => (
-            <input
-              {...props}
-              type="password"
-              name="password"
-              minLength={12}
-              required
-              autoComplete={hasVault() ? 'current-password' : 'new-password'}
-              onChange={() => unlockErrors.clearField('password')}
-            />
-          )}
-        </FormField>
-        {!hasVault() && (
-          <FormField label="Ripristina da copia cifrata (facoltativo)" id={unlockErrors.fieldId('backup')} error={unlockErrors.errors.backup}>
-            {props => (
-              <input
-                {...props}
-                type="file"
-                name="backup"
-                accept=".json,application/json"
-                onChange={() => unlockErrors.clearField('backup')}
-              />
-            )}
-          </FormField>
-        )}
-        <div className="form-submit-slot">
-          <button className="connect" disabled={busy}>{hasVault() ? 'Sblocca' : 'Apri o crea archivio'}</button>
-        </div>
-      </form>
-    </article> : <>
-      {page === 'Panoramica' && netWorth && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
+      {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
           <h2 className="net-worth-label">Patrimonio netto totale</h2>
           <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
@@ -695,6 +588,5 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           link.click()
           setTimeout(() => URL.revokeObjectURL(url), 1000)
         }}>Esporta copia cifrata</button></article>}
-    </>}
   </div>
 }
