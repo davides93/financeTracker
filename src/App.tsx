@@ -8,6 +8,7 @@ import { VaultGate } from './VaultGate'
 import type { Ledger, unlockVault } from './ledgerVault'
 import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
+import { formatDocumentTitle } from './documentTitle'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
@@ -41,6 +42,7 @@ function App() {
   const [statusNotice, setStatusNotice] = useState('')
   const [statusError, setStatusError] = useState('')
   const locked = !vault
+  const isVaultUnlocked = Boolean(vault)
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(MOBILE_QUERY).matches
@@ -163,6 +165,10 @@ function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [vault, handleUndo, handleRedo])
+
+  useEffect(() => {
+    document.title = formatDocumentTitle(activeNav, isVaultUnlocked)
+  }, [activeNav, isVaultUnlocked])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
