@@ -93,7 +93,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           try {
             await save(next)
             setPreview(undefined)
-            reportErrors.clearAll()
+            reportErrors.clearErrors()
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Importazione non riuscita.')
           } finally {

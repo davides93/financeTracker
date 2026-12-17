@@ -35,14 +35,6 @@ export function formatIsoDateIt(iso: string): string {
   return iso.split('-').reverse().join('/')
 }
 
-export function accountBalanceCents(ledger: Ledger, accountId: string): number {
-  const account = ledger.accounts.find(a => a.id === accountId)
-  if (!account) return 0
-  return account.opening + ledger.movements
-    .filter(m => m.account === accountId)
-    .reduce((sum, m) => sum + m.cents, 0)
-}
-
 export function spaceNetBalanceCents(space: Space): number {
   return space.expenses.reduce(
     (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
