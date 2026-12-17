@@ -3,7 +3,7 @@ import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import { CsvImportWizard } from './CsvImportWizard'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { formatCents } from './formatters'
 import { encryptedBackup } from './ledgerVault'
 import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
@@ -11,6 +11,7 @@ import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilo
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 import './PrivateLedger.css'
@@ -157,20 +158,20 @@ function SpaceExpenseForm({
 export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
 }) {
-  const [busy, setBusy] = useState(false)
-  const locked = useRef(false)
-  const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const { busy, error, clearError, run } = useAsyncGuard('Operazione non riuscita', {
+    onStart: () => setNotice(''),
+  })
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
-    setError('')
+    clearError()
     setNotice('')
   }
   function handleLock() {
-    setError('')
+    clearError()
     setNotice('')
     setFrom('')
     setThrough('')
@@ -189,13 +190,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = computeNetWorth(ledger)
-  async function run(action: () => Promise<void>) {
-    if (locked.current) return
-    locked.current = true
-    setBusy(true); setError(''); setNotice('')
-    try { await action() } catch (err) { setError(err instanceof Error ? err.message : 'Operazione non riuscita') }
-    finally { locked.current = false; setBusy(false) }
-  }
   function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
     void run(async () => {
       const next = update(vault.ledger)
@@ -282,7 +276,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
         if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
         if (Object.keys(nextErrors).length > 0) {
-          setError('')
+          clearError()
           accountErrors.setErrors(nextErrors)
           return
         }
@@ -402,7 +396,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
           else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
           if (Object.keys(nextErrors).length > 0) {
-            setError('')
+            clearError()
             movementErrors.setErrors(nextErrors)
             return
           }
@@ -508,7 +502,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
             if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
             if (Object.keys(nextErrors).length > 0) {
-              setError('')
+              clearError()
               spaceErrors.setErrors(nextErrors)
               return
             }

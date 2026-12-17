@@ -5,6 +5,7 @@ import { formatEur } from './formatters'
 import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
 import type { Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
@@ -14,8 +15,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
 }) {
   const [preview, setPreview] = useState<{ value: Valuation; snapshot: RevolutSnapshot; report: Report }>()
   const [checked, setChecked] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { busy, error, clearError, run } = useAsyncGuard('Salvataggio non riuscito.')
   const valuationErrors = useFieldErrors()
   const stale = preview && (preview.snapshot !== snapshot || preview.report !== report)
   return <article className="panel investment-panel">
@@ -24,7 +24,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
     {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form noValidate onSubmit={event => {
       event.preventDefault()
       const file = new FormData(event.currentTarget).get('quotes')
-      setPreview(undefined); setChecked(false); setError('')
+      setPreview(undefined); setChecked(false); clearError()
       if (!(file instanceof File) || !file.size) {
         valuationErrors.setFieldError('quotes', 'Seleziona un file JSON di quotazioni.')
         return
@@ -34,16 +34,14 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
         return
       }
       valuationErrors.clearErrors()
-      setBusy(true)
-      void (async () => {
+      void run(async () => {
         try {
           const value = valueRevolut(snapshot, parseQuotes(await file.text()))
           setPreview({ value, snapshot, report })
         } catch (e) {
           valuationErrors.setFieldError('quotes', e instanceof Error ? e.message : 'File non valido.')
         }
-        finally { setBusy(false) }
-      })()
+      })
     }}>
       <FormErrorSummary
         errors={valuationErrors.errors}
@@ -80,16 +78,12 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
       {stale && <p role="alert">Storico o rapporto cambiato: genera una nuova anteprima.</p>}
       <label><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> Ho verificato fonti, ISIN, mercato, quantità, cassa e corporate action. Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</label>
       <button className="connect" disabled={busy || !checked || !!stale || !!preview.value.blockers.length} onClick={() => {
-        setBusy(true); setError('')
-        void (async () => {
-          try {
-            // Compute only after explicit confirmation; persist report and evidence atomically.
-            const next = applyValuation(preview.report, preview.value)
-            await save(next, { value: preview.value, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
-            setPreview(undefined); setChecked(false)
-          } catch (e) { setError(e instanceof Error ? e.message : 'Salvataggio non riuscito.') }
-          finally { setBusy(false) }
-        })()
+        void run(async () => {
+          // Compute only after explicit confirmation; persist report and evidence atomically.
+          const next = applyValuation(preview.report, preview.value)
+          await save(next, { value: preview.value, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
+          setPreview(undefined); setChecked(false)
+        })
       }}>Conferma valorizzazione e ricalcola scenari</button>
       <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
     </>}

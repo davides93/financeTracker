@@ -5,7 +5,7 @@ import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
-import type { unlockVault } from './ledgerVault'
+import type { Ledger, unlockVault } from './ledgerVault'
 
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
 
@@ -75,6 +75,13 @@ function App() {
         requestAnimationFrame(() => workspaceRef.current?.focus())
       }
     }
+  }
+
+  async function saveLedgerPatch(patch: Partial<Ledger>) {
+    if (!vault) return
+    const ledger = { ...vault.ledger, ...patch }
+    await vault.save(ledger, vault.ledger)
+    setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
   }
 
   const brandButton = (
@@ -152,21 +159,9 @@ function App() {
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-            const ledger = { ...vault.ledger, portfolio: report }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />
-          {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-            const ledger = { ...vault.ledger, revolutInvestments }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />}
-          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-            const ledger = { ...vault.ledger, portfolio, revolutValuation }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />}
+        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={portfolio => saveLedgerPatch({ portfolio })} />
+          {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments })} />}
+          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation })} />}
         </>
         : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
     </section>
