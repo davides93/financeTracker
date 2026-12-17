@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { CsvImportWizard } from './CsvImportWizard'
 import { FormErrorSummary, FormField } from './FormField'
 import { LocalCopilot } from './LocalCopilot'
@@ -33,6 +33,7 @@ import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 import { nativeStorage } from './vaultStorage'
@@ -207,9 +208,7 @@ export function PrivateLedger({
   statusError: string
   onDismissStatus: () => void
 }) {
-  const [localBusy, setLocalBusy] = useState(false)
-  const locked = useRef(false)
-  const [error, setError] = useState('')
+  const { busy: localBusy, error, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
 
@@ -230,7 +229,7 @@ export function PrivateLedger({
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
-    setError('')
+    clearError()
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -239,7 +238,7 @@ export function PrivateLedger({
   }
 
   function handleLock() {
-    setError('')
+    clearError()
     setFrom('')
     setThrough('')
     setEditingAccountId(null)
@@ -277,18 +276,8 @@ export function PrivateLedger({
   const canLinkSelected = ledger ? canLinkAsTransfer(ledger.movements, visibleSelectedIds) : false
 
   async function run(action: () => Promise<void>) {
-    if (locked.current || saving) return
-    locked.current = true
-    setLocalBusy(true)
-    setError('')
-    try {
-      await action()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Operazione non riuscita')
-    } finally {
-      locked.current = false
-      setLocalBusy(false)
-    }
+    if (saving) return
+    await guardRun(action)
   }
 
   function saveLedger(
@@ -366,7 +355,7 @@ export function PrivateLedger({
 
     {displayError && <div className="status-banner status-error" role="alert">
       <span>{displayError}</span>
-      <button type="button" className="quiet-button" onClick={() => { setError(''); onDismissStatus() }}>Chiudi</button>
+      <button type="button" className="quiet-button" onClick={() => { clearError(); onDismissStatus() }}>Chiudi</button>
     </div>}
 
     {statusNotice && <div className="status-banner status-notice" role="status">
@@ -538,7 +527,7 @@ export function PrivateLedger({
           if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
           if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
           if (Object.keys(nextErrors).length > 0) {
-            setError('')
+            clearError()
             accountErrors.setErrors(nextErrors)
             return
           }
@@ -660,7 +649,7 @@ export function PrivateLedger({
           if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
           else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
           if (Object.keys(nextErrors).length > 0) {
-            setError('')
+            clearError()
             movementErrors.setErrors(nextErrors)
             return
           }
@@ -909,7 +898,7 @@ export function PrivateLedger({
             if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
             if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
             if (Object.keys(nextErrors).length > 0) {
-              setError('')
+              clearError()
               spaceErrors.setErrors(nextErrors)
               return
             }

@@ -1,11 +1,12 @@
 import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { formatEur, formatIsoDateIt } from './formatters'
 import { parsePortfolioReport } from './portfolioReport'
 import type { Report } from './portfolioReport'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import './Portfolio.css'
 
@@ -19,31 +20,23 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
   showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
 }) {
   const [preview, setPreview] = useState<Report>()
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const saving = useRef(false)
+  const { busy, error, clearError, run } = useAsyncGuard('Importazione non riuscita.')
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
   if (prevShowForecast !== showForecast) {
     setPrevShowForecast(showForecast)
-    setError('')
+    clearError()
     setDirectaOpen(false)
   }
   const reportErrors = useFieldErrors()
   const directaErrors = useFieldErrors()
-  async function importReport(read: () => Promise<string>, previewOnly = false) {
-    if (saving.current) return
-    saving.current = true
-    setBusy(true)
-    setError('')
-    try {
+  function importReport(read: () => Promise<string>, previewOnly = false) {
+    return run(async () => {
       const next = parsePortfolioReport(await read())
       if (previewOnly) setPreview(next)
       else { await save(next); setPreview(undefined) }
-    }
-    catch (err) { setError(err instanceof Error ? err.message : 'Importazione non riuscita.') }
-    finally { saving.current = false; setBusy(false) }
+    })
   }
   const accounts = Object.entries(report?.config.accounts ?? {})
   const scenarioKey = report && Object.hasOwn(report.results, selected) ? selected : Object.keys(report?.results ?? {})[0]
@@ -65,41 +58,28 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('report')
         if (!(file instanceof File) || !file.size) {
-          setError('')
+          clearError()
           reportErrors.setFieldError('report', 'Seleziona un file JSON.')
           return
         }
         if (file.size > 3_000_000) {
-          setError('')
+          clearError()
           reportErrors.setFieldError('report', 'Seleziona un rapporto JSON fino a 3 MB.')
           return
         }
         reportErrors.clearErrors()
-        if (saving.current) return
-        saving.current = true
-        setBusy(true)
-        setError('')
-        void (async () => {
+        void run(async () => {
           let next: Report
           try {
             next = parsePortfolioReport(await file.text())
           } catch (err) {
             reportErrors.setFieldError('report', err instanceof Error ? err.message : 'Rapporto JSON non valido.')
-            saving.current = false
-            setBusy(false)
             return
           }
-          try {
-            await save(next)
-            setPreview(undefined)
-            reportErrors.clearAll()
-          } catch (err) {
-            setError(err instanceof Error ? err.message : 'Importazione non riuscita.')
-          } finally {
-            saving.current = false
-            setBusy(false)
-          }
-        })()
+          await save(next)
+          setPreview(undefined)
+          reportErrors.clearAll()
+        })
       }}>
         <FormErrorSummary
           errors={reportErrors.errors}
@@ -137,12 +117,12 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         const file = new FormData(event.currentTarget).get('directa')
         setPreview(undefined)
         if (!(file instanceof File) || !file.size) {
-          setError('')
+          clearError()
           directaErrors.setFieldError('directa', 'Seleziona un file CSV Directa.')
           return
         }
         if (file.size > 2_000_000) {
-          setError('')
+          clearError()
           directaErrors.setFieldError('directa', 'Seleziona un CSV fino a 2 MB.')
           return
         }
