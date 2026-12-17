@@ -7,7 +7,19 @@ import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
 import { encryptedBackup } from './ledgerVault'
 import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
-import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import {
+  EMPTY_MOVEMENT_FILTERS,
+  applyBulkAccountChange,
+  applyBulkDelete,
+  applyBulkKindChange,
+  buildAccountMovementTotals,
+  buildAccountNames,
+  buildPrivateLedgerCopilotContext,
+  derivePeriodMovements,
+  hasActiveMovementFilters,
+  pruneSelectedMovementIds,
+} from './privateLedgerDerivations'
+import type { MovementFilters, MovementKindFilter } from './privateLedgerDerivations'
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { FormErrorSummary, FormField } from './FormField'
@@ -154,26 +166,57 @@ function SpaceExpenseForm({
   )
 }
 
-export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
-  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+export function PrivateLedger({
+  page,
+  vault,
+  filters: controlledFilters,
+  onFiltersChange,
+  onUnlock,
+  onLock,
+  onNavigate,
+}: {
+  page: string
+  vault: Vault
+  filters?: MovementFilters
+  onFiltersChange?: (next: MovementFilters) => void
+  onUnlock: (vault: Vault) => void
+  onLock: () => void
+  onNavigate?: (page: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [from, setFrom] = useState('')
-  const [through, setThrough] = useState('')
+  const [internalFilters, setInternalFilters] = useState<MovementFilters>(EMPTY_MOVEMENT_FILTERS)
+  const filters = controlledFilters ?? internalFilters
+  const setFilters = onFiltersChange ?? setInternalFilters
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [bulkAccount, setBulkAccount] = useState('')
+  const [bulkKind, setBulkKind] = useState<'' | 'expense' | 'income'>('')
+  const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false)
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
+    setConfirmingBulkDelete(false)
+  }
+  function updateFilter<K extends keyof MovementFilters>(key: K, value: MovementFilters[K]) {
+    setConfirmingBulkDelete(false)
+    setFilters({ ...filters, [key]: value })
+  }
+  function resetFilters() {
+    setConfirmingBulkDelete(false)
+    setFilters(EMPTY_MOVEMENT_FILTERS)
   }
   function handleLock() {
     setError('')
     setNotice('')
-    setFrom('')
-    setThrough('')
+    setSelectedIds(new Set())
+    setBulkAccount('')
+    setBulkKind('')
+    setConfirmingBulkDelete(false)
+    setFilters(EMPTY_MOVEMENT_FILTERS)
     onLock()
   }
   const accountErrors = useFieldErrors()
@@ -182,10 +225,21 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
-  const { period, periodExpenses, sortedPeriod } = useMemo(
-    () => derivePeriodMovements(ledger.movements, from, through),
-    [ledger.movements, from, through],
+  const { period, periodIncome, periodExpenses, periodNet, sortedPeriod } = useMemo(
+    () => derivePeriodMovements(ledger.movements, filters),
+    [ledger.movements, filters],
   )
+  const effectiveSelectedIds = useMemo(
+    () => pruneSelectedMovementIds(selectedIds, period),
+    [selectedIds, period],
+  )
+  if (effectiveSelectedIds.size !== selectedIds.size) {
+    setSelectedIds(effectiveSelectedIds)
+    if (effectiveSelectedIds.size === 0) setConfirmingBulkDelete(false)
+  }
+  const isSpese = page === 'Spese'
+  const filtersActive = hasActiveMovementFilters(filters)
+  const selectedCount = effectiveSelectedIds.size
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = computeNetWorth(ledger)
@@ -204,6 +258,18 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       form.reset()
       onSuccess?.()
       setNotice('Salvato nell’archivio privato.')
+    })
+  }
+  function saveBulkLedger(update: (current: Ledger) => Ledger, successMessage: string) {
+    void run(async () => {
+      const next = update(vault.ledger)
+      await vault.save(next, vault.ledger)
+      onUnlock({ ...vault, ledger: next })
+      setSelectedIds(new Set())
+      setBulkAccount('')
+      setBulkKind('')
+      setConfirmingBulkDelete(false)
+      setNotice(successMessage)
     })
   }
   return <div className="investment private-ledger">
@@ -381,8 +447,62 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         </ul>
       </article>}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
-        <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>
-        <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label></div>
+        <div className="period-summary" aria-label="Riepilogo del periodo filtrato">
+          <div className="period-stat">
+            <span>Entrate</span>
+            <strong className={periodIncome > 0 ? 'positive' : undefined}>{formatCents(periodIncome)}</strong>
+          </div>
+          <div className="period-stat">
+            <span>Uscite</span>
+            <strong className={periodExpenses > 0 ? 'negative' : undefined}>{formatCents(periodExpenses)}</strong>
+          </div>
+          <div className="period-stat">
+            <span>Flusso netto</span>
+            <strong className={periodNet > 0 ? 'positive' : periodNet < 0 ? 'negative' : undefined}>{signedMoney(periodNet)}</strong>
+          </div>
+          <div className="period-stat">
+            <span>Movimenti</span>
+            <strong>{period.length} {period.length === 1 ? 'movimento' : 'movimenti'}</strong>
+          </div>
+        </div>
+        <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
+          <label className="filter-search">
+            Cerca
+            <input
+              type="search"
+              placeholder="Descrizione movimento…"
+              value={filters.query}
+              onChange={e => updateFilter('query', e.target.value)}
+            />
+          </label>
+          <label>
+            Conto
+            <select value={filters.account} onChange={e => updateFilter('account', e.target.value)}>
+              <option value="">Tutti i conti</option>
+              {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <label>
+            Tipo
+            <select value={filters.kind} onChange={e => updateFilter('kind', e.target.value as MovementKindFilter)}>
+              <option value="">Tutti i tipi</option>
+              <option value="expense">Spesa</option>
+              <option value="income">Entrata</option>
+              <option value="transfer">Trasferimento</option>
+            </select>
+          </label>
+          <label>
+            Dal
+            <input type="date" value={filters.from} onChange={e => updateFilter('from', e.target.value)} />
+          </label>
+          <label>
+            Al
+            <input type="date" value={filters.through} onChange={e => updateFilter('through', e.target.value)} />
+          </label>
+          <button type="button" className="quiet-button filter-reset" disabled={!filtersActive} onClick={resetFilters}>
+            Azzera filtri
+          </button>
+        </div>
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget
@@ -488,12 +608,188 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             <button className="connect" disabled={busy}>Registra movimento</button>
           </div>
         </form>}
-        {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
+        {isSpese && selectedCount > 0 && (
+          <div className="bulk-action-bar" role="region" aria-label="Azioni di gruppo sui movimenti selezionati">
+            <strong className="bulk-count">
+              {selectedCount} {selectedCount === 1 ? 'movimento selezionato' : 'movimenti selezionati'}
+            </strong>
+            {!confirmingBulkDelete ? (
+              <div className="bulk-controls">
+                {ledger.accounts.length > 0 && (
+                  <div className="bulk-control-group">
+                    <select
+                      aria-label="Sposta nel conto"
+                      value={bulkAccount}
+                      disabled={busy}
+                      onChange={e => setBulkAccount(e.target.value)}
+                    >
+                      <option value="">Sposta nel conto…</option>
+                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      disabled={busy || !bulkAccount}
+                      onClick={() => {
+                        if (!bulkAccount) return
+                        const targetId = bulkAccount
+                        const count = selectedCount
+                        saveBulkLedger(
+                          current => applyBulkAccountChange(current, effectiveSelectedIds, targetId),
+                          `Conto aggiornato per ${count} ${count === 1 ? 'movimento' : 'movimenti'}.`,
+                        )
+                      }}
+                    >
+                      Applica conto
+                    </button>
+                  </div>
+                )}
+                <div className="bulk-control-group">
+                  <select
+                    aria-label="Cambia tipo"
+                    value={bulkKind}
+                    disabled={busy}
+                    onChange={e => setBulkKind(e.target.value as '' | 'expense' | 'income')}
+                  >
+                    <option value="">Cambia tipo…</option>
+                    <option value="expense">Spesa</option>
+                    <option value="income">Entrata</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    disabled={busy || !bulkKind}
+                    onClick={() => {
+                      if (!bulkKind) return
+                      const targetKind = bulkKind
+                      const count = selectedCount
+                      saveBulkLedger(
+                        current => applyBulkKindChange(current, effectiveSelectedIds, targetKind),
+                        `Tipo aggiornato a ${targetKind === 'income' ? 'Entrata' : 'Spesa'} per ${count} ${count === 1 ? 'movimento' : 'movimenti'}.`,
+                      )
+                    }}
+                  >
+                    Applica tipo
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="rollback-button"
+                  disabled={busy}
+                  onClick={() => setConfirmingBulkDelete(true)}
+                >
+                  Elimina selezionati
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy}
+                  onClick={() => {
+                    setSelectedIds(new Set())
+                    setConfirmingBulkDelete(false)
+                  }}
+                >
+                  Deseleziona
+                </button>
+              </div>
+            ) : (
+              <div className="bulk-confirm-row" role="alert">
+                <span>
+                  Eliminare definitivamente {selectedCount} {selectedCount === 1 ? 'movimento' : 'movimenti'}?
+                </span>
+                <button
+                  type="button"
+                  className="rollback-button"
+                  disabled={busy}
+                  onClick={() => {
+                    const count = selectedCount
+                    saveBulkLedger(
+                      current => applyBulkDelete(current, effectiveSelectedIds),
+                      count === 1
+                        ? 'Eliminato 1 movimento dall’archivio privato.'
+                        : `Eliminati ${count} movimenti dall’archivio privato.`,
+                    )
+                  }}
+                >
+                  Conferma eliminazione
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy}
+                  onClick={() => setConfirmingBulkDelete(false)}
+                >
+                  Annulla
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+        {ledger.movements.length === 0
+          ? <p>Nessun movimento registrato.</p>
+          : sortedPeriod.length === 0 && <p className="empty-filter-state">Nessun movimento corrisponde ai filtri attivi.</p>}
         <PaginatedList
           items={sortedPeriod}
-          resetKey={`${page}|${from}|${through}`}
+          resetKey={`${page}|${filters.query}|${filters.account}|${filters.kind}|${filters.from}|${filters.through}`}
           getKey={m => m.id}
-          renderItem={m => <>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
+          renderHeader={isSpese ? (visibleItems) => {
+            const visibleSelectedCount = visibleItems.reduce(
+              (count, item) => count + (effectiveSelectedIds.has(item.id) ? 1 : 0),
+              0,
+            )
+            const allVisibleSelected = visibleItems.length > 0 && visibleSelectedCount === visibleItems.length
+            const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected
+            return (
+              <div className="movement-list-header">
+                <label className="movement-select-all">
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    ref={el => {
+                      if (el) el.indeterminate = someVisibleSelected
+                    }}
+                    onChange={() => {
+                      setConfirmingBulkDelete(false)
+                      setSelectedIds(current => {
+                        const next = new Set(current)
+                        if (allVisibleSelected) {
+                          for (const item of visibleItems) next.delete(item.id)
+                        } else {
+                          for (const item of visibleItems) next.add(item.id)
+                        }
+                        return next
+                      })
+                    }}
+                  />
+                  <span>Seleziona tutti i visibili ({visibleItems.length})</span>
+                </label>
+              </div>
+            )
+          } : undefined}
+          renderItem={m => {
+            const text = `${m.date} · ${m.label} · ${accountName(m.account)} · ${formatCents(m.cents)}`
+            if (!isSpese) return text
+            const checked = effectiveSelectedIds.has(m.id)
+            return (
+              <label className={checked ? 'movement-row selected' : 'movement-row'}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => {
+                    setConfirmingBulkDelete(false)
+                    setSelectedIds(current => {
+                      const next = new Set(current)
+                      if (next.has(m.id)) next.delete(m.id)
+                      else next.add(m.id)
+                      return next
+                    })
+                  }}
+                  aria-label={`Seleziona ${m.label} del ${m.date}`}
+                />
+                <span>{text}</span>
+              </label>
+            )
+          }}
         />
       </article>}
       {page === 'Condivisi' && <>
@@ -563,10 +859,13 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       {page !== 'Profilo' && <LocalCopilot key={page} context={() => buildPrivateLedgerCopilotContext({
         page,
         ledger,
-        from,
-        through,
+        from: filters.from,
+        through: filters.through,
+        filters,
         periodCount: period.length,
+        periodIncome,
         periodExpenses,
+        periodNet,
         sortedPeriod,
         accountName,
         balance,
