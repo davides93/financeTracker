@@ -5,6 +5,7 @@ import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
+import { formatItalianDate, formatItalianDateTime } from './formatDate'
 import { encryptedBackup } from './ledgerVault'
 import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
@@ -18,12 +19,6 @@ import './PrivateLedger.css'
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 const money = formatCents
 const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
-const formatTimestamp = (iso: string) => {
-  const date = new Date(iso)
-  return Number.isFinite(+date)
-    ? new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short' }).format(date)
-    : iso
-}
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
   if (accounts.length === 0) return ''
@@ -359,7 +354,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
               <div className="batch-meta">
                 <strong>{batch.fileName}</strong>
                 <span>
-                  {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
+                  {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
                 </span>
               </div>
               <button
@@ -493,7 +488,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           items={sortedPeriod}
           resetKey={`${page}|${from}|${through}`}
           getKey={m => m.id}
-          renderItem={m => <>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
+          renderItem={m => <>{formatItalianDate(m.date)} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
         />
       </article>}
       {page === 'Condivisi' && <>

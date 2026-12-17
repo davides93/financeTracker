@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { formatItalianDate } from './formatDate'
 import {
   applySavedColumnMapping,
   detectDateFormat,
@@ -261,7 +262,7 @@ export function CsvImportWizard({
     const q = searchQuery.trim().toLowerCase()
     if (!q) return preview.movements
     return preview.movements.filter(
-      m => m.label.toLowerCase().includes(q) || m.date.includes(q),
+      m => m.label.toLowerCase().includes(q) || m.date.includes(q) || formatItalianDate(m.date).includes(q),
     )
   }, [preview, searchQuery])
 
@@ -595,7 +596,7 @@ export function CsvImportWizard({
           <p className="csv-helper">
             Conto di destinazione: <strong>{selectedAccountName}</strong>
             {preview.dateRange && (
-              <> · Periodo dal <strong>{preview.dateRange.from}</strong> al <strong>{preview.dateRange.to}</strong></>
+              <> · Periodo dal <strong>{formatItalianDate(preview.dateRange.from)}</strong> al <strong>{formatItalianDate(preview.dateRange.to)}</strong></>
             )}
             {' · '}File: <strong>{fileName}</strong>
           </p>
@@ -707,7 +708,7 @@ export function CsvImportWizard({
                   <tbody>
                     {paginatedMovements.map(m => (
                       <tr key={m.id}>
-                        <td>{m.date}</td>
+                        <td>{formatItalianDate(m.date)}</td>
                         <td>{m.label}</td>
                         <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
                         <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>

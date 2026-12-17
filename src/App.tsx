@@ -152,7 +152,7 @@ function App() {
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
             const ledger = { ...vault.ledger, portfolio: report }
             await vault.save(ledger, vault.ledger)
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
@@ -167,7 +167,7 @@ function App() {
             await vault.save(ledger, vault.ledger)
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
-        </>
+        </div>
         : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
     </section>
   </main>
