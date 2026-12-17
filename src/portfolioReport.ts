@@ -1,9 +1,18 @@
 import { isValidIsoDate } from './formatters.ts'
 
-type Account = { initial_eur: number; as_of: string; monthly_eur?: number; weekly_eur?: number }
-type Point = { total_eur: number; date: string; capital_without_returns_eur: number }
-type Scenario = { final: Point; path: Point[]; rates: Record<string, number> }
-type DirectaHistory = { valuations: number; from: string; through: string; movements: { date: string; description: string; amount: number }[] }
+export type Account = {
+  initial_eur: number
+  as_of: string
+  monthly_eur?: number
+  weekly_eur?: number
+  label?: string
+  cost_basis_eur?: number
+  unrealized_gain_eur?: number
+  return_pct?: number
+}
+export type Point = { total_eur: number; date: string; capital_without_returns_eur: number }
+export type Scenario = { final: Point; path: Point[]; rates: Record<string, number> }
+export type DirectaHistory = { valuations: number; from: string; through: string; movements: { date: string; description: string; amount: number }[] }
 export type Report = { config: { accounts: Record<string, Account> }; results: Record<string, Scenario>; audit: { snapshot_cash_difference_eur: number | null }; directa_history?: DirectaHistory }
 
 function record(value: unknown): Record<string, unknown> {
@@ -37,10 +46,28 @@ export function parsePortfolioReport(text: string): Report {
   if (config.currency !== 'EUR') throw new Error('Il rapporto deve essere in euro.')
   const accounts = Object.fromEntries(entries(config.accounts, 25).map(([key, raw]) => {
     const a = record(raw)
+    let label: string | undefined
+    if (a.label !== undefined) {
+      if (typeof a.label !== 'string' || !a.label.trim() || a.label.length > 80) {
+        throw new Error('Nome del conto non valido.')
+      }
+      label = a.label.trim()
+    }
+    let cost_basis_eur: number | undefined
+    if (a.cost_basis_eur !== undefined) {
+      cost_basis_eur = number(a.cost_basis_eur)
+      if (cost_basis_eur < 0) throw new Error('Costo di carico non valido.')
+    }
+    const unrealized_gain_eur = a.unrealized_gain_eur === undefined ? undefined : number(a.unrealized_gain_eur)
+    const return_pct = a.return_pct === undefined || a.return_pct === null ? undefined : number(a.return_pct)
     return [key, {
       initial_eur: number(a.initial_eur), as_of: date(a.as_of),
       monthly_eur: a.monthly_eur === undefined ? undefined : number(a.monthly_eur),
       weekly_eur: a.weekly_eur === undefined ? undefined : number(a.weekly_eur),
+      ...(label !== undefined ? { label } : {}),
+      ...(cost_basis_eur !== undefined ? { cost_basis_eur } : {}),
+      ...(unrealized_gain_eur !== undefined ? { unrealized_gain_eur } : {}),
+      ...(return_pct !== undefined ? { return_pct } : {}),
     }]
   }))
   const results = Object.fromEntries(entries(input.results, 25).map(([key, raw]) => {

@@ -2,6 +2,7 @@ import { clearStorage, readStorage, writeStorage } from './vaultStorage.ts'
 import type { SavedValuation } from './RevolutValuation'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
+import type { ManualPortfolioAccount } from './manualPortfolio'
 export type CsvDelimiter = ',' | ';' | '\t'
 export type CsvDateFormat = 'YYYY-MM-DD' | 'DD/MM/YYYY' | 'MM/DD/YYYY'
 export type CsvNumberFormat = '1.234,56' | '1,234.56'
@@ -43,6 +44,7 @@ export type Ledger = {
   movements: Movement[]
   spaces: Space[]
   portfolio?: Report
+  manualPortfolio?: ManualPortfolioAccount[]
   revolutInvestments?: RevolutSnapshot
   revolutValuation?: SavedValuation
   importMappings?: Record<string, SavedImportProfile>

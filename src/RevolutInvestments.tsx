@@ -10,7 +10,7 @@ export type RevolutSnapshot = {
   last_transaction: string
   transaction_count: number
   realized_pnl_lots: number
-  positions: { broker_ticker: string; quantity: string; currency: string; open: boolean }[]
+  positions: { broker_ticker: string; quantity: string; currency: string; open: boolean; cost_basis_eur?: number }[]
   cash: Record<string, string>
   warnings: { kind: string }[]
   movements: { date: string; type: string; ticker: string; amount: string; currency: string }[]

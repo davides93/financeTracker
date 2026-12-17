@@ -152,11 +152,22 @@ function App() {
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-            const ledger = { ...vault.ledger, portfolio: report }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />
+        ? <><Portfolio
+            showForecast={activeNav === 'Previsioni'}
+            report={vault.ledger.portfolio}
+            manualAccounts={vault.ledger.manualPortfolio ?? []}
+            onNavigate={setActiveNav}
+            save={async report => {
+              const ledger = { ...vault.ledger, portfolio: report }
+              await vault.save(ledger, vault.ledger)
+              setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+            }}
+            saveManualPortfolio={async (manualPortfolio, portfolio) => {
+              const ledger = { ...vault.ledger, manualPortfolio, portfolio }
+              await vault.save(ledger, vault.ledger)
+              setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+            }}
+          />
           {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
             const ledger = { ...vault.ledger, revolutInvestments }
             await vault.save(ledger, vault.ledger)
