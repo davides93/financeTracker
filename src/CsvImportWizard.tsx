@@ -12,7 +12,7 @@ import {
   parseCsvRows,
   prepareHistoryWithOptions,
 } from './historyImport'
-import type { CsvColumnIndices, CsvImportResult, RawCsvRow } from './historyImport'
+import type { CsvColumnIndices, CsvImportResult, CsvRowError, RawCsvRow } from './historyImport'
 import type {
   Account,
   CsvDateFormat,
@@ -21,6 +21,7 @@ import type {
   Movement,
   SavedImportProfile,
 } from './ledgerVault'
+import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
 
 const MAX_CSV_BYTES = 5_000_000
 const PAGE_SIZE = 20
@@ -60,6 +61,79 @@ type Props = {
   }) => Promise<void>
 }
 
+export function CsvDiagnostics({
+  errors,
+  resetKey,
+  open,
+  onToggle,
+}: {
+  errors: readonly CsvRowError[]
+  resetKey: unknown
+  open: boolean
+  onToggle: (open: boolean) => void
+}) {
+  const { visibleCount, showMore } = useIncrementalPagination(resetKey, DEFAULT_PAGE_SIZE)
+  const page = open ? paginateItems(errors, visibleCount) : null
+
+  return (
+    <details
+      className="csv-diagnostics"
+      open={open}
+      onToggle={e => onToggle(e.currentTarget.open)}
+    >
+      <summary>
+        Mostra diagnostica righe saltate ({errors.length})
+      </summary>
+      {open && page && (
+        <div className="csv-preview-list">
+          <p className="csv-helper">
+            Mostrate {page.shown} di {page.total} righe con errori
+          </p>
+          <div className="csv-table-scroll">
+            <table className="csv-table">
+              <thead>
+                <tr>
+                  <th>Riga</th>
+                  <th>Colonna</th>
+                  <th>Tipo</th>
+                  <th>Valore</th>
+                  <th>Motivo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.items.map((err, i) => (
+                  <tr key={`${err.rowNumber}-${err.column}-${i}`}>
+                    <td>Riga {err.rowNumber}</td>
+                    <td><strong>{err.column}</strong></td>
+                    <td>
+                      <span className={err.kind === 'non_eur' ? 'csv-badge-warn' : 'csv-badge-err'}>
+                        {err.kind === 'non_eur' ? 'Non EUR' : 'Non valida'}
+                      </span>
+                    </td>
+                    <td><code>{err.rawValue || '—'}</code></td>
+                    <td>{err.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {page.hasMore && (
+            <div className="csv-pagination">
+              <button
+                type="button"
+                className="quiet-button"
+                onClick={() => showMore(page.total)}
+              >
+                Mostra altri
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </details>
+  )
+}
+
 export function CsvImportWizard({
   accounts,
   existingMovements,
@@ -84,6 +158,7 @@ export function CsvImportWizard({
   const [wizardError, setWizardError] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState<CsvImportResult>()
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
 
@@ -124,6 +199,7 @@ export function CsvImportWizard({
   async function handleFileChange(file: File | undefined) {
     setWizardError('')
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     if (!file) return
     if (!file.size || file.size > MAX_CSV_BYTES) {
       setWizardError('Seleziona un file CSV non vuoto fino a 5 MB.')
@@ -159,6 +235,7 @@ export function CsvImportWizard({
   function handleAccountChange(nextAccountId: string) {
     setAccount(nextAccountId)
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     setWizardError('')
     if (!rawText) return
     try {
@@ -186,6 +263,7 @@ export function CsvImportWizard({
     setDelimiter(nextDelimiter)
     setWizardError('')
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     if (!rawText) return
     try {
       const rows = parseCsvRows(rawText, nextDelimiter)
@@ -200,6 +278,7 @@ export function CsvImportWizard({
   function handleHeaderRowChange(nextHeaderRow: number) {
     setWizardError('')
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     initializeFromRows(rawRows, nextHeaderRow, savedMappings?.[selectedAccountId])
   }
 
@@ -233,6 +312,7 @@ export function CsvImportWizard({
         rawRows,
       })
       setPreview(result)
+      setDiagnosticsOpen(false)
       setSearchQuery('')
       setPage(1)
       setStep(3)
@@ -251,6 +331,7 @@ export function CsvImportWizard({
     setHeaderRow(0)
     setColumns(EMPTY_INDICES)
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     setWizardError('')
     setAppliedSavedProfile(false)
     setSearchQuery('')
@@ -646,39 +727,12 @@ export function CsvImportWizard({
                   Importazione bloccata: correggi la mappatura/formati oppure attiva l’opzione per saltare le righe non-EUR e non valide.
                 </p>
               )}
-              <details className="csv-diagnostics">
-                <summary>
-                  Mostra diagnostica righe saltate ({preview.errors.length})
-                </summary>
-                <div className="csv-table-scroll">
-                  <table className="csv-table">
-                    <thead>
-                      <tr>
-                        <th>Riga</th>
-                        <th>Colonna</th>
-                        <th>Tipo</th>
-                        <th>Valore</th>
-                        <th>Motivo</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.errors.map((err, i) => (
-                        <tr key={`${err.rowNumber}-${err.column}-${i}`}>
-                          <td>Riga {err.rowNumber}</td>
-                          <td><strong>{err.column}</strong></td>
-                          <td>
-                            <span className={err.kind === 'non_eur' ? 'csv-badge-warn' : 'csv-badge-err'}>
-                              {err.kind === 'non_eur' ? 'Non EUR' : 'Non valida'}
-                            </span>
-                          </td>
-                          <td><code>{err.rawValue || '—'}</code></td>
-                          <td>{err.reason}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
+              <CsvDiagnostics
+                errors={preview.errors}
+                resetKey={preview}
+                open={diagnosticsOpen}
+                onToggle={setDiagnosticsOpen}
+              />
             </div>
           )}
 
