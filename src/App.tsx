@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
+import { formatDocumentTitle } from './documentTitle'
 import { VaultGate } from './VaultGate'
 import type { unlockVault } from './ledgerVault'
 
@@ -34,6 +35,7 @@ function App() {
   const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
   const locked = !vault
+  const isVaultUnlocked = !locked
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(MOBILE_QUERY).matches
@@ -42,6 +44,10 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    document.title = formatDocumentTitle(activeNav, isVaultUnlocked)
+  }, [activeNav, isVaultUnlocked])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
