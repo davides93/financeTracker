@@ -204,7 +204,10 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
-  const netWorth = ledger ? computeNetWorth(ledger) : undefined
+  const netWorth = useMemo(
+    () => (ledger ? computeNetWorth(ledger, accountMovementTotals) : undefined),
+    [ledger, accountMovementTotals],
+  )
   async function run(action: () => Promise<void>) {
     if (locked.current) return
     locked.current = true
