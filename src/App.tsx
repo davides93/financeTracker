@@ -6,6 +6,8 @@ import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
 import type { unlockVault } from './ledgerVault'
+import { probeLocalCopilotAvailability } from './localCopilotModel'
+import { nativeStorage } from './vaultStorage'
 
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
 
@@ -40,8 +42,19 @@ function App() {
       : false
   )
   const [menuOpen, setMenuOpen] = useState(false)
+  const [copilotAvailable, setCopilotAvailable] = useState(false)
+  const [copilotOpen, setCopilotOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (nativeStorage) return
+    let active = true
+    void probeLocalCopilotAvailability({ nativeStorage }).then(available => {
+      if (active) setCopilotAvailable(available)
+    })
+    return () => { active = false }
+  }, [])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -69,6 +82,7 @@ function App() {
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
     setActiveNav(target)
+    if (target === 'Profilo') setCopilotOpen(false)
     if (isMobile) {
       setMenuOpen(false)
       if (moveFocusToWorkspace) {
@@ -152,11 +166,20 @@ function App() {
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-            const ledger = { ...vault.ledger, portfolio: report }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />
+        ? <><Portfolio
+            showForecast={activeNav === 'Previsioni'}
+            report={vault.ledger.portfolio}
+            onNavigate={setActiveNav}
+            copilotAvailable={copilotAvailable}
+            copilotOpen={copilotOpen}
+            onToggleCopilot={() => setCopilotOpen(open => !open)}
+            onCloseCopilot={() => setCopilotOpen(false)}
+            save={async report => {
+              const ledger = { ...vault.ledger, portfolio: report }
+              await vault.save(ledger, vault.ledger)
+              setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+            }}
+          />
           {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
             const ledger = { ...vault.ledger, revolutInvestments }
             await vault.save(ledger, vault.ledger)
@@ -168,7 +191,20 @@ function App() {
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
         </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+        : <PrivateLedger
+            page={activeNav}
+            vault={vault}
+            onUnlock={setVault}
+            onLock={() => {
+              setCopilotOpen(false)
+              setVault(undefined)
+            }}
+            onNavigate={setActiveNav}
+            copilotAvailable={copilotAvailable}
+            copilotOpen={copilotOpen}
+            onToggleCopilot={() => setCopilotOpen(open => !open)}
+            onCloseCopilot={() => setCopilotOpen(false)}
+          />}
     </section>
   </main>
 }

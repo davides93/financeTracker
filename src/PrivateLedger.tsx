@@ -1,7 +1,8 @@
 import { nativeStorage } from './vaultStorage'
 import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import { CsvImportWizard } from './CsvImportWizard'
-import { LocalCopilot } from './LocalCopilot'
+import { LocalCopilotDrawer, LocalCopilotTrigger } from './LocalCopilot'
+import { formatLedgerCopilotScope } from './localCopilotModel'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
@@ -154,11 +155,30 @@ function SpaceExpenseForm({
   )
 }
 
-export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
-  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+export function PrivateLedger({
+  page,
+  vault,
+  onUnlock,
+  onLock,
+  onNavigate,
+  copilotAvailable = false,
+  copilotOpen = false,
+  onToggleCopilot,
+  onCloseCopilot,
+}: {
+  page: string
+  vault: Vault
+  onUnlock: (vault: Vault) => void
+  onLock: () => void
+  onNavigate?: (page: string) => void
+  copilotAvailable?: boolean
+  copilotOpen?: boolean
+  onToggleCopilot?: () => void
+  onCloseCopilot?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
+  const copilotTriggerRef = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
@@ -206,8 +226,25 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       setNotice('Salvato nell’archivio privato.')
     })
   }
+  const showCopilot = copilotAvailable && page !== 'Profilo'
+  function handleCloseCopilot() {
+    onCloseCopilot?.()
+    copilotTriggerRef.current?.focus()
+  }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
+    <header className="topbar">
+      <div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div>
+      <div className="topbar-actions">
+        {showCopilot && onToggleCopilot && (
+          <LocalCopilotTrigger
+            open={copilotOpen}
+            onToggle={onToggleCopilot}
+            buttonRef={copilotTriggerRef}
+          />
+        )}
+        <button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>
+      </div>
+    </header>
     {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
@@ -560,19 +597,31 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           </article>
         })}
       </>}
-      {page !== 'Profilo' && <LocalCopilot key={page} context={() => buildPrivateLedgerCopilotContext({
-        page,
-        ledger,
-        from,
-        through,
-        periodCount: period.length,
-        periodExpenses,
-        sortedPeriod,
-        accountName,
-        balance,
-        money,
-        netWorth,
-      })} />}
+      {showCopilot && copilotOpen && (
+        <LocalCopilotDrawer
+          key={page}
+          onClose={handleCloseCopilot}
+          scopeLabel={formatLedgerCopilotScope({
+            page,
+            totalMovements: sortedPeriod.length,
+            accountCount: ledger.accounts.length,
+            spaceCount: ledger.spaces.length,
+          })}
+          context={() => buildPrivateLedgerCopilotContext({
+            page,
+            ledger,
+            from,
+            through,
+            periodCount: period.length,
+            periodExpenses,
+            sortedPeriod,
+            accountName,
+            balance,
+            money,
+            netWorth,
+          })}
+        />
+      )}
       {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
         <button className="quiet-button" disabled={busy} onClick={() => {

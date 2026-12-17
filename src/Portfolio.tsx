@@ -1,5 +1,6 @@
 import { nativeStorage } from './vaultStorage'
-import { LocalCopilot } from './LocalCopilot'
+import { LocalCopilotDrawer, LocalCopilotTrigger } from './LocalCopilot'
+import { formatPortfolioCopilotScope } from './localCopilotModel'
 import { PaginatedList } from './PaginatedList'
 import { useRef, useState } from 'react'
 import { formatEur } from './formatters'
@@ -16,13 +17,30 @@ const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut',
 const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
 const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
 
-export function Portfolio({ showForecast, report, save, onNavigate }: {
-  showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
+export function Portfolio({
+  showForecast,
+  report,
+  save,
+  onNavigate,
+  copilotAvailable = false,
+  copilotOpen = false,
+  onToggleCopilot,
+  onCloseCopilot,
+}: {
+  showForecast: boolean
+  report?: Report
+  save: (report: Report) => Promise<void>
+  onNavigate?: (page: string) => void
+  copilotAvailable?: boolean
+  copilotOpen?: boolean
+  onToggleCopilot?: () => void
+  onCloseCopilot?: () => void
 }) {
   const [preview, setPreview] = useState<Report>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
+  const copilotTriggerRef = useRef<HTMLButtonElement>(null)
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
@@ -57,8 +75,24 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
     `${16 + i * 568 / Math.max(1, path.length - 1)},${186 - p[key] * 166 / max}`
   ).join(' ')
 
+  function handleCloseCopilot() {
+    onCloseCopilot?.()
+    copilotTriggerRef.current?.focus()
+  }
+
   return <div className="investment">
-    <header className="topbar"><div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div></header>
+    <header className="topbar">
+      <div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div>
+      {copilotAvailable && onToggleCopilot && (
+        <div className="topbar-actions">
+          <LocalCopilotTrigger
+            open={copilotOpen}
+            onToggle={onToggleCopilot}
+            buttonRef={copilotTriggerRef}
+          />
+        </div>
+      )}
+    </header>
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
       <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. L’importazione sostituisce il rapporto precedente nell’archivio.</p>
@@ -226,12 +260,27 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         <p>Linea tratteggiata · Capitale iniziale e versamenti senza rendimento ({formatEur(scenario.final.capital_without_returns_eur)})</p>
         <p>Scenari deterministici prima delle imposte personali. Il modello AI rimane in sperimentazione.</p>
       </article>}
-      <LocalCopilot key={showForecast ? 'forecast' : 'portfolio'} context={JSON.stringify({
-        ...(!showForecast && { conti: accounts, totale: initial }),
-        scenario: scenarioKey,
-        ipotesi: scenario?.rates,
-        risultatoIpotetico: scenario?.final,
-      })} />
     </>}
+    {copilotAvailable && copilotOpen && (
+      <LocalCopilotDrawer
+        key={showForecast ? 'forecast' : 'portfolio'}
+        onClose={handleCloseCopilot}
+        scopeLabel={formatPortfolioCopilotScope({
+          showForecast,
+          accountCount: accounts.length,
+          scenarioLabel: scenarioKey ? (labels[scenarioKey] ?? scenarioKey) : undefined,
+          hasReport: Boolean(report),
+        })}
+        context={() => JSON.stringify(report ? {
+          ...(!showForecast && { conti: accounts, totale: initial }),
+          scenario: scenarioKey,
+          ipotesi: scenario?.rates,
+          risultatoIpotetico: scenario?.final,
+        } : {
+          schermata: showForecast ? 'Previsioni' : 'Portafoglio',
+          rapportoPresente: false,
+        })}
+      />
+    )}
   </div>
 }
