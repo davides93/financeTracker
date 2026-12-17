@@ -1,5 +1,6 @@
 import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
+import { LiveStatus } from './LiveStatus'
 import { PaginatedList } from './PaginatedList'
 import { useRef, useState } from 'react'
 import { formatEur } from './formatters'
@@ -20,30 +21,53 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
   showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
 }) {
   const [preview, setPreview] = useState<Report>()
-  const [error, setError] = useState('')
+  const [error, setError] = useState({ text: '', seq: 0 })
+  const [notice, setNotice] = useState({ text: '', seq: 0 })
+  const [previewStatus, setPreviewStatus] = useState({ text: '', seq: 0 })
   const [busy, setBusy] = useState(false)
   const saving = useRef(false)
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
+  const showError = (text: string) => setError(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
+  const showNotice = (text: string) => setNotice(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
+  const showPreviewStatus = (text: string) => setPreviewStatus(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   if (prevShowForecast !== showForecast) {
     setPrevShowForecast(showForecast)
-    setError('')
+    setError(prev => ({ text: '', seq: prev.seq }))
+    setNotice(prev => ({ text: '', seq: prev.seq }))
+    setPreviewStatus(prev => ({ text: '', seq: prev.seq }))
     setDirectaOpen(false)
   }
   const reportErrors = useFieldErrors()
   const directaErrors = useFieldErrors()
-  async function importReport(read: () => Promise<string>, previewOnly = false) {
+  async function importReport(
+    read: () => Promise<string>,
+    previewOnly = false,
+    successMessage = 'Rapporto investimenti salvato nell’archivio privato.',
+  ) {
     if (saving.current) return
     saving.current = true
     setBusy(true)
-    setError('')
+    showError('')
+    showNotice('')
     try {
       const next = parsePortfolioReport(await read())
-      if (previewOnly) setPreview(next)
-      else { await save(next); setPreview(undefined) }
+      if (previewOnly) {
+        setPreview(next)
+        if (next.directa_history) {
+          showPreviewStatus(
+            `Anteprima Directa pronta: ${formatEur(next.config.accounts.directa.initial_eur)} al ${date(next.directa_history.through)}, ${next.directa_history.valuations} valorizzazioni, ${next.directa_history.movements.length} movimenti.`,
+          )
+        }
+      } else {
+        await save(next)
+        setPreview(undefined)
+        showPreviewStatus('')
+        showNotice(successMessage)
+      }
     }
-    catch (err) { setError(err instanceof Error ? err.message : 'Importazione non riuscita.') }
+    catch (err) { showError(err instanceof Error ? err.message : 'Importazione non riuscita.') }
     finally { saving.current = false; setBusy(false) }
   }
   const accounts = Object.entries(report?.config.accounts ?? {})
@@ -66,12 +90,12 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('report')
         if (!(file instanceof File) || !file.size) {
-          setError('')
+          showError('')
           reportErrors.setFieldError('report', 'Seleziona un file JSON.')
           return
         }
         if (file.size > 3_000_000) {
-          setError('')
+          showError('')
           reportErrors.setFieldError('report', 'Seleziona un rapporto JSON fino a 3 MB.')
           return
         }
@@ -79,7 +103,8 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         if (saving.current) return
         saving.current = true
         setBusy(true)
-        setError('')
+        showError('')
+        showNotice('')
         void (async () => {
           let next: Report
           try {
@@ -93,9 +118,11 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           try {
             await save(next)
             setPreview(undefined)
+            showPreviewStatus('')
             reportErrors.clearAll()
+            showNotice('Rapporto investimenti salvato nell’archivio privato.')
           } catch (err) {
-            setError(err instanceof Error ? err.message : 'Importazione non riuscita.')
+            showError(err instanceof Error ? err.message : 'Importazione non riuscita.')
           } finally {
             saving.current = false
             setBusy(false)
@@ -137,13 +164,14 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('directa')
         setPreview(undefined)
+        showPreviewStatus('')
         if (!(file instanceof File) || !file.size) {
-          setError('')
+          showError('')
           directaErrors.setFieldError('directa', 'Seleziona un file CSV Directa.')
           return
         }
         if (file.size > 2_000_000) {
-          setError('')
+          showError('')
           directaErrors.setFieldError('directa', 'Seleziona un CSV fino a 2 MB.')
           return
         }
@@ -183,12 +211,18 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         <p>Anteprima · Directa {formatEur(preview.config.accounts.directa.initial_eur)} al {date(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
         <button className="connect" disabled={busy} onClick={() => {
           const payload = { ...preview, config: { ...preview.config, currency: 'EUR' } }
-          void importReport(async () => JSON.stringify(payload))
+          void importReport(
+            async () => JSON.stringify(payload),
+            false,
+            'Aggiornamento Directa confermato e salvato nell’archivio privato.',
+          )
         }}>Conferma aggiornamento Directa</button>
-        <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
+        <button className="quiet-button" disabled={busy} onClick={() => { setPreview(undefined); showPreviewStatus('') }}>Scarta anteprima</button>
       </div>}
     </article>}
-    {error && <p role="alert" className="operational-alert">{error}</p>}
+    <LiveStatus politeness="assertive" message={error.text} announcementKey={error.seq} className="operational-alert" />
+    <LiveStatus politeness="polite" message={notice.text} announcementKey={notice.seq} />
+    <LiveStatus politeness="polite" visuallyHidden message={previewStatus.text} announcementKey={previewStatus.seq} />
     {!report && <p>Nessun rapporto nell’archivio. Caricalo da Portafoglio.</p>}
     {report && <>
       {!showForecast && <>
