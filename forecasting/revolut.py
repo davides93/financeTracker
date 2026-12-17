@@ -10,8 +10,6 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-ZERO = Decimal(0)
-
 
 def amount(text, currency):
     code, value = text.strip().split()
