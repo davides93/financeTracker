@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from '../src/netWorth.ts'
+import { formatIsoDateIt } from '../src/formatters.ts'
+import { computeNetWorth, spaceNetBalanceCents } from '../src/netWorth.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 import type { Report } from '../src/portfolioReport.ts'
 
