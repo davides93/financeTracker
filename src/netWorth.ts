@@ -1,4 +1,5 @@
 import type { Ledger, Space } from './ledgerVault'
+import { formatItalianDate } from './formatDate.ts'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -32,7 +33,7 @@ export type NetWorthSummary = {
 }
 
 export function formatIsoDateIt(iso: string): string {
-  return iso.split('-').reverse().join('/')
+  return formatItalianDate(iso)
 }
 
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {

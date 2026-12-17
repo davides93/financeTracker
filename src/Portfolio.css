@@ -3,9 +3,6 @@
 .investment-panel { padding: 22px; min-width: 0; overflow-wrap: anywhere; }
 .investment-panel h2 { margin: 0 0 8px; }
 .investment-panel p { margin: 8px 0 0; }
-.investment-panel form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
-.investment-panel form label { display: grid; gap: 5px; min-width: 0; max-width: 100%; }
-.investment-panel form input, .investment-panel form select { max-width: 100%; min-width: 0; }
 .investment-panel button { overflow-wrap: normal; }
 .investment-panel form .connect { flex: 0 1 auto; }
 .investment-total { display: block; font-size: clamp(24px, 4vw, 36px); font-variant-numeric: tabular-nums; }
@@ -14,4 +11,3 @@
 .investment-panel select { font: inherit; padding: 6px; }
 .inline-nav-link { border: 0; padding: 0; background: transparent; color: var(--green); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .inline-nav-link:hover { opacity: 0.8; }
-.investment-panel form { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; margin: 16px 0; }
