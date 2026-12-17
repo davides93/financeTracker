@@ -154,8 +154,8 @@ function SpaceExpenseForm({
   )
 }
 
-export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
-  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate, onNotify }: {
+  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void; onNotify?: (message: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
@@ -196,6 +196,10 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     try { await action() } catch (err) { setError(err instanceof Error ? err.message : 'Operazione non riuscita') }
     finally { locked.current = false; setBusy(false) }
   }
+  function notify(message: string) {
+    if (onNotify) onNotify(message)
+    else setNotice(message)
+  }
   function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
     void run(async () => {
       const next = update(vault.ledger)
@@ -203,11 +207,23 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       onUnlock({ ...vault, ledger: next })
       form.reset()
       onSuccess?.()
-      setNotice('Salvato nell’archivio privato.')
+      notify('Salvato nell’archivio privato.')
     })
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
+    <header className="topbar">
+      <div>
+        <h1>{page}</h1>
+        <p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
+      </div>
+      <button type="button" className="quiet-button lock-archive-button" disabled={busy} onClick={handleLock}>
+        <svg aria-hidden="true" className="button-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4" y="10" width="16" height="11" rx="2" />
+          <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2" />
+        </svg>
+        <span>Blocca archivio</span>
+      </button>
+    </header>
     {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
@@ -270,7 +286,23 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       </section>}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{formatCents(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
-        {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
+        {ledger.accounts.length === 0 && (
+          <article className="panel investment-panel empty-state-panel">
+            <h2>Nessun conto registrato</h2>
+            <p>
+              {page === 'Panoramica'
+                ? 'Aggiungi almeno un conto bancario o una carta per monitorare saldi e movimenti nella panoramica.'
+                : 'Compila il modulo qui sotto per aggiungere il tuo primo conto bancario o carta.'}
+            </p>
+            {page === 'Panoramica' && onNavigate && (
+              <div className="empty-state-actions">
+                <button type="button" className="connect" onClick={() => onNavigate('Conti')}>
+                  Aggiungi un conto
+                </button>
+              </div>
+            )}
+          </article>
+        )}
       </div>}
       {page === 'Conti' && <article className="panel investment-panel"><h2>Aggiungi conto o carta</h2><form noValidate onSubmit={event => {
         event.preventDefault()
@@ -347,7 +379,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           const next = applyImportBatch(vault.ledger, params)
           await vault.save(next, vault.ledger)
           onUnlock({ ...vault, ledger: next })
-          setNotice(`Importati ${params.movements.length} movimenti da ${params.fileName} nell’archivio privato.`)
+          notify(`Importati ${params.movements.length} movimenti da ${params.fileName} nell’archivio privato.`)
         })}
       />}
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
@@ -371,7 +403,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
                   const next = rollbackImportBatch(vault.ledger, batch.id)
                   await vault.save(next, vault.ledger)
                   onUnlock({ ...vault, ledger: next })
-                  setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
+                  notify(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
                 })}
               >
                 Annulla importazione
@@ -488,7 +520,38 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             <button className="connect" disabled={busy}>Registra movimento</button>
           </div>
         </form>}
-        {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
+        {page === 'Spese' && ledger.accounts.length === 0 ? (
+          <div className="empty-state-block">
+            <h3>Nessun conto disponibile</h3>
+            <p>Per registrare spese, entrate o trasferimenti devi prima aggiungere almeno un conto.</p>
+            {onNavigate && (
+              <div className="empty-state-actions">
+                <button type="button" className="connect" onClick={() => onNavigate('Conti')}>
+                  Aggiungi un conto
+                </button>
+              </div>
+            )}
+          </div>
+        ) : ledger.movements.length === 0 && (
+          page === 'Panoramica' && ledger.accounts.length > 0 ? (
+            <div className="empty-state-block">
+              <p>Nessun movimento registrato per i tuoi conti.</p>
+              {onNavigate && (
+                <div className="empty-state-actions">
+                  <button type="button" className="quiet-button" onClick={() => onNavigate('Spese')}>
+                    Vai a Spese
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="empty-state-muted">
+              {page === 'Spese'
+                ? 'Nessun movimento registrato. Usa il modulo qui sopra per registrare il primo movimento.'
+                : 'Nessun movimento registrato. Aggiungi prima un conto per iniziare a tracciare le spese.'}
+            </p>
+          )
+        )}
         <PaginatedList
           items={sortedPeriod}
           resetKey={`${page}|${from}|${through}`}
@@ -575,7 +638,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       })} />}
       {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
-        <button className="quiet-button" disabled={busy} onClick={() => {
+        <button type="button" className="quiet-button" disabled={busy} onClick={() => {
           const backup = encryptedBackup()
           if (!backup) return
           const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }))
@@ -584,6 +647,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           link.download = 'finance-tracker-cifrato.json'
           link.click()
           setTimeout(() => URL.revokeObjectURL(url), 1000)
+          notify('Copia cifrata esportata (finance-tracker-cifrato.json).')
         }}>Esporta copia cifrata</button></article>}
   </div>
 }

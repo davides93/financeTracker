@@ -11,3 +11,21 @@
 .profile:disabled{cursor:default;opacity:.85}
 .profile:disabled:hover{background:transparent}
 @media(max-width:760px){.sidebar-footer,.nav-lock{display:none}}
+.lock-archive-button{display:inline-flex;align-items:center;gap:7px;padding:9px 13px;border-radius:8px;border:1px solid #d6d9d4;background:rgba(255,255,255,.78);color:#2d3631;font-size:12px;font-weight:600;white-space:nowrap;flex-shrink:0;transition:background .15s ease,border-color .15s ease}
+.lock-archive-button:hover:not(:disabled){background:#ffffff;border-color:#bfc4be}
+.lock-archive-button:disabled{opacity:.55;cursor:not-allowed}
+.lock-archive-button .button-icon{color:#5a655f;flex:none}
+.status-toast{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 15px;margin:0 0 20px;border-radius:9px;background:#eef7f1;border:1px solid #b7dec5;color:#1f5133;font-size:13.5px;font-weight:500;line-height:1.4}
+.status-toast-content{display:flex;align-items:center;gap:10px;min-width:0}
+.status-toast-icon{color:#237a46;flex:none}
+.status-toast-close{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:#3f7253;cursor:pointer;flex:none;transition:background .15s ease,color .15s ease}
+.status-toast-close:hover{background:#dcefe3;color:#1f5133}
+.empty-state-panel,.empty-state-block{display:grid;gap:10px;align-content:start}
+.empty-state-block{margin-top:16px;padding:16px;border-radius:9px;border:1px dashed #d6d9d4;background:#fafaf7}
+.empty-state-block h3{margin:0;font-size:15px;font-weight:600;color:var(--ink)}
+.empty-state-panel p,.empty-state-block p{margin:0;font-size:13.5px;line-height:1.5;color:#55605a}
+.empty-state-muted{color:#55605a;font-size:13.5px}
+.empty-state-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:4px}
+.empty-state-actions .connect{height:40px;padding:0 16px}
+@media(max-width:760px){.topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px}.status-toast{margin-bottom:16px;font-size:13px}}
+

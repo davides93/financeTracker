@@ -21,8 +21,8 @@ const revolutFieldLabels: Record<string, string> = {
   pnl: 'Profitti e perdite CSV',
 }
 
-export function RevolutInvestments({ snapshot, save }: {
-  snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>
+export function RevolutInvestments({ snapshot, save, onNotify }: {
+  snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>; onNotify?: (message: string) => void
 }) {
   const [preview, setPreview] = useState<RevolutSnapshot>()
   const [busy, setBusy] = useState(false)
@@ -135,8 +135,12 @@ export function RevolutInvestments({ snapshot, save }: {
       <p>Questo import salva lo storico Trading separatamente. Per aggiornare il rapporto e gli scenari usa “Valorizza le posizioni Revolut” e conferma l’anteprima delle quotazioni.</p>
     </>}
     {preview && <>
-      <button className="connect" disabled={busy} onClick={() => void run(async () => { await save(preview); setPreview(undefined) })}>Salva storico Revolut</button>
-      <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
+      <button type="button" className="connect" disabled={busy} onClick={() => void run(async () => {
+        await save(preview)
+        setPreview(undefined)
+        onNotify?.('Storico Revolut Investimenti salvato nell’archivio privato.')
+      })}>Salva storico Revolut</button>
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
     </>}
   </article>
 }

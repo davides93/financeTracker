@@ -8,9 +8,10 @@ import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
-export function RevolutValuation({ snapshot, report, saved, save }: {
+export function RevolutValuation({ snapshot, report, saved, save, onNotify }: {
   snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
   save: (report: Report, saved: SavedValuation) => Promise<void>
+  onNotify?: (message: string) => void
 }) {
   const [preview, setPreview] = useState<{ value: Valuation; snapshot: RevolutSnapshot; report: Report }>()
   const [checked, setChecked] = useState(false)
@@ -87,6 +88,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
             const next = applyValuation(preview.report, preview.value)
             await save(next, { value: preview.value, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
             setPreview(undefined); setChecked(false)
+            onNotify?.('Valorizzazione Revolut confermata e scenari aggiornati.')
           } catch (e) { setError(e instanceof Error ? e.message : 'Salvataggio non riuscito.') }
           finally { setBusy(false) }
         })()
