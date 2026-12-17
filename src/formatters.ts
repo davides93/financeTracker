@@ -4,6 +4,22 @@ export function formatEur(amount: number): string {
   return eurFormatter.format(amount)
 }
 
+const currencyFormatters = new Map<string, Intl.NumberFormat>([['EUR', eurFormatter]])
+
+export function formatCurrency(amount: number, currency: string): string {
+  if (currency === 'EUR') return eurFormatter.format(amount)
+  let formatter = currencyFormatters.get(currency)
+  if (!formatter) {
+    try {
+      formatter = new Intl.NumberFormat('it-IT', { style: 'currency', currency })
+      currencyFormatters.set(currency, formatter)
+    } catch {
+      return `${amount.toFixed(2)} ${currency}`
+    }
+  }
+  return formatter.format(amount)
+}
+
 export function formatCents(cents: number): string {
   return eurFormatter.format(cents / 100)
 }

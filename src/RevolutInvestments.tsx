@@ -5,15 +5,44 @@ import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 
+export type RevolutWarning = {
+  kind: string
+  ticker?: string
+  date?: string
+  quantity_held_before?: string
+  previous_price?: string
+  new_price?: string
+}
+
 export type RevolutSnapshot = {
   first_transaction: string
   last_transaction: string
   transaction_count: number
   realized_pnl_lots: number
-  positions: { broker_ticker: string; quantity: string; currency: string; open: boolean }[]
+  positions: { broker_ticker: string; quantity: string; currency: string; open: boolean; isin?: string; name?: string }[]
   cash: Record<string, string>
-  warnings: { kind: string }[]
+  warnings: RevolutWarning[]
   movements: { date: string; type: string; ticker: string; amount: string; currency: string }[]
+}
+
+const warningKindLabels: Record<string, string> = {
+  large_trade_price_change: 'variazione di prezzo anomala',
+}
+
+function formatWarningItem(warning: RevolutWarning): string {
+  const parts: string[] = []
+  if (warning.date) parts.push(warning.date.slice(0, 10))
+  if (warning.ticker) parts.push(warning.ticker)
+  const label = warningKindLabels[warning.kind]
+  parts.push(label ? `${label} (${warning.kind})` : warning.kind)
+  if (warning.previous_price !== undefined && warning.new_price !== undefined) {
+    parts.push(`${warning.previous_price} → ${warning.new_price}`)
+  } else if (warning.previous_price !== undefined) {
+    parts.push(`prezzo prec. ${warning.previous_price}`)
+  } else if (warning.new_price !== undefined) {
+    parts.push(`nuovo prezzo ${warning.new_price}`)
+  }
+  return parts.join(' · ')
 }
 
 const revolutFieldLabels: Record<string, string> = {
@@ -30,6 +59,7 @@ export function RevolutInvestments({ snapshot, save }: {
   const [error, setError] = useState('')
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [movementsOpen, setMovementsOpen] = useState(false)
+  const [warningsOpen, setWarningsOpen] = useState(false)
   const revolutErrors = useFieldErrors()
   async function run(action: () => Promise<void>) {
     if (pending.current) return
@@ -47,6 +77,7 @@ export function RevolutInvestments({ snapshot, save }: {
     if (!visible) {
       setPositionsOpen(false)
       setMovementsOpen(false)
+      setWarningsOpen(false)
     }
   }
   return <article className="panel investment-panel">
@@ -124,7 +155,20 @@ export function RevolutInvestments({ snapshot, save }: {
     {visible && <>
       <p>{preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti · {visible.positions.filter(p => p.open).length} posizioni aperte · {visible.realized_pnl_lots} lotti venduti riconciliati</p>
       <p>Dal {visible.first_transaction.slice(0, 10)} al {visible.last_transaction.slice(0, 10)} · cassa ricostruita {Object.entries(visible.cash).map(([currency, amount]) => `${amount} ${currency}`).join(', ') || '—'}</p>
-      {visible.warnings.length > 0 && <p>{visible.warnings.length} variazioni di prezzo anomale da verificare, ad esempio per frazionamenti.</p>}
+      {visible.warnings.length > 0 && (
+        <details onToggle={event => setWarningsOpen(event.currentTarget.open)}>
+          <summary>
+            {visible.warnings.length} {visible.warnings.length === 1 ? 'variazione di prezzo anomala' : 'variazioni di prezzo anomale'} da verificare
+          </summary>
+          {warningsOpen && (
+            <ul>
+              {visible.warnings.map((w, index) => (
+                <li key={`${w.ticker ?? 'warning'}-${w.date ?? index}-${index}`}>{formatWarningItem(w)}</li>
+              ))}
+            </ul>
+          )}
+        </details>
+      )}
       <details onToggle={event => setPositionsOpen(event.currentTarget.open)}><summary>Posizioni aperte</summary>{positionsOpen && <ul>{visible.positions.filter(p => p.open).map(p => <li key={`${p.broker_ticker}-${p.currency}`}>{p.broker_ticker} · {p.quantity} quote · {p.currency}</li>)}</ul>}</details>
       <details onToggle={event => setMovementsOpen(event.currentTarget.open)}><summary>Movimenti Revolut Investimenti</summary>{movementsOpen && <PaginatedList
         items={visible.movements}
