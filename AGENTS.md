@@ -65,6 +65,26 @@ ruff format --check forecasting scripts tests
 HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 python -m unittest discover -s forecasting/tests -v
 ```
 
+### Container
+
+Build the web container from `Dockerfile` and run the same port 8080 HTTP smoke test (HTTP 200, security headers from `deploy/nginx.conf`, and SPA fallback routing) as the CI `container` job:
+
+```bash
+docker build -t orizzonte-web:ci .
+docker run -d --name orizzonte-smoke -p 127.0.0.1:8080:8080 orizzonte-web:ci
+trap 'status=$?; [ "$status" -ne 0 ] && docker logs orizzonte-smoke; docker rm -f orizzonte-smoke >/dev/null 2>&1 || true' EXIT
+for _ in $(seq 1 20); do
+  [ "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/ || true)" = "200" ] && break
+  sleep 1
+done
+headers="$(curl --fail --silent --show-error --dump-header - --output /dev/null http://127.0.0.1:8080/ | tr -d '\r')"
+printf '%s\n' "$headers" | grep -qi '^content-security-policy:'
+printf '%s\n' "$headers" | grep -qi '^x-content-type-options:[[:space:]]*nosniff[[:space:]]*$'
+printf '%s\n' "$headers" | grep -qi '^referrer-policy:[[:space:]]*no-referrer[[:space:]]*$'
+spa_body="$(curl --fail --silent --show-error http://127.0.0.1:8080/dashboard/smoke-check)"
+printf '%s\n' "$spa_body" | grep -qi '<!doctype html>'
+```
+
 ### Privacy and Secrets
 
 ```bash
