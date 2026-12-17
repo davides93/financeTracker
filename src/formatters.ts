@@ -18,3 +18,7 @@ export function isValidIsoDate(value: unknown): value is string {
   const parsed = new Date(value)
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value
 }
+
+export function formatIsoDateIt(iso: string): string {
+  return iso.split('-').reverse().join('/')
+}

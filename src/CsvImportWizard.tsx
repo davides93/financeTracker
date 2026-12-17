@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { formatCents } from './formatters'
 import {
   applySavedColumnMapping,
   detectDateFormat,
@@ -22,9 +23,6 @@ import type {
 
 const MAX_CSV_BYTES = 5_000_000
 const PAGE_SIZE = 20
-
-const money = (cents: number) =>
-  new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(cents / 100)
 
 const DELIMITER_LABELS: Record<CsvDelimiter, string> = {
   ',': 'Virgola (,)',
@@ -587,7 +585,7 @@ export function CsvImportWizard({
             <div className="csv-stat">
               <span>Variazione netta</span>
               <strong className={preview.netCents < 0 ? 'negative' : 'positive'}>
-                {money(preview.netCents)}
+                {formatCents(preview.netCents)}
               </strong>
             </div>
           </div>
@@ -711,7 +709,7 @@ export function CsvImportWizard({
                         <td>{m.label}</td>
                         <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
                         <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
-                          {money(m.cents)}
+                          {formatCents(m.cents)}
                         </td>
                       </tr>
                     ))}

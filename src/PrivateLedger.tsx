@@ -4,11 +4,11 @@ import { CsvImportWizard } from './CsvImportWizard'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
-import { formatCents } from './formatters'
+import { formatCents, formatIsoDateIt, parseEurCents } from './formatters'
 import { encryptedBackup, hasVault, unlockVault } from './ledgerVault'
 import type { Ledger, Movement, Space } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
-import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
+import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
@@ -37,11 +37,11 @@ function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
   return accounts.map(a => `${a.label} al ${formatIsoDateIt(a.asOf)}`).join(' · ')
 }
 function parseCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
-  const normalized = value.replace(',', '.')
-  if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
+  const cents = parseEurCents(value)
+  if (Number.isNaN(cents)) {
     return { ok: false, error: 'Inserisci un importo con al massimo due decimali.' }
   }
-  return { ok: true, value: Math.round(Number(normalized) * 100) }
+  return { ok: true, value: cents }
 }
 
 const unlockFieldLabels: Record<string, string> = {
