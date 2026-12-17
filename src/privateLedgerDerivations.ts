@@ -1,5 +1,7 @@
 import type { Account, Ledger, Movement } from './ledgerVault.ts'
 import type { NetWorthSummary } from './netWorth.ts'
+import type { DueScheduleItem } from './recurringSchedules.ts'
+import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -46,6 +48,7 @@ export function buildPrivateLedgerCopilotContext({
   balance,
   money,
   netWorth,
+  dueSchedules,
 }: {
   page: string
   ledger: Ledger
@@ -58,9 +61,27 @@ export function buildPrivateLedgerCopilotContext({
   balance: (id: string, opening: number) => number
   money: (cents: number) => string
   netWorth?: NetWorthSummary
+  dueSchedules?: readonly DueScheduleItem[]
 }): string {
+  const spaceNames = new Map(ledger.spaces.map(s => [s.id, s.name]))
+  const formattedDueSchedules = dueSchedules && dueSchedules.length > 0
+    ? dueSchedules.slice(0, 12).map(({ schedule, status }) => ({
+        descrizione: schedule.label,
+        scadenza: schedule.nextDueDate,
+        stato: status === 'overdue' ? 'scaduta' : status === 'today' ? 'oggi' : 'in arrivo',
+        frequenza: formatFrequencyLabel(schedule.frequency),
+        importo: money(scheduleSignedCents(schedule)),
+        ambito: schedule.scope === 'personal'
+          ? accountName(schedule.account)
+          : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
+      }))
+    : undefined
+
   return JSON.stringify(page === 'Condivisi'
-    ? { spazi: ledger.spaces }
+    ? {
+      spazi: ledger.spaces,
+      ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
+    }
     : {
       ...(page === 'Panoramica' && netWorth && {
         patrimonioNetto: {
@@ -86,6 +107,7 @@ export function buildPrivateLedgerCopilotContext({
           importo: money(m.cents),
           tipo: m.kind,
         })),
+        ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
       }),
     })
 }
