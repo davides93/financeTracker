@@ -1,16 +1,18 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
-  applySavedColumnMapping,
-  detectDateFormat,
   detectDelimiter,
   detectHeaderRow,
-  detectNumberFormat,
-  guessColumnIndices,
   indicesToColumnMapping,
   parseCsvRows,
   prepareHistoryWithOptions,
 } from './historyImport'
 import type { CsvColumnIndices, CsvImportResult, RawCsvRow } from './historyImport'
+import {
+  createEmptyManualOverrides,
+  hasManualOverrides,
+  resolveRowSettings,
+} from './csvWizardState'
+import type { ManualOverrides } from './csvWizardState'
 import type {
   Account,
   CsvDateFormat,
@@ -55,7 +57,7 @@ type Props = {
     fileName: string
     movements: Movement[]
     profile: SavedImportProfile
-  }) => Promise<void>
+  }) => Promise<boolean>
 }
 
 export function CsvImportWizard({
@@ -79,51 +81,44 @@ export function CsvImportWizard({
   const [defaultCurrency, setDefaultCurrency] = useState<'EUR' | ''>('EUR')
   const [skipInvalidRows, setSkipInvalidRows] = useState(true)
   const [appliedSavedProfile, setAppliedSavedProfile] = useState(false)
+  const [manualOverrides, setManualOverrides] = useState<ManualOverrides>(createEmptyManualOverrides)
   const [wizardError, setWizardError] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState<CsvImportResult>()
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const selectedAccountId = accounts.some(a => a.id === account) ? account : (accounts[0]?.id ?? '')
   const selectedAccountName = accounts.find(a => a.id === selectedAccountId)?.name ?? 'Conto'
+  const savedProfileForAccount = savedMappings?.[selectedAccountId]
+  const manualEditsActive = hasManualOverrides(manualOverrides)
   const headers = rawRows[headerRow]?.cells ?? []
 
   function initializeFromRows(
     rows: RawCsvRow[],
     chosenHeaderRow: number,
-    saved?: SavedImportProfile,
+    options?: {
+      saved?: SavedImportProfile
+      preserveOverrides?: boolean
+    },
   ) {
-    const clampedHeader = Math.max(0, Math.min(chosenHeaderRow, Math.max(0, rows.length - 1)))
-    setHeaderRow(clampedHeader)
-    const headerCells = rows[clampedHeader]?.cells ?? []
-    const dataRows = rows.slice(clampedHeader + 1)
-
-    if (saved) {
-      const mapped = applySavedColumnMapping(headerCells, saved.columns)
-      setColumns(mapped)
-      setDateFormat(saved.dateFormat)
-      setNumberFormat(saved.numberFormat)
-      setDefaultCurrency(saved.defaultCurrency)
-      setSkipInvalidRows(saved.skipInvalidRows)
-      setAppliedSavedProfile(true)
-    } else {
-      const guessed = guessColumnIndices(headerCells)
-      setColumns(guessed)
-      const dateSamples = dataRows.map(r => (guessed.date >= 0 ? (r.cells[guessed.date] ?? '') : '')).filter(Boolean)
-      const amountSamples = dataRows
-        .flatMap(r => [
-          guessed.amount >= 0 ? (r.cells[guessed.amount] ?? '') : '',
-          guessed.debit >= 0 ? (r.cells[guessed.debit] ?? '') : '',
-          guessed.credit >= 0 ? (r.cells[guessed.credit] ?? '') : '',
-        ])
-        .filter(Boolean)
-      setDateFormat(detectDateFormat(dateSamples))
-      setNumberFormat(detectNumberFormat(amountSamples))
-      setDefaultCurrency('EUR')
-      setSkipInvalidRows(true)
-      setAppliedSavedProfile(false)
-    }
+    const resolved = resolveRowSettings({
+      rows,
+      chosenHeaderRow,
+      saved: options?.saved,
+      current: options?.preserveOverrides
+        ? { columns, dateFormat, numberFormat, defaultCurrency, skipInvalidRows }
+        : undefined,
+      overrides: options?.preserveOverrides ? manualOverrides : undefined,
+    })
+    setHeaderRow(resolved.headerRow)
+    setColumns(resolved.columns)
+    setDateFormat(resolved.dateFormat)
+    setNumberFormat(resolved.numberFormat)
+    setDefaultCurrency(resolved.defaultCurrency)
+    setSkipInvalidRows(resolved.skipInvalidRows)
+    setAppliedSavedProfile(resolved.appliedSavedProfile)
   }
 
   async function handleFileChange(file: File | undefined) {
@@ -154,7 +149,8 @@ export function CsvImportWizard({
       setDetectedDelimiter(detected)
       setDelimiter(activeDelimiter)
       setRawRows(rows)
-      initializeFromRows(rows, chosenHeader, saved)
+      setManualOverrides(createEmptyManualOverrides())
+      initializeFromRows(rows, chosenHeader, { saved })
       setStep(1)
     } catch (err) {
       setWizardError(err instanceof Error ? err.message : 'Impossibile leggere il file CSV.')
@@ -176,7 +172,8 @@ export function CsvImportWizard({
           : detectHeaderRow(rows)
       setDelimiter(activeDelimiter)
       setRawRows(rows)
-      initializeFromRows(rows, chosenHeader, saved)
+      setManualOverrides(createEmptyManualOverrides())
+      initializeFromRows(rows, chosenHeader, { saved })
     } catch (err) {
       setWizardError(err instanceof Error ? err.message : 'Errore nella rilettura del CSV.')
     }
@@ -191,7 +188,10 @@ export function CsvImportWizard({
       const rows = parseCsvRows(rawText, nextDelimiter)
       setRawRows(rows)
       const detectedHeader = detectHeaderRow(rows)
-      initializeFromRows(rows, detectedHeader, savedMappings?.[selectedAccountId])
+      initializeFromRows(rows, detectedHeader, {
+        saved: manualEditsActive ? undefined : savedProfileForAccount,
+        preserveOverrides: true,
+      })
     } catch (err) {
       setWizardError(err instanceof Error ? err.message : 'Errore nel parsing con il delimitatore scelto.')
     }
@@ -200,7 +200,30 @@ export function CsvImportWizard({
   function handleHeaderRowChange(nextHeaderRow: number) {
     setWizardError('')
     setPreview(undefined)
-    initializeFromRows(rawRows, nextHeaderRow, savedMappings?.[selectedAccountId])
+    initializeFromRows(rawRows, nextHeaderRow, {
+      saved: manualEditsActive ? undefined : savedProfileForAccount,
+      preserveOverrides: true,
+    })
+  }
+
+  function handleReapplySavedProfile() {
+    const saved = savedMappings?.[selectedAccountId]
+    if (!saved || !rawText) return
+    setWizardError('')
+    setPreview(undefined)
+    try {
+      const rows = parseCsvRows(rawText, saved.delimiter)
+      const chosenHeader =
+        saved.headerRow >= 0 && saved.headerRow < rows.length - 1
+          ? saved.headerRow
+          : detectHeaderRow(rows)
+      setDelimiter(saved.delimiter)
+      setRawRows(rows)
+      setManualOverrides(createEmptyManualOverrides())
+      initializeFromRows(rows, chosenHeader, { saved })
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : 'Errore nell’applicazione del profilo salvato.')
+    }
   }
 
   const mappingValidationError = useMemo(() => {
@@ -243,6 +266,9 @@ export function CsvImportWizard({
   }
 
   function resetWizard() {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
     setStep(1)
     setFileName('')
     setRawText('')
@@ -252,6 +278,7 @@ export function CsvImportWizard({
     setPreview(undefined)
     setWizardError('')
     setAppliedSavedProfile(false)
+    setManualOverrides(createEmptyManualOverrides())
     setSearchQuery('')
     setPage(1)
   }
@@ -286,13 +313,15 @@ export function CsvImportWizard({
       skipInvalidRows,
       columns: indicesToColumnMapping(headers, columns),
     }
-    await onConfirmImport({
+    const saved = await onConfirmImport({
       account: selectedAccountId,
       fileName: fileName || 'estratto.csv',
       movements: preview.movements,
       profile,
     })
-    resetWizard()
+    if (saved) {
+      resetWizard()
+    }
   }
 
   const columnSelect = (
@@ -308,7 +337,15 @@ export function CsvImportWizard({
       <select
         name={`col-${fieldKey}`}
         value={columns[fieldKey]}
-        onChange={e => setColumns(prev => ({ ...prev, [fieldKey]: Number(e.target.value) }))}
+        onChange={e => {
+          const nextValue = Number(e.target.value)
+          setColumns(prev => ({ ...prev, [fieldKey]: nextValue }))
+          setManualOverrides(prev => ({
+            ...prev,
+            columns: { ...prev.columns, [fieldKey]: true },
+          }))
+          setAppliedSavedProfile(false)
+        }}
       >
         <option value={-1}>{required ? '— Seleziona colonna —' : '— Non mappata —'}</option>
         {headers.map((h, i) => (
@@ -374,6 +411,7 @@ export function CsvImportWizard({
             <label>
               <span>Estratto CSV (max 5 MB)</span>
               <input
+                ref={fileInputRef}
                 type="file"
                 name="history"
                 accept=".csv,text/csv,.txt"
@@ -384,10 +422,24 @@ export function CsvImportWizard({
 
           {rawRows.length > 0 && (
             <>
-              {appliedSavedProfile && (
-                <p className="csv-info-banner">
-                  Profilo salvato per <strong>{selectedAccountName}</strong> applicato automaticamente. Puoi modificare qualsiasi impostazione prima di continuare.
-                </p>
+              {(appliedSavedProfile || savedProfileForAccount) && (
+                <div className="csv-info-banner csv-banner-row">
+                  <p>
+                    {appliedSavedProfile
+                      ? <>Profilo salvato per <strong>{selectedAccountName}</strong> applicato automaticamente. Puoi modificare qualsiasi impostazione prima di continuare.</>
+                      : <>Modifiche manuali attive per <strong>{selectedAccountName}</strong>. Le colonne e i formati scelti vengono mantenuti se cambi delimitatore o intestazione.</>}
+                  </p>
+                  {savedProfileForAccount && (
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      disabled={busy}
+                      onClick={handleReapplySavedProfile}
+                    >
+                      Riapplica profilo salvato
+                    </button>
+                  )}
+                </div>
               )}
 
               <div className="csv-controls-grid">
@@ -473,10 +525,24 @@ export function CsvImportWizard({
 
       {step === 2 && (
         <div className="csv-step-body">
-          {appliedSavedProfile && (
-            <p className="csv-info-banner">
-              Mappatura e formati precompilati dall’ultima importazione confermata su <strong>{selectedAccountName}</strong>.
-            </p>
+          {(appliedSavedProfile || savedProfileForAccount) && (
+            <div className="csv-info-banner csv-banner-row">
+              <p>
+                {appliedSavedProfile
+                  ? <>Mappatura e formati precompilati dall’ultima importazione confermata su <strong>{selectedAccountName}</strong>.</>
+                  : <>Modifiche manuali attive su <strong>{selectedAccountName}</strong>. Puoi riapplicare in qualsiasi momento il profilo salvato.</>}
+              </p>
+              {savedProfileForAccount && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy}
+                  onClick={handleReapplySavedProfile}
+                >
+                  Riapplica profilo salvato
+                </button>
+              )}
+            </div>
           )}
 
           <h3>Campi principali</h3>
@@ -504,7 +570,11 @@ export function CsvImportWizard({
               <select
                 name="dateFormat"
                 value={dateFormat}
-                onChange={e => setDateFormat(e.target.value as CsvDateFormat)}
+                onChange={e => {
+                  setDateFormat(e.target.value as CsvDateFormat)
+                  setManualOverrides(prev => ({ ...prev, dateFormat: true }))
+                  setAppliedSavedProfile(false)
+                }}
               >
                 <option value="YYYY-MM-DD">YYYY-MM-DD (es. 2026-01-31)</option>
                 <option value="DD/MM/YYYY">DD/MM/YYYY (es. 31/01/2026)</option>
@@ -516,7 +586,11 @@ export function CsvImportWizard({
               <select
                 name="numberFormat"
                 value={numberFormat}
-                onChange={e => setNumberFormat(e.target.value as CsvNumberFormat)}
+                onChange={e => {
+                  setNumberFormat(e.target.value as CsvNumberFormat)
+                  setManualOverrides(prev => ({ ...prev, numberFormat: true }))
+                  setAppliedSavedProfile(false)
+                }}
               >
                 <option value="1.234,56">1.234,56 (europeo)</option>
                 <option value="1,234.56">1,234.56 (anglosassone)</option>
@@ -529,7 +603,11 @@ export function CsvImportWizard({
               <input
                 type="checkbox"
                 checked={defaultCurrency === 'EUR'}
-                onChange={e => setDefaultCurrency(e.target.checked ? 'EUR' : '')}
+                onChange={e => {
+                  setDefaultCurrency(e.target.checked ? 'EUR' : '')
+                  setManualOverrides(prev => ({ ...prev, defaultCurrency: true }))
+                  setAppliedSavedProfile(false)
+                }}
               />
               <span>Usa EUR come valuta predefinita quando la colonna Valuta non è mappata</span>
             </label>
@@ -537,7 +615,11 @@ export function CsvImportWizard({
               <input
                 type="checkbox"
                 checked={skipInvalidRows}
-                onChange={e => setSkipInvalidRows(e.target.checked)}
+                onChange={e => {
+                  setSkipInvalidRows(e.target.checked)
+                  setManualOverrides(prev => ({ ...prev, skipInvalidRows: true }))
+                  setAppliedSavedProfile(false)
+                }}
               />
               <span>Salta righe non-EUR o non valide e importa i movimenti EUR validi</span>
             </label>
@@ -610,7 +692,11 @@ export function CsvImportWizard({
                   <input
                     type="checkbox"
                     checked={skipInvalidRows}
-                    onChange={e => setSkipInvalidRows(e.target.checked)}
+                    onChange={e => {
+                      setSkipInvalidRows(e.target.checked)
+                      setManualOverrides(prev => ({ ...prev, skipInvalidRows: true }))
+                      setAppliedSavedProfile(false)
+                    }}
                   />
                   <span>Salta righe con errori e importa i {preview.movements.length} movimenti validi</span>
                 </label>
@@ -698,18 +784,18 @@ export function CsvImportWizard({
                 <table className="csv-table">
                   <thead>
                     <tr>
-                      <th>Data</th>
+                      <th className="csv-col-nowrap">Data</th>
                       <th>Descrizione</th>
-                      <th>Tipo</th>
+                      <th className="csv-col-nowrap">Tipo</th>
                       <th className="num">Importo</th>
                     </tr>
                   </thead>
                   <tbody>
                     {paginatedMovements.map(m => (
                       <tr key={m.id}>
-                        <td>{m.date}</td>
+                        <td className="csv-col-nowrap">{m.date}</td>
                         <td>{m.label}</td>
-                        <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
+                        <td className="csv-col-nowrap">{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
                         <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
                           {money(m.cents)}
                         </td>
@@ -731,9 +817,6 @@ export function CsvImportWizard({
           )}
 
           <div className="csv-actions">
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => setStep(2)}>
-              Modifica mappatura
-            </button>
             <button
               type="button"
               className="connect"
@@ -742,9 +825,14 @@ export function CsvImportWizard({
             >
               Conferma importazione ({preview.movements.length} movimenti)
             </button>
-            <button type="button" className="quiet-button" disabled={busy} onClick={resetWizard}>
-              Annulla
-            </button>
+            <div className="csv-actions-secondary">
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setStep(2)}>
+                Modifica mappatura
+              </button>
+              <button type="button" className="quiet-button" disabled={busy} onClick={resetWizard}>
+                Annulla
+              </button>
+            </div>
           </div>
         </div>
       )}
