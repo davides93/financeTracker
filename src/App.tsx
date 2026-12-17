@@ -115,7 +115,8 @@ function App() {
     </nav>
   )
 
-  return <main className="app-shell">
+  return <div className="app-shell">
+    <a href="#main-content" className="skip-link">Salta al contenuto principale</a>
     <aside className="sidebar">
       {isMobile ? (
         <>
@@ -149,7 +150,7 @@ function App() {
         </>
       )}
     </aside>
-    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
+    <main id="main-content" className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
         ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
@@ -169,8 +170,8 @@ function App() {
           }} />}
         </>
         : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
-    </section>
-  </main>
+    </main>
+  </div>
 }
 
 export default App
