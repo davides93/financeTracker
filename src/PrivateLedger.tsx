@@ -96,7 +96,7 @@ function SpaceExpenseForm({
         }
         const amount = parsedAmount.ok ? parsedAmount.value : 0
         const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-        expenseErrors.clearAll()
+        expenseErrors.clearErrors()
         onSave(
           form,
           current => ({
@@ -107,7 +107,7 @@ function SpaceExpenseForm({
                 : s,
             ),
           }),
-          () => expenseErrors.clearAll(),
+          () => expenseErrors.clearErrors(),
         )
       }}
     >
@@ -287,11 +287,11 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           return
         }
         const opening = parsedOpening.ok ? parsedOpening.value : 0
-        accountErrors.clearAll()
+        accountErrors.clearErrors()
         saveLedger(
           form,
           current => ({ ...current, accounts: [...current.accounts, { id: crypto.randomUUID(), name, provider: field(d, 'provider'), opening }] }),
-          () => accountErrors.clearAll(),
+          () => accountErrors.clearErrors(),
         )
       }}>
         <FormErrorSummary
@@ -407,7 +407,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             return
           }
           const amount = parsedAmount.ok ? parsedAmount.value : 0
-          movementErrors.clearAll()
+          movementErrors.clearErrors()
           saveLedger(
             form,
             current => {
@@ -418,7 +418,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
               }
               return { ...current, movements }
             },
-            () => movementErrors.clearAll(),
+            () => movementErrors.clearErrors(),
           )
         }}>
           <FormErrorSummary
@@ -512,11 +512,11 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
               spaceErrors.setErrors(nextErrors)
               return
             }
-            spaceErrors.clearAll()
+            spaceErrors.clearErrors()
             saveLedger(
               form,
               current => ({ ...current, spaces: [...current.spaces, { id: crypto.randomUUID(), name, member, expenses: [] }] }),
-              () => spaceErrors.clearAll(),
+              () => spaceErrors.clearErrors(),
             )
           }}>
             <FormErrorSummary

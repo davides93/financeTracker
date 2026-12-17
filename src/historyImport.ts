@@ -684,10 +684,6 @@ export async function prepareHistoryWithOptions(
   }
 }
 
-export async function prepareHistory(text: string, account: string, existing: Movement[]) {
-  return prepareHistoryWithOptions(text, account, existing)
-}
-
 export function applyImportBatch(
   ledger: Ledger,
   params: {
