@@ -2,7 +2,7 @@ import { nativeStorage } from './vaultStorage'
 import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import { CsvImportWizard } from './CsvImportWizard'
 import { LocalCopilot } from './LocalCopilot'
-import { PaginatedList } from './PaginatedList'
+import { paginateItems, useIncrementalPagination } from './pagination'
 import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
 import { encryptedBackup } from './ledgerVault'
@@ -42,6 +42,12 @@ function parseCents(value: string): { ok: true; value: number } | { ok: false; e
     return { ok: false, error: 'Inserisci un importo con al massimo due decimali.' }
   }
   return { ok: true, value: Math.round(Number(normalized) * 100) }
+}
+
+const movementKindLabels: Record<Movement['kind'], string> = {
+  expense: 'Spesa',
+  income: 'Entrata',
+  transfer: 'Trasferimento',
 }
 
 const accountFieldLabels: Record<string, string> = {
@@ -163,29 +169,53 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [accountFilter, setAccountFilter] = useState('')
+  const [kindFilter, setKindFilter] = useState<Movement['kind'] | ''>('')
   const [prevPage, setPrevPage] = useState(page)
+  const accountErrors = useFieldErrors()
+  const movementErrors = useFieldErrors()
+  const spaceErrors = useFieldErrors()
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
+    accountErrors.clearAll()
+    movementErrors.clearAll()
+    spaceErrors.clearAll()
+  }
+  function resetFilters() {
+    setSearchQuery('')
+    setAccountFilter('')
+    setKindFilter('')
+    setFrom('')
+    setThrough('')
   }
   function handleLock() {
     setError('')
     setNotice('')
-    setFrom('')
-    setThrough('')
+    resetFilters()
+    accountErrors.clearAll()
+    movementErrors.clearAll()
+    spaceErrors.clearAll()
     onLock()
   }
-  const accountErrors = useFieldErrors()
-  const movementErrors = useFieldErrors()
-  const spaceErrors = useFieldErrors()
+  const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || from || through)
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
   const { period, periodExpenses, sortedPeriod } = useMemo(
-    () => derivePeriodMovements(ledger.movements, from, through),
-    [ledger.movements, from, through],
+    () => derivePeriodMovements(ledger.movements, from, through, {
+      query: searchQuery,
+      accountId: accountFilter,
+      kind: kindFilter,
+      accountNames,
+    }),
+    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames],
   )
+  const movementResetKey = `${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}`
+  const { visibleCount: visibleMovements, showMore: showMoreMovements } = useIncrementalPagination(movementResetKey)
+  const movementsPage = paginateItems(sortedPeriod, visibleMovements)
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = computeNetWorth(ledger)
@@ -381,8 +411,51 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         </ul>
       </article>}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
-        <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>
-        <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label></div>
+        <p className="movements-summary">
+          Uscite nel periodo {formatCents(periodExpenses)} · {movementsPage.hasMore
+            ? `Mostrati ${movementsPage.shown} di ${movementsPage.total} movimenti`
+            : `${movementsPage.total} movimenti`}
+        </p>
+        <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
+          <label className="history-filter-search">
+            <span>Cerca</span>
+            <input
+              type="search"
+              placeholder="Cerca descrizione..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </label>
+          <label className="history-filter-select">
+            <span>Conto</span>
+            <select value={accountFilter} onChange={e => setAccountFilter(e.target.value)}>
+              <option value="">Tutti i conti</option>
+              {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <label className="history-filter-select">
+            <span>Tipo</span>
+            <select value={kindFilter} onChange={e => setKindFilter(e.target.value as Movement['kind'] | '')}>
+              <option value="">Tutti i tipi</option>
+              <option value="expense">Spesa</option>
+              <option value="income">Entrata</option>
+              <option value="transfer">Trasferimento</option>
+            </select>
+          </label>
+          <label className="history-filter-date">
+            <span>Dal</span>
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)} />
+          </label>
+          <label className="history-filter-date">
+            <span>Al</span>
+            <input type="date" value={through} onChange={e => setThrough(e.target.value)} />
+          </label>
+          {hasActiveFilters && (
+            <button type="button" className="quiet-button history-filter-reset" onClick={resetFilters}>
+              Azzera filtri
+            </button>
+          )}
+        </div>
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget
@@ -488,13 +561,54 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             <button className="connect" disabled={busy}>Registra movimento</button>
           </div>
         </form>}
-        {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
-        <PaginatedList
-          items={sortedPeriod}
-          resetKey={`${page}|${from}|${through}`}
-          getKey={m => m.id}
-          renderItem={m => <>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
-        />
+        {ledger.movements.length === 0 ? (
+          <p>Nessun movimento registrato.</p>
+        ) : movementsPage.total === 0 ? (
+          <div className="movements-empty" role="status">
+            <p>Nessun movimento corrisponde ai filtri attivi.</p>
+            <button type="button" className="quiet-button" onClick={resetFilters}>Azzera filtri</button>
+          </div>
+        ) : (
+          <>
+            <div className="csv-table-scroll movements-table-scroll">
+              <table className="csv-table movements-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Data</th>
+                    <th scope="col">Descrizione</th>
+                    <th scope="col">Conto</th>
+                    <th scope="col">Tipo</th>
+                    <th scope="col" className="num">Importo</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {movementsPage.items.map(m => (
+                    <tr key={m.id}>
+                      <td className="movement-date">{m.date}</td>
+                      <td className="movement-label">{m.label}</td>
+                      <td className="movement-account">{accountName(m.account)}</td>
+                      <td>
+                        <span className={`movement-badge movement-badge-${m.kind}`}>
+                          {movementKindLabels[m.kind]}
+                        </span>
+                      </td>
+                      <td className={`num movement-amount${m.kind === 'expense' ? ' negative' : m.kind === 'income' ? ' positive' : ''}`}>
+                        {signedMoney(m.cents)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {movementsPage.hasMore && (
+              <div className="movements-pagination-actions">
+                <button type="button" className="quiet-button" onClick={() => showMoreMovements(movementsPage.total)}>
+                  Mostra altri
+                </button>
+              </div>
+            )}
+          </>
+        )}
       </article>}
       {page === 'Condivisi' && <>
         <article className="panel investment-panel"><h2>Spazi condivisi locali</h2><p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
