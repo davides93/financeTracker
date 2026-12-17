@@ -34,9 +34,59 @@ export type ImportBatch = {
   rowCount: number
   netCents: number
 }
+export type RecurringFrequency =
+  | 'weekly'
+  | 'biweekly'
+  | 'monthly'
+  | 'monthly-last'
+  | 'quarterly'
+  | 'yearly'
+export type WeekendShift = 'none' | 'previous' | 'next'
+export type RecurringScheduleBase = {
+  id: string
+  label: string
+  cents: number
+  frequency: RecurringFrequency
+  dayOfMonth?: number
+  weekendShift: WeekendShift
+  nextDueDate: string
+  baseDueDate?: string
+  paused?: boolean
+  lastPostedCycleDate?: string
+}
+export type PersonalRecurringSchedule = RecurringScheduleBase & {
+  scope: 'personal'
+  kind: 'income' | 'expense' | 'transfer'
+  account: string
+  targetAccount?: string
+}
+export type SharedRecurringSchedule = RecurringScheduleBase & {
+  scope: 'shared'
+  spaceId: string
+  payer: 'me' | 'other'
+}
+export type RecurringSchedule = PersonalRecurringSchedule | SharedRecurringSchedule
 export type Account = { id: string; name: string; provider: string; opening: number }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; importBatchId?: string }
-export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
+export type Movement = {
+  id: string
+  account: string
+  date: string
+  label: string
+  cents: number
+  kind: 'income' | 'expense' | 'transfer'
+  importBatchId?: string
+  scheduleId?: string
+  scheduleCycleDate?: string
+}
+export type SharedExpense = {
+  id: string
+  label: string
+  cents: number
+  payer: 'me' | 'other'
+  date?: string
+  scheduleId?: string
+  scheduleCycleDate?: string
+}
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
 export type Ledger = {
   accounts: Account[]
@@ -47,6 +97,7 @@ export type Ledger = {
   revolutValuation?: SavedValuation
   importMappings?: Record<string, SavedImportProfile>
   importBatches?: ImportBatch[]
+  recurringSchedules?: RecurringSchedule[]
 }
 
 export type VaultErrorCode =
@@ -181,7 +232,8 @@ function parseLedger(plaintext: string): Ledger {
     typeof parsed !== 'object' ||
     !Array.isArray((parsed as Ledger).accounts) ||
     !Array.isArray((parsed as Ledger).movements) ||
-    !Array.isArray((parsed as Ledger).spaces)
+    !Array.isArray((parsed as Ledger).spaces) ||
+    ((parsed as Ledger).recurringSchedules !== undefined && !Array.isArray((parsed as Ledger).recurringSchedules))
   ) {
     throw new VaultError(
       'invalid-schema',

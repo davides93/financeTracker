@@ -4,12 +4,27 @@ import { CsvImportWizard } from './CsvImportWizard'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
-import { formatCents } from './formatters'
+import { formatCents, isValidIsoDate } from './formatters'
+import { Icon } from './Icon'
 import { encryptedBackup } from './ledgerVault'
-import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
+import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, WeekendShift, unlockVault } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
+import {
+  addRecurringSchedule,
+  createPersonalSchedule,
+  createSharedSchedule,
+  deleteSchedule,
+  deriveDueSchedules,
+  getRecurringSchedules,
+  postDueSchedule,
+  skipDueSchedule,
+  todayIsoDate,
+  togglePauseSchedule,
+} from './recurringSchedules'
+import type { UpcomingWindowDays } from './recurringSchedules'
+import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
@@ -69,13 +84,20 @@ const expenseFieldLabels: Record<string, string> = {
 function SpaceExpenseForm({
   space,
   busy,
+  today,
   onSave,
 }: {
   space: Space
   busy: boolean
-  onSave: (form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
+  today: string
+  onSave: (form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess: () => void, noticeText?: string) => void
 }) {
   const expenseErrors = useFieldErrors()
+  const [isRecurring, setIsRecurring] = useState(false)
+  const [startDate, setStartDate] = useState(today)
+  const [frequency, setFrequency] = useState<RecurringFrequency>('monthly')
+  const [dayOfMonth, setDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
+  const [weekendShift, setWeekendShift] = useState<WeekendShift>('none')
 
   return (
     <form
@@ -90,6 +112,9 @@ function SpaceExpenseForm({
         if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
         if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
         else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+        if (isRecurring && !isValidIsoDate(startDate)) {
+          nextErrors.startDate = 'Seleziona una data valida per la prima scadenza.'
+        }
         if (Object.keys(nextErrors).length > 0) {
           expenseErrors.setErrors(nextErrors)
           return
@@ -97,6 +122,28 @@ function SpaceExpenseForm({
         const amount = parsedAmount.ok ? parsedAmount.value : 0
         const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
         expenseErrors.clearAll()
+        if (isRecurring) {
+          const schedule = createSharedSchedule({
+            spaceId: space.id,
+            label,
+            cents: amount,
+            payer,
+            startDate,
+            frequency,
+            dayOfMonth,
+            weekendShift,
+          })
+          onSave(
+            form,
+            current => addRecurringSchedule(current, schedule),
+            () => {
+              expenseErrors.clearAll()
+              setIsRecurring(false)
+            },
+            `Spesa ricorrente «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
+          )
+          return
+        }
         onSave(
           form,
           current => ({
@@ -113,7 +160,7 @@ function SpaceExpenseForm({
     >
       <FormErrorSummary
         errors={expenseErrors.errors}
-        fieldLabels={expenseFieldLabels}
+        fieldLabels={{ ...expenseFieldLabels, startDate: 'Prima scadenza' }}
         fieldId={expenseErrors.fieldId}
         submitCount={expenseErrors.submitCount}
       />
@@ -148,8 +195,28 @@ function SpaceExpenseForm({
         )}
       </FormField>
       <div className="form-submit-slot">
-        <button className="connect" disabled={busy}>Aggiungi spesa</button>
+        <button className="connect" disabled={busy}>
+          {isRecurring ? 'Salva spesa ricorrente' : 'Aggiungi spesa'}
+        </button>
       </div>
+      <RecurringFields
+        enabled={isRecurring}
+        onToggle={setIsRecurring}
+        frequency={frequency}
+        onFrequencyChange={setFrequency}
+        dayOfMonth={dayOfMonth}
+        onDayOfMonthChange={setDayOfMonth}
+        weekendShift={weekendShift}
+        onWeekendShiftChange={setWeekendShift}
+        showStartDate
+        startDate={startDate}
+        onStartDateChange={next => {
+          setStartDate(next)
+          if (isValidIsoDate(next)) setDayOfMonth(Number(next.slice(8, 10)) || 1)
+          expenseErrors.clearField('startDate')
+        }}
+        idPrefix={`space-${space.id}`}
+      />
     </form>
   )
 }
@@ -163,6 +230,12 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const today = todayIsoDate()
+  const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
+  const [movementRecurring, setMovementRecurring] = useState(false)
+  const [recFrequency, setRecFrequency] = useState<RecurringFrequency>('monthly')
+  const [recDayOfMonth, setRecDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
+  const [recWeekendShift, setRecWeekendShift] = useState<WeekendShift>('none')
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
@@ -182,6 +255,16 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
+  const spaceById = useMemo(() => new Map(ledger.spaces.map(s => [s.id, s])), [ledger.spaces])
+  const allSchedules = useMemo(() => getRecurringSchedules(ledger), [ledger])
+  const dueSchedules = useMemo(
+    () => deriveDueSchedules(allSchedules, today, windowDays),
+    [allSchedules, today, windowDays],
+  )
+  const sharedDueSchedules = useMemo(
+    () => deriveDueSchedules(allSchedules, today, windowDays, { scope: 'shared' }),
+    [allSchedules, today, windowDays],
+  )
   const { period, periodExpenses, sortedPeriod } = useMemo(
     () => derivePeriodMovements(ledger.movements, from, through),
     [ledger.movements, from, through],
@@ -196,14 +279,71 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     try { await action() } catch (err) { setError(err instanceof Error ? err.message : 'Operazione non riuscita') }
     finally { locked.current = false; setBusy(false) }
   }
-  function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
+  function saveLedger(
+    form: HTMLFormElement,
+    update: (current: Ledger) => Ledger,
+    onSuccess?: () => void,
+    noticeText = 'Salvato nell’archivio privato.',
+  ) {
     void run(async () => {
       const next = update(vault.ledger)
       await vault.save(next, vault.ledger)
       onUnlock({ ...vault, ledger: next })
       form.reset()
       onSuccess?.()
-      setNotice('Salvato nell’archivio privato.')
+      setNotice(noticeText)
+    })
+  }
+  function handlePostSchedule(schedule: RecurringSchedule, amountCents: number, updateDefault: boolean) {
+    void run(async () => {
+      const result = postDueSchedule(vault.ledger, schedule.id, {
+        amountCents,
+        updateDefaultAmount: updateDefault,
+      })
+      if (!result.posted) {
+        if (result.reason === 'already-posted') {
+          setNotice(`La scadenza «${schedule.label}» risulta già registrata per questo ciclo.`)
+        } else {
+          setError('Impossibile registrare la scadenza selezionata.')
+        }
+        return
+      }
+      await vault.save(result.ledger, vault.ledger)
+      onUnlock({ ...vault, ledger: result.ledger })
+      setNotice(`Scadenza «${schedule.label}» registrata (${money(amountCents)}). Prossima scadenza: ${formatIsoDateIt(result.nextDueDate)}.`)
+    })
+  }
+  function handleSkipSchedule(schedule: RecurringSchedule) {
+    void run(async () => {
+      const next = skipDueSchedule(vault.ledger, schedule.id)
+      await vault.save(next, vault.ledger)
+      onUnlock({ ...vault, ledger: next })
+      const updated = getRecurringSchedules(next).find(s => s.id === schedule.id)
+      setNotice(
+        updated
+          ? `Scadenza «${schedule.label}» saltata. Prossima scadenza: ${formatIsoDateIt(updated.nextDueDate)}.`
+          : `Scadenza «${schedule.label}» saltata.`,
+      )
+    })
+  }
+  function handleTogglePauseSchedule(schedule: RecurringSchedule) {
+    void run(async () => {
+      const next = togglePauseSchedule(vault.ledger, schedule.id)
+      await vault.save(next, vault.ledger)
+      onUnlock({ ...vault, ledger: next })
+      setNotice(
+        schedule.paused
+          ? `Ricorrenza «${schedule.label}» riattivata.`
+          : `Ricorrenza «${schedule.label}» messa in pausa.`,
+      )
+    })
+  }
+  function handleDeleteSchedule(schedule: RecurringSchedule) {
+    void run(async () => {
+      const next = deleteSchedule(vault.ledger, schedule.id)
+      await vault.save(next, vault.ledger)
+      onUnlock({ ...vault, ledger: next })
+      setNotice(`Ricorrenza «${schedule.label}» eliminata.`)
     })
   }
   return <div className="investment private-ledger">
@@ -268,6 +408,24 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           </div>
         </div>
       </section>}
+      {page === 'Panoramica' && <UpcomingSchedulesPanel
+        dueItems={dueSchedules}
+        allSchedules={allSchedules}
+        windowDays={windowDays}
+        onWindowDaysChange={setWindowDays}
+        today={today}
+        accountName={accountName}
+        spaceById={spaceById}
+        money={money}
+        signedMoney={signedMoney}
+        busy={busy}
+        compact
+        onNavigateSpese={onNavigate ? () => onNavigate('Spese') : undefined}
+        onPost={handlePostSchedule}
+        onSkip={handleSkipSchedule}
+        onTogglePause={handleTogglePauseSchedule}
+        onDelete={handleDeleteSchedule}
+      />}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => <article className="panel investment-panel" key={a.id}><h2>{a.name}</h2><strong className="investment-total">{formatCents(balance(a.id, a.opening))}</strong><p>{a.provider} · saldo da movimenti registrati</p></article>)}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
@@ -380,6 +538,22 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           ))}
         </ul>
       </article>}
+      {page === 'Spese' && <UpcomingSchedulesPanel
+        dueItems={dueSchedules}
+        allSchedules={allSchedules}
+        windowDays={windowDays}
+        onWindowDaysChange={setWindowDays}
+        today={today}
+        accountName={accountName}
+        spaceById={spaceById}
+        money={money}
+        signedMoney={signedMoney}
+        busy={busy}
+        onPost={handlePostSchedule}
+        onSkip={handleSkipSchedule}
+        onTogglePause={handleTogglePauseSchedule}
+        onDelete={handleDeleteSchedule}
+      />}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
         <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>
         <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label></div>
@@ -408,6 +582,29 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           }
           const amount = parsedAmount.ok ? parsedAmount.value : 0
           movementErrors.clearAll()
+          if (movementRecurring) {
+            const schedule = createPersonalSchedule({
+              label,
+              cents: amount,
+              kind,
+              account,
+              targetAccount: kind === 'transfer' ? target : undefined,
+              startDate: date,
+              frequency: recFrequency,
+              dayOfMonth: recDayOfMonth,
+              weekendShift: recWeekendShift,
+            })
+            saveLedger(
+              form,
+              current => addRecurringSchedule(current, schedule),
+              () => {
+                movementErrors.clearAll()
+                setMovementRecurring(false)
+              },
+              `Ricorrenza «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
+            )
+            return
+          }
           saveLedger(
             form,
             current => {
@@ -457,8 +654,14 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
                 {...props}
                 name="date"
                 type="date"
+                defaultValue={today}
                 required
-                onChange={() => movementErrors.clearField('date')}
+                onChange={e => {
+                  movementErrors.clearField('date')
+                  if (isValidIsoDate(e.target.value)) {
+                    setRecDayOfMonth(Number(e.target.value.slice(8, 10)) || 1)
+                  }
+                }}
               />
             )}
           </FormField>
@@ -485,8 +688,21 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             )}
           </FormField>
           <div className="form-submit-slot">
-            <button className="connect" disabled={busy}>Registra movimento</button>
+            <button className="connect" disabled={busy}>
+              {movementRecurring ? 'Salva ricorrenza' : 'Registra movimento'}
+            </button>
           </div>
+          <RecurringFields
+            enabled={movementRecurring}
+            onToggle={setMovementRecurring}
+            frequency={recFrequency}
+            onFrequencyChange={setRecFrequency}
+            dayOfMonth={recDayOfMonth}
+            onDayOfMonthChange={setRecDayOfMonth}
+            weekendShift={recWeekendShift}
+            onWeekendShiftChange={setRecWeekendShift}
+            idPrefix="movement"
+          />
         </form>}
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
         <PaginatedList
@@ -554,9 +770,36 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         </article>
         {ledger.spaces.map(space => {
           const net = spaceNetBalanceCents(space)
+          const spaceSchedules = allSchedules.filter(s => s.scope === 'shared' && s.spaceId === space.id)
+          const spaceDueMap = new Map(
+            deriveDueSchedules(spaceSchedules, today, windowDays, { scope: 'shared', spaceId: space.id })
+              .map(item => [item.schedule.id, item.status]),
+          )
           return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
-            <SpaceExpenseForm space={space} busy={busy} onSave={saveLedger} />
-            <ul>{space.expenses.map(item => <li key={item.id}>{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
+            <SpaceExpenseForm space={space} busy={busy} today={today} onSave={saveLedger} />
+            {spaceSchedules.length > 0 && (
+              <div className="space-recurring-block">
+                <h3><Icon name="repeat" size={15} /> Spese ricorrenti dello spazio</h3>
+                {spaceSchedules.map(schedule => (
+                  <RecurringScheduleRow
+                    key={schedule.id}
+                    schedule={schedule}
+                    status={spaceDueMap.get(schedule.id)}
+                    today={today}
+                    accountName={accountName}
+                    spaceById={spaceById}
+                    money={money}
+                    signedMoney={signedMoney}
+                    busy={busy}
+                    onPost={handlePostSchedule}
+                    onSkip={handleSkipSchedule}
+                    onTogglePause={handleTogglePauseSchedule}
+                    onDelete={handleDeleteSchedule}
+                  />
+                ))}
+              </div>
+            )}
+            <ul>{space.expenses.map(item => <li key={item.id}>{item.date ? `${item.date} · ` : ''}{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
           </article>
         })}
       </>}
@@ -572,6 +815,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         balance,
         money,
         netWorth,
+        dueSchedules: page === 'Condivisi' ? sharedDueSchedules : dueSchedules,
       })} />}
       {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
