@@ -42,6 +42,7 @@ export type CsvImportOptions = {
   numberFormat?: CsvNumberFormat
   defaultCurrency?: 'EUR' | ''
   columns?: Partial<CsvColumnIndices>
+  rawRows?: RawCsvRow[]
 }
 
 export type CsvImportResult = {
@@ -55,6 +56,9 @@ export type CsvImportResult = {
   netCents: number
   dateRange: { from: string; to: string } | null
 }
+
+export const DATE_SAMPLE_LIMIT = 30
+export const NUMBER_SAMPLE_LIMIT = 40
 
 const DELIMITERS: CsvDelimiter[] = [';', ',', '\t']
 
@@ -133,8 +137,20 @@ export function parseCsvRows(text: string, delimiter: CsvDelimiter): RawCsvRow[]
 }
 
 export function detectDelimiter(text: string): CsvDelimiter {
-  const clean = stripBom(text)
-  const sampleLines = clean.split(/\r?\n/).filter(line => line.trim().length > 0).slice(0, 30)
+  const sampleLines: string[] = []
+  let pos = text.charCodeAt(0) === 0xfeff ? 1 : 0
+  while (pos < text.length && sampleLines.length < 30) {
+    const nl = text.indexOf('\n', pos)
+    const lineEnd = nl === -1
+      ? text.length
+      : (nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl)
+    const line = text.slice(pos, lineEnd)
+    if (line.trim().length > 0) {
+      sampleLines.push(line)
+    }
+    if (nl === -1) break
+    pos = nl + 1
+  }
   if (sampleLines.length === 0) return ','
 
   let bestDelimiter: CsvDelimiter = ','
@@ -306,6 +322,61 @@ export function applySavedColumnMapping(headers: string[], saved: CsvColumnMappi
   }
 }
 
+export function collectDateSamples(
+  rows: RawCsvRow[],
+  dateColumn: number,
+  startIndex = 0,
+  limit = DATE_SAMPLE_LIMIT,
+): string[] {
+  if (dateColumn < 0 || limit <= 0) return []
+  const samples: string[] = []
+  const begin = Math.max(0, startIndex)
+  for (let i = begin; i < rows.length; i++) {
+    const value = rows[i].cells[dateColumn] ?? ''
+    if (value) {
+      samples.push(value)
+      if (samples.length >= limit) break
+    }
+  }
+  return samples
+}
+
+export function collectNumberSamples(
+  rows: RawCsvRow[],
+  cols: Pick<CsvColumnIndices, 'amount' | 'debit' | 'credit'>,
+  startIndex = 0,
+  limit = NUMBER_SAMPLE_LIMIT,
+): string[] {
+  if (limit <= 0 || (cols.amount < 0 && cols.debit < 0 && cols.credit < 0)) return []
+  const samples: string[] = []
+  const begin = Math.max(0, startIndex)
+  for (let i = begin; i < rows.length; i++) {
+    const cells = rows[i].cells
+    if (cols.amount >= 0) {
+      const value = cells[cols.amount] ?? ''
+      if (value) {
+        samples.push(value)
+        if (samples.length >= limit) break
+      }
+    }
+    if (cols.debit >= 0) {
+      const value = cells[cols.debit] ?? ''
+      if (value) {
+        samples.push(value)
+        if (samples.length >= limit) break
+      }
+    }
+    if (cols.credit >= 0) {
+      const value = cells[cols.credit] ?? ''
+      if (value) {
+        samples.push(value)
+        if (samples.length >= limit) break
+      }
+    }
+  }
+  return samples
+}
+
 export function detectDateFormat(sampleValues: string[]): CsvDateFormat {
   let isoHits = 0
   let dmyHits = 0
@@ -424,7 +495,7 @@ export async function prepareHistoryWithOptions(
   options: CsvImportOptions = {},
 ): Promise<CsvImportResult> {
   const delimiter = options.delimiter ?? detectDelimiter(text)
-  const rawRows = parseCsvRows(text, delimiter)
+  const rawRows = options.rawRows ?? parseCsvRows(text, delimiter)
   const headerRowIndex = options.headerRow ?? detectHeaderRow(rawRows)
 
   if (headerRowIndex < 0 || headerRowIndex >= rawRows.length) {
@@ -458,17 +529,10 @@ export async function prepareHistoryWithOptions(
     throw new Error('Mappa la colonna Valuta oppure attiva EUR come valuta predefinita.')
   }
 
-  const dateSamples = dataRows.map(r => r.cells[cols.date] ?? '').filter(Boolean)
-  const amountSamples = dataRows
-    .flatMap(r => [
-      cols.amount >= 0 ? (r.cells[cols.amount] ?? '') : '',
-      cols.debit >= 0 ? (r.cells[cols.debit] ?? '') : '',
-      cols.credit >= 0 ? (r.cells[cols.credit] ?? '') : '',
-    ])
-    .filter(Boolean)
-
-  const dateFormat = options.dateFormat ?? detectDateFormat(dateSamples)
-  const numberFormat = options.numberFormat ?? detectNumberFormat(amountSamples)
+  const dateFormat =
+    options.dateFormat ?? detectDateFormat(collectDateSamples(dataRows, cols.date))
+  const numberFormat =
+    options.numberFormat ?? detectNumberFormat(collectNumberSamples(dataRows, cols))
 
   const known = new Set(existing.map(m => m.id))
   const occurrences = new Map<string, number>()
