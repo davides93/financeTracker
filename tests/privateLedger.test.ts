@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
 import type { Ledger, Movement } from '../src/ledgerVault.ts'
+import { computeNetWorth } from '../src/netWorth.ts'
 import {
   buildAccountMovementTotals,
   buildAccountNames,
@@ -211,5 +212,37 @@ test('hoisted formatter and memoized derivations dramatically outperform baselin
   assert.ok(
     optMs < baselineMs * 0.2,
     `Expected optimized render body (${optMs.toFixed(2)} ms) to be at least 80% faster than baseline (${baselineMs.toFixed(2)} ms)`,
+  )
+})
+
+test('computeNetWorth with precomputed accountMovementTotals outperforms fallback scan at 5,000 movements', () => {
+  const ledger = makeSyntheticLedger(5_000, 5)
+  const precomputedTotals = buildAccountMovementTotals(ledger.movements)
+
+  // Warm up JIT for fair comparison.
+  for (let i = 0; i < 20; i++) {
+    assert.deepEqual(computeNetWorth(ledger, precomputedTotals), computeNetWorth(ledger))
+  }
+
+  const iterations = 100
+  let fallbackMs = 0
+  let precomputedMs = 0
+  let fallbackSummary = computeNetWorth(ledger)
+  let precomputedSummary = computeNetWorth(ledger, precomputedTotals)
+
+  for (let i = 0; i < iterations; i++) {
+    const tFallback = performance.now()
+    fallbackSummary = computeNetWorth(ledger)
+    fallbackMs += performance.now() - tFallback
+
+    const tPrecomputed = performance.now()
+    precomputedSummary = computeNetWorth(ledger, precomputedTotals)
+    precomputedMs += performance.now() - tPrecomputed
+  }
+
+  assert.deepEqual(precomputedSummary, fallbackSummary)
+  assert.ok(
+    precomputedMs < fallbackMs * 0.5,
+    `Expected computeNetWorth with precomputed totals (${precomputedMs.toFixed(2)} ms over ${iterations} runs) to be at least 50% faster than fallback scan (${fallbackMs.toFixed(2)} ms)`,
   )
 })
