@@ -1,4 +1,4 @@
-import { clearStorage, readStorage, writeStorage } from './vaultStorage.ts'
+import { clearStorage, readRevision, readStorage, writeStorage } from './vaultStorage.ts'
 import type { SavedValuation } from './RevolutValuation'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
@@ -200,14 +200,14 @@ function toStorageError(cause: unknown, fallback: string): VaultError {
 }
 
 export async function resetVault() {
-  let raw: string | null
+  let expectedRevision: number | null
   try {
-    raw = readStorage()
+    expectedRevision = readRevision()
   } catch (cause) {
     throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Ricarica la pagina e riprova.')
   }
   try {
-    await clearStorage(raw)
+    await clearStorage(expectedRevision)
   } catch (cause) {
     throw toStorageError(cause, 'Impossibile azzerare l’archivio locale. Verifica i permessi di archiviazione e riprova.')
   }
@@ -215,8 +215,10 @@ export async function resetVault() {
 
 export async function unlockVault(password: string, backup?: string, options?: UnlockOptions) {
   let raw: string | null
+  let initialRevision: number | null
   try {
     raw = readStorage()
+    initialRevision = readRevision()
   } catch (cause) {
     throw toStorageError(cause, 'Impossibile leggere lo spazio locale del dispositivo. Ricarica la pagina e riprova.')
   }
@@ -256,27 +258,26 @@ export async function unlockVault(password: string, backup?: string, options?: U
   } else {
     ledger = emptyLedger
   }
-  let revision = raw
+  let revision: number | null = initialRevision
   let currentLedger = ledger
   async function save(next: Ledger, previous: Ledger = currentLedger) {
     if (previous !== currentLedger) throw new VaultError('storage-failure', 'Archivio aggiornato durante l’operazione. Riprova.')
     const expected = revision
-    const iv = crypto.getRandomValues(new Uint8Array(12))
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
-    let currentStored: string | null
+    let currentRevision: number | null
     try {
-      currentStored = readStorage()
+      currentRevision = readRevision()
     } catch (cause) {
       throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
     }
-    if (currentStored !== expected) throw new VaultError('storage-failure', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+    if (currentRevision !== expected) throw new VaultError('storage-failure', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
     const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
     try {
-      await writeStorage(expected, serialized)
+      revision = await writeStorage(expected, serialized)
     } catch (cause) {
       throw toStorageError(cause, 'Impossibile salvare l’archivio nello spazio locale. Verifica lo spazio disponibile o le impostazioni di privacy del browser e riprova.')
     }
-    revision = serialized
     currentLedger = next
   }
   if (!stored || fromBackup) await save(ledger)
