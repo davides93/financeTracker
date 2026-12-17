@@ -2,13 +2,12 @@
 
 import argparse
 import csv
-import json
 import math
 import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from .core import max_abs_log_return, read_series, write_price_series_csv
+from .core import max_abs_log_return, read_series, save_json, write_price_series_csv
 
 
 def read_portfolio(path):
@@ -128,14 +127,10 @@ def main():
             result = {**position, "status": "failed", "error": str(error)}
         results.append(result)
         print(f"{position['ticker']}: {result['status']}", flush=True)
-    with (root / "manifest.json").open("x", encoding="utf-8") as stream:
-        json.dump(
-            {"assets": results, "purpose": "personal_research", "orders_placed": False},
-            stream,
-            indent=2,
-            allow_nan=False,
-        )
-        stream.write("\n")
+    save_json(
+        root / "manifest.json",
+        {"assets": results, "purpose": "personal_research", "orders_placed": False},
+    )
     if any(result["status"] == "failed" for result in results):
         raise SystemExit(
             "Some downloads failed; inspect manifest.json before using any data"
