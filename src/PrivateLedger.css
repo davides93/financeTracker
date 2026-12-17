@@ -2,6 +2,20 @@
 .private-ledger form > label { display: grid; gap: 5px; min-width: 0; }
 .private-ledger form > label input, .private-ledger form > label select { font: inherit; max-width: 100%; padding: 8px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329; }
 .private-ledger li { margin-block: 7px; overflow-wrap: anywhere; }
+.vault-stack { display: grid; gap: 16px; }
+.private-ledger .vault-alert { margin: 0 0 16px; }
+.vault-status { margin: 0 0 16px; padding: 12px 14px; border-radius: 9px; background: #eef6ef; border: 1px solid #bfd7c3; color: #1d5c45; font-size: 13px; font-weight: 500; }
+.vault-warning { margin: 12px 0; padding: 11px 13px; border-radius: 8px; background: #fbf4e6; border: 1px solid #e6cfa1; color: #6e4e14; font-size: 12.5px; line-height: 1.45; }
+.vault-tip { margin: 10px 0 0; padding: 10px 13px; border-radius: 8px; background: #eef4ee; border: 1px solid #cfe0d0; color: #2b4c3d; font-size: 12.5px; line-height: 1.45; }
+.vault-export-plain h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.vault-export-plain { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.vault-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.vault-confirm-box { margin-top: 12px; padding: 13px 14px; border-radius: 9px; background: #fdf4f2; border: 1px solid #e7beb7; }
+.vault-confirm-box p { margin: 0; font-size: 13px; color: #5b261f; }
+.danger-button { height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid #b53f30; background: #c54837; color: white; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.danger-button:hover:not(:disabled) { background: #ab3b2c; }
+.danger-button:disabled { opacity: 0.5; cursor: not-allowed; }
+
 .private-ledger .history-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
 .private-ledger .history-filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .private-ledger .history-filters input { font: inherit; padding: 4px 6px; border: 1px solid #cbd4d9; border-radius: 6px; background: white; color: #192329; }

@@ -1,7 +1,15 @@
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeStorage } from '../src/vaultStorage.ts'
-import { emptyLedger, encryptedBackup, hasVault, resetVault, unlockVault, VaultError } from '../src/ledgerVault.ts'
+import {
+  emptyLedger,
+  encryptedBackup,
+  hasVault,
+  MAX_BACKUP_BYTES,
+  resetVault,
+  unlockVault,
+  VaultError,
+} from '../src/ledgerVault.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 
 const STORAGE_KEY = 'orizzonte.private-ledger.v1' // Public localStorage identifier, not a credential. gitleaks:allow
@@ -48,7 +56,15 @@ beforeEach(async () => {
   await initializeStorage()
 })
 
-async function createLegacyV1Envelope(password: string, ledger: Ledger): Promise<string> {
+async function assertVaultError(promise: Promise<unknown>, expectedCode: VaultError['code']) {
+  await assert.rejects(promise, (err: unknown) => {
+    assert.ok(err instanceof VaultError, `Expected VaultError, got ${String(err)}`)
+    assert.equal(err.code, expectedCode)
+    return true
+  })
+}
+
+async function createLegacyV1Envelope(password: string, payload: unknown): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
@@ -59,12 +75,13 @@ async function createLegacyV1Envelope(password: string, ledger: Ledger): Promise
     false,
     ['encrypt', 'decrypt'],
   )
-  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(ledger)))
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(payload)))
   return JSON.stringify({ salt: [...salt], iv: [...iv], data: [...new Uint8Array(data)] })
 }
 
 test('creates, saves, and unlocks a vault with the right passphrase, and throws wrong-passphrase on mismatch', async () => {
   assert.equal(hasVault(), false)
+  await assertVaultError(unlockVault('short-pass'), 'passphrase-too-short')
   const created = await unlockVault('passphrase-di-prova-123')
   assert.equal(hasVault(), true)
   const updatedLedger = {
@@ -83,7 +100,7 @@ test('creates, saves, and unlocks a vault with the right passphrase, and throws 
   )
 })
 
-test('throws typed invalid-json and invalid-schema errors without overwriting existing vault', async () => {
+test('throws typed invalid-json, backup-too-large, and invalid-schema errors without overwriting existing vault', async () => {
   const created = await unlockVault('passphrase-originale-123')
   await created.save({
     ...created.ledger,
@@ -104,26 +121,71 @@ test('throws typed invalid-json and invalid-schema errors without overwriting ex
   )
   assert.equal(encryptedBackup(), originalRaw)
 
-  // Create a valid encrypted envelope whose decrypted payload has an invalid ledger schema
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const material = await crypto.subtle.importKey('raw', encoder.encode('passphrase-backup-1234'), 'PBKDF2', false, ['deriveKey'])
-  const key = await crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' },
-    material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+  await assertVaultError(
+    unlockVault('passphrase-originale-123', 'x'.repeat(MAX_BACKUP_BYTES + 1), { replace: true }),
+    'backup-too-large',
   )
-  const encryptedBadSchema = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
-    key,
-    encoder.encode(JSON.stringify({ accounts: 'not-an-array' })),
-  )
-  const badSchemaBackup = JSON.stringify({ salt: [...salt], iv: [...iv], data: [...new Uint8Array(encryptedBadSchema)] })
+  assert.equal(encryptedBackup(), originalRaw)
 
+  const badSchemaBackup = await createLegacyV1Envelope('passphrase-backup-1234', { accounts: 'not-an-array' })
   await assert.rejects(
     () => unlockVault('passphrase-backup-1234', badSchemaBackup, { replace: true }),
     (err: unknown) => err instanceof VaultError && err.code === 'invalid-schema',
   )
   assert.equal(encryptedBackup(), originalRaw)
+})
+
+test('rotates passphrase with fresh salt and IV, rejects wrong current passphrase, and keeps session writable', async () => {
+  const vault = await unlockVault('initial-passphrase-1234')
+  const ledgerWithData: Ledger = {
+    accounts: [{ id: 'acc-1', name: 'Carta', provider: 'Revolut', opening: 50000 }],
+    movements: [],
+    spaces: [],
+  }
+  await vault.save(ledgerWithData, vault.ledger)
+  const beforeRaw = encryptedBackup()!
+  const beforeEnvelope = JSON.parse(beforeRaw) as { v: number; salt: string; iv: string; data: string }
+
+  await assertVaultError(
+    vault.changePassphrase('wrong-current-pass', 'rotated-passphrase-5678', 'rotated-passphrase-5678'),
+    'wrong-passphrase',
+  )
+  await assertVaultError(
+    vault.changePassphrase('initial-passphrase-1234', 'rotated-passphrase-5678', 'different-confirm-5678'),
+    'passphrase-mismatch',
+  )
+  await assertVaultError(
+    vault.changePassphrase('initial-passphrase-1234', 'short', 'short'),
+    'passphrase-too-short',
+  )
+  assert.equal(encryptedBackup(), beforeRaw)
+
+  await vault.changePassphrase('initial-passphrase-1234', 'rotated-passphrase-5678', 'rotated-passphrase-5678')
+  const afterRaw = encryptedBackup()!
+  const afterEnvelope = JSON.parse(afterRaw) as { v: number; salt: string; iv: string; data: string }
+  assert.equal(afterEnvelope.v, 2)
+  assert.notEqual(afterEnvelope.salt, beforeEnvelope.salt)
+  assert.notEqual(afterEnvelope.iv, beforeEnvelope.iv)
+
+  // Active session can still save using the newly rotated key and revision
+  const updatedLedger: Ledger = {
+    ...ledgerWithData,
+    movements: [{ id: 'mov-2', account: 'acc-1', date: '2026-11-02', label: 'Stipendio', cents: 200000, kind: 'income' }],
+  }
+  await vault.save(updatedLedger, ledgerWithData)
+
+  await assertVaultError(unlockVault('initial-passphrase-1234'), 'wrong-passphrase')
+  const reopened = await unlockVault('rotated-passphrase-5678')
+  assert.deepEqual(reopened.ledger, updatedLedger)
+
+  // Concurrent modification detection during passphrase rotation
+  const concurrentA = await unlockVault('rotated-passphrase-5678')
+  const concurrentB = await unlockVault('rotated-passphrase-5678')
+  await concurrentA.save({ ...updatedLedger, spaces: [{ id: 'sp-1', name: 'Casa', member: 'Alex', expenses: [] }] }, concurrentA.ledger)
+  await assertVaultError(
+    concurrentB.changePassphrase('rotated-passphrase-5678', 'new-passphrase-9999', 'new-passphrase-9999'),
+    'concurrent-modification',
+  )
 })
 
 test('blocks backup restore over existing vault unless replace is true, validates before overwriting, and supports resetVault', async () => {
@@ -167,6 +229,10 @@ test('blocks backup restore over existing vault unless replace is true, validate
   assert.equal(restored.ledger.accounts.length, 1)
   assert.equal(restored.ledger.accounts[0].name, 'Conto Ripristinato')
   assert.notEqual(encryptedBackup(), localRaw)
+
+  // Also supports overwrite: true alias
+  const restoredAlias = await unlockVault('passphrase-backup-valido', backupPayload, { overwrite: true })
+  assert.equal(restoredAlias.ledger.accounts[0].name, 'Conto Ripristinato')
 
   // Reset clears storage
   await resetVault()

@@ -5,8 +5,9 @@ import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
-import { encryptedBackup } from './ledgerVault'
+import { encryptedBackup, MIN_PASSPHRASE_LENGTH } from './ledgerVault'
 import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
+import { exportAccountsCsv, exportMovementsCsv, exportReadableJson } from './ledgerExport'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
@@ -16,6 +17,8 @@ import type { FieldErrors } from './useFieldErrors'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
+type PlainExportKind = 'movements-csv' | 'accounts-csv' | 'json'
+
 const money = formatCents
 const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
 const formatTimestamp = (iso: string) => {
@@ -42,6 +45,19 @@ function parseCents(value: string): { ok: true; value: number } | { ok: false; e
     return { ok: false, error: 'Inserisci un importo con al massimo due decimali.' }
   }
   return { ok: true, value: Math.round(Number(normalized) * 100) }
+}
+function downloadFile(filename: string, content: string, mimeType: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mimeType }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+const plainExportLabels: Record<PlainExportKind, string> = {
+  'movements-csv': 'CSV movimenti',
+  'accounts-csv': 'CSV conti',
+  json: 'JSON leggibile',
 }
 
 const accountFieldLabels: Record<string, string> = {
@@ -163,17 +179,20 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [pendingPlainExport, setPendingPlainExport] = useState<PlainExportKind>()
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
+    setPendingPlainExport(undefined)
   }
   function handleLock() {
     setError('')
     setNotice('')
     setFrom('')
     setThrough('')
+    setPendingPlainExport(undefined)
     onLock()
   }
   const accountErrors = useFieldErrors()
@@ -206,9 +225,23 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       setNotice('Salvato nell’archivio privato.')
     })
   }
+  function executePlainExport(kind: PlainExportKind) {
+    if (!ledger) return
+    if (kind === 'movements-csv') {
+      downloadFile('finance-tracker-movimenti.csv', exportMovementsCsv(ledger), 'text/csv;charset=utf-8')
+      setNotice('CSV dei movimenti esportato in chiaro.')
+    } else if (kind === 'accounts-csv') {
+      downloadFile('finance-tracker-conti.csv', exportAccountsCsv(ledger), 'text/csv;charset=utf-8')
+      setNotice('CSV dei conti esportato in chiaro.')
+    } else {
+      downloadFile('finance-tracker-leggibile.json', exportReadableJson(ledger), 'application/json;charset=utf-8')
+      setNotice('JSON leggibile dell’archivio esportato in chiaro.')
+    }
+    setPendingPlainExport(undefined)
+  }
   return <div className="investment private-ledger">
     <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
-    {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <p className="vault-alert" role="alert">{error}</p>}{notice && <p className="vault-status" role="status">{notice}</p>}
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
           <h2 className="net-worth-label">Patrimonio netto totale</h2>
@@ -573,17 +606,58 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         money,
         netWorth,
       })} />}
-      {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
-        <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
-        <button className="quiet-button" disabled={busy} onClick={() => {
-          const backup = encryptedBackup()
-          if (!backup) return
-          const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }))
-          const link = document.createElement('a')
-          link.href = url
-          link.download = 'finance-tracker-cifrato.json'
-          link.click()
-          setTimeout(() => URL.revokeObjectURL(url), 1000)
-        }}>Esporta copia cifrata</button></article>}
+      {page === 'Profilo' && <div className="vault-stack">
+        <article className="panel investment-panel">
+          <h2>Backup ed esportazione</h2>
+          <p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
+          <p>Per ripristinare la copia cifrata servono il file e la stessa passphrase.</p>
+          <div className="vault-actions">
+            <button type="button" className="connect" disabled={busy} onClick={() => {
+              const backup = encryptedBackup()
+              if (!backup) return
+              downloadFile('finance-tracker-cifrato.json', backup, 'application/json')
+              setNotice('Copia cifrata esportata.')
+            }}>Esporta copia cifrata</button>
+          </div>
+          <div className="vault-export-plain">
+            <h3>Esportazione leggibile (non cifrata)</h3>
+            <p className="vault-warning">Attenzione: i file CSV e JSON leggibili non sono cifrati. Chiunque abbia accesso al file potrà leggere conti, saldi e movimenti in chiaro.</p>
+            <div className="vault-actions">
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport('movements-csv')}>Esporta CSV movimenti</button>
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport('accounts-csv')}>Esporta CSV conti</button>
+              <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport('json')}>Esporta JSON</button>
+            </div>
+            {pendingPlainExport && <div className="vault-confirm-box">
+              <p><strong>Conferma esportazione in chiaro:</strong> stai per scaricare un file <strong>non cifrato</strong> ({plainExportLabels[pendingPlainExport]}) sul tuo dispositivo.</p>
+              <div className="vault-actions">
+                <button type="button" className="danger-button" disabled={busy} onClick={() => executePlainExport(pendingPlainExport)}>Conferma download non cifrato</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => setPendingPlainExport(undefined)}>Annulla</button>
+              </div>
+            </div>}
+          </div>
+        </article>
+        <article className="panel investment-panel">
+          <h2>Cambia passphrase</h2>
+          <p className="vault-tip">Consiglio: esporta prima una copia cifrata di sicurezza qui sopra nel caso tu voglia tornare alla versione precedente.</p>
+          <form onSubmit={event => {
+            event.preventDefault()
+            const form = event.currentTarget
+            const data = new FormData(form)
+            const currentPassword = String(data.get('currentPassword') ?? '')
+            const nextPassword = String(data.get('nextPassword') ?? '')
+            const confirmNextPassword = String(data.get('confirmNextPassword') ?? '')
+            void run(async () => {
+              await vault.changePassphrase(currentPassword, nextPassword, confirmNextPassword)
+              form.reset()
+              setNotice('Passphrase aggiornata e archivio ricifrato. Usa la nuova passphrase al prossimo accesso.')
+            })
+          }}>
+            <label>Passphrase attuale<input type="password" name="currentPassword" required autoComplete="current-password" /></label>
+            <label>Nuova passphrase<input type="password" name="nextPassword" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
+            <label>Conferma nuova passphrase<input type="password" name="confirmNextPassword" minLength={MIN_PASSPHRASE_LENGTH} required autoComplete="new-password" /></label>
+            <button className="connect" disabled={busy}>Aggiorna passphrase</button>
+          </form>
+        </article>
+      </div>}
   </div>
 }
