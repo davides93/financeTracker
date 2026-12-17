@@ -5,6 +5,69 @@ import type { Report } from './portfolioReport'
 export type Quote = { broker_ticker: string; isin: string; ticker: string; market: string; currency: string; price: number; source: string }
 export type QuoteFile = { as_of: string; quotes: Quote[] }
 export type Valuation = { as_of: string; total_eur: number; rows: (Quote & { quantity: number; value_eur: number })[]; cash_eur: number; missing: string[]; blockers: string[] }
+export type SnapshotSummary = { first_transaction: string; last_transaction: string; transaction_count: number }
+export type SavedValuation = {
+  value: Valuation
+  previousInitialEur: number
+  snapshotSummary?: SnapshotSummary
+  confirmedAt: string
+  previousReport?: Report
+  snapshot?: RevolutSnapshot
+}
+function extractSnapshotSummary(source: unknown): SnapshotSummary | undefined {
+  if (!source || typeof source !== 'object') return undefined
+  const s = source as Record<string, unknown>
+  if (
+    typeof s.first_transaction === 'string' &&
+    typeof s.last_transaction === 'string' &&
+    typeof s.transaction_count === 'number' &&
+    Number.isFinite(s.transaction_count)
+  ) {
+    return {
+      first_transaction: s.first_transaction,
+      last_transaction: s.last_transaction,
+      transaction_count: s.transaction_count,
+    }
+  }
+  return undefined
+}
+export function getPreviousInitialEur(saved: { previousInitialEur?: number; previousReport?: Report }): number {
+  if (typeof saved.previousInitialEur === 'number' && Number.isFinite(saved.previousInitialEur)) {
+    return saved.previousInitialEur
+  }
+  const legacy = saved.previousReport?.config?.accounts?.revolut?.initial_eur
+  return typeof legacy === 'number' && Number.isFinite(legacy) ? legacy : 0
+}
+export function createSavedValuation(
+  value: Valuation,
+  previousReport: Report,
+  snapshot: RevolutSnapshot,
+  confirmedAt = new Date().toISOString(),
+): SavedValuation {
+  const rawPrevious = previousReport.config?.accounts?.revolut?.initial_eur
+  const previousInitialEur = typeof rawPrevious === 'number' && Number.isFinite(rawPrevious) ? rawPrevious : 0
+  return {
+    value,
+    previousInitialEur,
+    snapshotSummary: {
+      first_transaction: snapshot.first_transaction,
+      last_transaction: snapshot.last_transaction,
+      transaction_count: snapshot.transaction_count,
+    },
+    confirmedAt,
+  }
+}
+export function normalizeSavedValuation(saved: SavedValuation): SavedValuation {
+  const previousInitialEur = getPreviousInitialEur(saved)
+  const snapshotSummary = extractSnapshotSummary(saved.snapshotSummary) ?? extractSnapshotSummary(saved.snapshot)
+  const normalized: SavedValuation = {
+    value: saved.value,
+    previousInitialEur,
+    confirmedAt: saved.confirmedAt,
+  }
+  if (snapshotSummary) normalized.snapshotSummary = snapshotSummary
+  return normalized
+}
 const day = 86400000
 export function parseQuotes(text: string, today = new Date().toISOString().slice(0, 10)): QuoteFile {
   if (text.length > 500000) throw new Error('File quotazioni troppo grande.')
