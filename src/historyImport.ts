@@ -1,4 +1,5 @@
 import type {
+  Category,
   CsvColumnMapping,
   CsvDateFormat,
   CsvDelimiter,
@@ -6,8 +7,10 @@ import type {
   ImportBatch,
   Ledger,
   Movement,
+  PayeeRule,
   SavedImportProfile,
 } from './ledgerVault'
+import { matchPayeeRule } from './categoriesBudgets.ts'
 
 export type RawCsvRow = {
   lineNumber: number
@@ -42,6 +45,8 @@ export type CsvImportOptions = {
   numberFormat?: CsvNumberFormat
   defaultCurrency?: 'EUR' | ''
   columns?: Partial<CsvColumnIndices>
+  payeeRules?: PayeeRule[]
+  categories?: Category[]
 }
 
 export type CsvImportResult = {
@@ -471,6 +476,10 @@ export async function prepareHistoryWithOptions(
   const numberFormat = options.numberFormat ?? detectNumberFormat(amountSamples)
 
   const known = new Set(existing.map(m => m.id))
+  const validCategoryIds = options.categories
+    ? new Set(options.categories.map(c => c.id))
+    : undefined
+  const activeRules = options.payeeRules ?? []
   const occurrences = new Map<string, number>()
   const movements: Movement[] = []
   const errors: CsvRowError[] = []
@@ -662,7 +671,19 @@ export async function prepareHistoryWithOptions(
       continue
     }
     known.add(id)
-    movements.push({ id, account, date, label, cents, kind: cents < 0 ? 'expense' : 'income' })
+    const matchedCategoryId = activeRules.length > 0
+      ? matchPayeeRule(label, activeRules, validCategoryIds)
+      : undefined
+    const movement: Movement = {
+      id,
+      account,
+      date,
+      label,
+      cents,
+      kind: cents < 0 ? 'expense' : 'income',
+      ...(matchedCategoryId ? { categoryId: matchedCategoryId } : {}),
+    }
+    movements.push(movement)
   }
 
   movements.sort((a, b) => a.date.localeCompare(b.date))
