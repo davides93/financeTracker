@@ -6,11 +6,12 @@ import { PaginatedList } from './PaginatedList'
 import { useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
 import { encryptedBackup } from './ledgerVault'
-import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
+import type { Ledger, Movement, unlockVault } from './ledgerVault'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
-import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
+import { computeNetWorth, formatIsoDateIt } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { FormErrorSummary, FormField } from './FormField'
+import { SharedSpacesSection } from './SharedSpacesSection'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 import './PrivateLedger.css'
@@ -56,104 +57,6 @@ const movementFieldLabels: Record<string, string> = {
   amount: 'Importo in EUR',
 }
 
-const spaceFieldLabels: Record<string, string> = {
-  name: 'Spazio',
-  member: 'Partecipante',
-}
-
-const expenseFieldLabels: Record<string, string> = {
-  label: 'Spesa',
-  amount: 'Importo in EUR',
-}
-
-function SpaceExpenseForm({
-  space,
-  busy,
-  onSave,
-}: {
-  space: Space
-  busy: boolean
-  onSave: (form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
-}) {
-  const expenseErrors = useFieldErrors()
-
-  return (
-    <form
-      noValidate
-      onSubmit={event => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const d = new FormData(form)
-        const label = field(d, 'label')
-        const parsedAmount = parseCents(field(d, 'amount'))
-        const nextErrors: FieldErrors = {}
-        if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
-        if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
-        else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
-        if (Object.keys(nextErrors).length > 0) {
-          expenseErrors.setErrors(nextErrors)
-          return
-        }
-        const amount = parsedAmount.ok ? parsedAmount.value : 0
-        const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-        expenseErrors.clearAll()
-        onSave(
-          form,
-          current => ({
-            ...current,
-            spaces: current.spaces.map(s =>
-              s.id === space.id
-                ? { ...s, expenses: [...s.expenses, { id: crypto.randomUUID(), label, cents: amount, payer }] }
-                : s,
-            ),
-          }),
-          () => expenseErrors.clearAll(),
-        )
-      }}
-    >
-      <FormErrorSummary
-        errors={expenseErrors.errors}
-        fieldLabels={expenseFieldLabels}
-        fieldId={expenseErrors.fieldId}
-        submitCount={expenseErrors.submitCount}
-      />
-      <FormField label="Spesa" id={expenseErrors.fieldId('label')} error={expenseErrors.errors.label}>
-        {props => (
-          <input
-            {...props}
-            name="label"
-            maxLength={120}
-            required
-            onChange={() => expenseErrors.clearField('label')}
-          />
-        )}
-      </FormField>
-      <FormField label="Importo in EUR" id={expenseErrors.fieldId('amount')} error={expenseErrors.errors.amount}>
-        {props => (
-          <input
-            {...props}
-            name="amount"
-            required
-            inputMode="decimal"
-            onChange={() => expenseErrors.clearField('amount')}
-          />
-        )}
-      </FormField>
-      <FormField label="Pagato da" id={expenseErrors.fieldId('payer')}>
-        {props => (
-          <select {...props} name="payer">
-            <option value="me">Io</option>
-            <option value="other">{space.member}</option>
-          </select>
-        )}
-      </FormField>
-      <div className="form-submit-slot">
-        <button className="connect" disabled={busy}>Aggiungi spesa</button>
-      </div>
-    </form>
-  )
-}
-
 export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
 }) {
@@ -178,7 +81,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   }
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
-  const spaceErrors = useFieldErrors()
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
@@ -204,6 +106,15 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       form.reset()
       onSuccess?.()
       setNotice('Salvato nell’archivio privato.')
+    })
+  }
+  function saveLedgerState(update: (current: Ledger) => Ledger, noticeText = 'Salvato nell’archivio privato.', onSuccess?: () => void) {
+    void run(async () => {
+      const next = update(vault.ledger)
+      await vault.save(next, vault.ledger)
+      onUnlock({ ...vault, ledger: next })
+      onSuccess?.()
+      setNotice(noticeText)
     })
   }
   return <div className="investment private-ledger">
@@ -496,70 +407,14 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           renderItem={m => <>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
         />
       </article>}
-      {page === 'Condivisi' && <>
-        <article className="panel investment-panel"><h2>Spazi condivisi locali</h2><p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
-          <form noValidate onSubmit={event => {
-            event.preventDefault()
-            const form = event.currentTarget
-            const d = new FormData(form)
-            const name = field(d, 'name')
-            const member = field(d, 'member')
-            const nextErrors: FieldErrors = {}
-            if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
-            if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
-            if (Object.keys(nextErrors).length > 0) {
-              setError('')
-              spaceErrors.setErrors(nextErrors)
-              return
-            }
-            spaceErrors.clearAll()
-            saveLedger(
-              form,
-              current => ({ ...current, spaces: [...current.spaces, { id: crypto.randomUUID(), name, member, expenses: [] }] }),
-              () => spaceErrors.clearAll(),
-            )
-          }}>
-            <FormErrorSummary
-              errors={spaceErrors.errors}
-              fieldLabels={spaceFieldLabels}
-              fieldId={spaceErrors.fieldId}
-              submitCount={spaceErrors.submitCount}
-            />
-            <FormField label="Spazio" id={spaceErrors.fieldId('name')} error={spaceErrors.errors.name}>
-              {props => (
-                <input
-                  {...props}
-                  name="name"
-                  maxLength={80}
-                  required
-                  onChange={() => spaceErrors.clearField('name')}
-                />
-              )}
-            </FormField>
-            <FormField label="Partecipante" id={spaceErrors.fieldId('member')} error={spaceErrors.errors.member}>
-              {props => (
-                <input
-                  {...props}
-                  name="member"
-                  maxLength={80}
-                  required
-                  onChange={() => spaceErrors.clearField('member')}
-                />
-              )}
-            </FormField>
-            <div className="form-submit-slot">
-              <button className="connect" disabled={busy}>Crea spazio</button>
-            </div>
-          </form>
-        </article>
-        {ledger.spaces.map(space => {
-          const net = spaceNetBalanceCents(space)
-          return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
-            <SpaceExpenseForm space={space} busy={busy} onSave={saveLedger} />
-            <ul>{space.expenses.map(item => <li key={item.id}>{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
-          </article>
-        })}
-      </>}
+      {page === 'Condivisi' && (
+        <SharedSpacesSection
+          ledger={ledger}
+          busy={busy}
+          onSaveLedger={saveLedgerState}
+          onNotice={setNotice}
+        />
+      )}
       {page !== 'Profilo' && <LocalCopilot key={page} context={() => buildPrivateLedgerCopilotContext({
         page,
         ledger,

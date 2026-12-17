@@ -1,4 +1,5 @@
 import type { Ledger, Space } from './ledgerVault'
+import { computeSpaceBalances } from './sharedSpaces.ts'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -44,10 +45,7 @@ export function accountBalanceCents(ledger: Ledger, accountId: string): number {
 }
 
 export function spaceNetBalanceCents(space: Space): number {
-  return space.expenses.reduce(
-    (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
-    0,
-  )
+  return computeSpaceBalances(space).myNetCents
 }
 
 export function computeNetWorth(ledger: Ledger): NetWorthSummary {

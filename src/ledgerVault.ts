@@ -36,8 +36,47 @@ export type ImportBatch = {
 }
 export type Account = { id: string; name: string; provider: string; opening: number }
 export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; importBatchId?: string }
-export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
-export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
+export type SpaceParticipant = {
+  id: string
+  name: string
+  isLocal?: boolean
+}
+export type SplitMode = 'equal' | 'exact' | 'percentage'
+export type ExpenseShare = {
+  participantId: string
+  cents: number
+  percentageBps?: number
+}
+export type SharedExpense = {
+  id: string
+  date?: string
+  label: string
+  cents: number
+  payer: string
+  splitMode?: SplitMode
+  splits?: ExpenseShare[]
+  linkedMovementId?: string
+  linkedAccountId?: string
+}
+export type SpaceSettlement = {
+  id: string
+  date: string
+  fromParticipantId: string
+  toParticipantId: string
+  cents: number
+  note?: string
+  voidedAt?: string
+  linkedMovementId?: string
+  linkedAccountId?: string
+}
+export type Space = {
+  id: string
+  name: string
+  member?: string
+  participants?: SpaceParticipant[]
+  expenses: SharedExpense[]
+  settlements?: SpaceSettlement[]
+}
 export type Ledger = {
   accounts: Account[]
   movements: Movement[]

@@ -1,5 +1,6 @@
 import type { Account, Ledger, Movement } from './ledgerVault.ts'
 import type { NetWorthSummary } from './netWorth.ts'
+import { buildSpaceCopilotSummary } from './sharedSpaces.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -60,7 +61,7 @@ export function buildPrivateLedgerCopilotContext({
   netWorth?: NetWorthSummary
 }): string {
   return JSON.stringify(page === 'Condivisi'
-    ? { spazi: ledger.spaces }
+    ? { spazi: ledger.spaces.map(space => buildSpaceCopilotSummary(space, money)) }
     : {
       ...(page === 'Panoramica' && netWorth && {
         patrimonioNetto: {

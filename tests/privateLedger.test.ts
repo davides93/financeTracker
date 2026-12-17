@@ -150,7 +150,16 @@ test('derives identical account names, balances, period expenses, sort order, an
         money: hoistedMoney,
       })
 
-      assert.equal(derivedCopilot, baselineCopilot)
+      if (page === 'Condivisi') {
+        const parsed = JSON.parse(derivedCopilot) as { spazi: Array<{ nome: string; partecipanti: string[]; mioSaldoNetto: string }> }
+        assert.equal(parsed.spazi.length, 1)
+        assert.equal(parsed.spazi[0].nome, 'Vacanza')
+        assert.deepEqual(parsed.spazi[0].partecipanti, ['Io', 'Sam'])
+        assert.equal(parsed.spazi[0].mioSaldoNetto, hoistedMoney(-2100))
+        assert.ok(!derivedCopilot.includes('"id"'))
+      } else {
+        assert.equal(derivedCopilot, baselineCopilot)
+      }
     }
   }
 })
