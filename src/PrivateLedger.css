@@ -25,7 +25,7 @@
 .vault-visibility-toggle { position: absolute; right: 4px; top: 4px; bottom: 4px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: #55605a; font-size: 12.5px; font-weight: 500; cursor: pointer; }
 .vault-visibility-toggle:hover:not(:disabled) { color: #18201c; background: #f2f4f1; }
 .vault-visibility-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
-.vault-field-hint { margin: 2px 0 0; font-size: 12px; color: #647069; line-height: 1.45; }
+.vault-field-hint { margin: 2px 0 0; font-size: 12px; color: #475048; line-height: 1.45; }
 
 .vault-alert { display: flex; align-items: flex-start; gap: 10px; padding: 11px 14px; border: 1px solid #fecdd3; border-radius: 8px; background: #fff1f2; color: #9f1239; font-size: 13px; line-height: 1.45; }
 .vault-alert-icon { width: 17px; height: 17px; flex: none; margin-top: 1px; color: #e11d48; }
