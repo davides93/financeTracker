@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
+import { formatDocumentTitle } from './documentTitle'
 import type { unlockVault } from './ledgerVault'
 
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
@@ -32,6 +33,7 @@ const MOBILE_QUERY = '(max-width: 760px)'
 function App() {
   const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Awaited<ReturnType<typeof unlockVault>>>()
+  const isVaultUnlocked = Boolean(vault)
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(MOBILE_QUERY).matches
@@ -40,6 +42,10 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    document.title = formatDocumentTitle(activeNav, isVaultUnlocked)
+  }, [activeNav, isVaultUnlocked])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
