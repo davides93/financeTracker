@@ -283,6 +283,7 @@ export function postDueSchedule(
     if (schedule.kind === 'transfer' && (!schedule.targetAccount || schedule.targetAccount === schedule.account)) {
       return { ledger, posted: false, reason: 'invalid-transfer' }
     }
+    const transferGroup = schedule.kind === 'transfer' && schedule.targetAccount ? crypto.randomUUID() : undefined
     const baseMovement: Movement = {
       id: crypto.randomUUID(),
       account: schedule.account,
@@ -290,6 +291,7 @@ export function postDueSchedule(
       label: schedule.label,
       kind: schedule.kind,
       cents: schedule.kind === 'income' ? effectiveCents : -effectiveCents,
+      ...(transferGroup ? { transferGroup } : {}),
       scheduleId: schedule.id,
       scheduleCycleDate: cycleDate,
     }
