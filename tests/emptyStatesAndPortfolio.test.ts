@@ -56,10 +56,18 @@ describe('Empty states, Blocca archivio button, and labeled forecast chart', asy
         React.createElement(PrivateLedger, {
           page,
           vault: emptyVault,
-          onUnlock: () => {},
+          saving: false,
           onLock: () => {},
           onNavigate: () => {},
           onNotify: () => {},
+          onCommit: async () => {},
+          canUndo: false,
+          canRedo: false,
+          onUndo: async () => {},
+          onRedo: async () => {},
+          statusNotice: '',
+          statusError: '',
+          onDismissStatus: () => {},
         }),
       )
       assert.ok(html.includes('Aggiungi un conto'), `${page} should render Aggiungi un conto button`)
