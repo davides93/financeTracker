@@ -1,3 +1,4 @@
+import { demoVault } from "./demo"
 import { RevolutValuation } from './RevolutValuation'
 import { RevolutInvestments } from './RevolutInvestments'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -17,8 +18,9 @@ const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'walle
 const MOBILE_QUERY = '(max-width: 760px)'
 
 function App() {
-  const [activeNav, setActiveNav] = useState('Panoramica')
-  const [vault, setVault] = useState<Vault>()
+  const demo = import.meta.env.MODE === 'demo'
+  const [activeNav, setActiveNav] = useState(demo ? 'Spese' : 'Panoramica')
+  const [vault, setVault] = useState<Vault | undefined>(() => demo ? demoVault() : undefined)
   const locked = !vault
   const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
   const [saving, setSaving] = useState(false)
@@ -31,7 +33,7 @@ function App() {
   )
   const [menuOpen, setMenuOpen] = useState(false)
 
-  const vaultRef = useRef<Vault | undefined>(undefined)
+  const vaultRef = useRef<Vault | undefined>(vault)
   const historyRef = useRef<LedgerHistory>(history)
   const busyRef = useRef(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
@@ -253,8 +255,8 @@ function App() {
         </>
       )}
     </aside>
-    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
-      ? <VaultGate onUnlock={handleUnlock} />
+    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}{!vault
+      ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate onUnlock={handleUnlock} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
         ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
             await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')

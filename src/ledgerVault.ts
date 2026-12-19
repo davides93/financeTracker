@@ -74,6 +74,7 @@ export type Movement = {
   label: string
   cents: number
   kind: 'income' | 'expense' | 'transfer'
+  category?: string
   transferGroup?: string
   importBatchId?: string
   scheduleId?: string
@@ -93,6 +94,7 @@ export type Ledger = {
   accounts: Account[]
   movements: Movement[]
   spaces: Space[]
+  monthlyLimits?: Record<string, number>
   portfolio?: Report
   revolutInvestments?: RevolutSnapshot
   revolutValuation?: SavedValuation

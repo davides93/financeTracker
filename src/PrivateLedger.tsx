@@ -1,5 +1,6 @@
 import type { FormEvent } from 'react'
 import { useMemo, useRef, useState } from 'react'
+import { ExpenseOverview } from './ExpenseOverview'
 import { CsvImportWizard } from './CsvImportWizard'
 import { FormErrorSummary, FormField } from './FormField'
 import { Icon } from './Icon'
@@ -761,6 +762,7 @@ export function PrivateLedger({
           ))}
         </ul>
       </article>}
+      {page === 'Spese' && <ExpenseOverview ledger={ledger} busy={saving || localBusy} save={next => void run(() => onCommit(next, 'Budget aggiornato.'))} />}
       {page === 'Spese' && <UpcomingSchedulesPanel
         dueItems={dueSchedules}
         allSchedules={allSchedules}
@@ -1269,7 +1271,7 @@ export function PrivateLedger({
         <p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
         <button type="button" className="quiet-button" disabled={busy} onClick={() => {
-          const backup = encryptedBackup()
+          const backup = import.meta.env.MODE === 'demo' ? null : encryptedBackup()
           if (!backup) return
           const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }))
           const link = document.createElement('a')

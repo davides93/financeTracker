@@ -36,6 +36,7 @@ export type CsvRowError = {
 }
 
 export type CsvImportOptions = {
+  expenseTracker?: boolean
   delimiter?: CsvDelimiter
   headerRow?: number
   dateFormat?: CsvDateFormat
@@ -503,6 +504,9 @@ export async function prepareHistoryWithOptions(
   }
 
   const header = rawRows[headerRowIndex].cells
+  if (options.expenseTracker && header.join(',') !== 'Date,Description,Category,Amount,Currency') {
+    throw new Error('Il formato del file non corrisponde a Expense Tracker.')
+  }
   const dataRows = rawRows.slice(headerRowIndex + 1)
   const guessed = guessColumnIndices(header)
   const cols: CsvColumnIndices = {
@@ -700,7 +704,8 @@ export async function prepareHistoryWithOptions(
       baseCents = creditCents - Math.abs(debitCents)
     }
 
-    const cents = baseCents - fee
+    const cents = options.expenseTracker ? -Math.abs(baseCents) : baseCents - fee
+    const category = options.expenseTracker ? cells[2]?.trim() : undefined
     if (!Number.isSafeInteger(cents)) {
       addError(
         lineNumber,
@@ -715,7 +720,7 @@ export async function prepareHistoryWithOptions(
     // Preserve exact SHA-256 duplicate detection hash logic
     const typeVal = cols.type >= 0 ? (cells[cols.type] ?? '') : ''
     const extId = cols.externalId >= 0 ? (cells[cols.externalId] ?? '') : ''
-    const fingerprint = JSON.stringify([rawDateCell, label, cents, typeVal])
+    const fingerprint = JSON.stringify([rawDateCell, label, cents, category || typeVal])
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
@@ -726,7 +731,7 @@ export async function prepareHistoryWithOptions(
       continue
     }
     known.add(id)
-    movements.push({ id, account, date, label, cents, kind: cents < 0 ? 'expense' : 'income' })
+    movements.push({ id, account, date, label, cents, ...(category ? {category} : {}), kind: cents < 0 ? 'expense' : 'income' })
   }
 
   movements.sort((a, b) => a.date.localeCompare(b.date))

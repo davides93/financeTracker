@@ -143,6 +143,7 @@ export function CsvImportWizard({
 }: Props) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [account, setAccount] = useState<string>(accounts[0]?.id ?? '')
+  const [expenseTracker, setExpenseTracker] = useState(false)
   const [fileName, setFileName] = useState('')
   const [rawText, setRawText] = useState('')
   const [delimiter, setDelimiter] = useState<CsvDelimiter>(',')
@@ -208,7 +209,9 @@ export function CsvImportWizard({
     try {
       const text = await file.text()
       const detected = detectDelimiter(text)
-      const saved = savedMappings?.[selectedAccountId]
+      const isExpenseFile = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] === 'Date,Description,Category,Amount,Currency'
+      setExpenseTracker(isExpenseFile && file.name.toLowerCase() === 'expenses.csv')
+      const saved = isExpenseFile ? undefined : savedMappings?.[selectedAccountId]
       const activeDelimiter = saved?.delimiter ?? detected
       const rows = parseCsvRows(text, activeDelimiter)
       if (rows.length < 2) {
@@ -307,6 +310,7 @@ export function CsvImportWizard({
         headerRow,
         dateFormat,
         numberFormat,
+        expenseTracker,
         defaultCurrency,
         columns,
         rawRows,
@@ -632,6 +636,10 @@ export function CsvImportWizard({
           </div>
 
           <div className="csv-checkboxes">
+            {headers.join(',') === 'Date,Description,Category,Amount,Currency' && <label className="csv-checkbox">
+              <input type="checkbox" checked={expenseTracker} onChange={e => setExpenseTracker(e.target.checked)} />
+              <span>Expense Tracker · importa gli importi come uscite e conserva le categorie</span>
+            </label>}
             <label className="csv-checkbox">
               <input
                 type="checkbox"
