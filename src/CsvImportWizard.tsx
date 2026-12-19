@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
 import {
   applySavedColumnMapping,
+  collectDateSamples,
+  collectNumberSamples,
   detectDateFormat,
   detectDelimiter,
   detectHeaderRow,
@@ -97,7 +99,6 @@ export function CsvImportWizard({
     const clampedHeader = Math.max(0, Math.min(chosenHeaderRow, Math.max(0, rows.length - 1)))
     setHeaderRow(clampedHeader)
     const headerCells = rows[clampedHeader]?.cells ?? []
-    const dataRows = rows.slice(clampedHeader + 1)
 
     if (saved) {
       const mapped = applySavedColumnMapping(headerCells, saved.columns)
@@ -110,14 +111,8 @@ export function CsvImportWizard({
     } else {
       const guessed = guessColumnIndices(headerCells)
       setColumns(guessed)
-      const dateSamples = dataRows.map(r => (guessed.date >= 0 ? (r.cells[guessed.date] ?? '') : '')).filter(Boolean)
-      const amountSamples = dataRows
-        .flatMap(r => [
-          guessed.amount >= 0 ? (r.cells[guessed.amount] ?? '') : '',
-          guessed.debit >= 0 ? (r.cells[guessed.debit] ?? '') : '',
-          guessed.credit >= 0 ? (r.cells[guessed.credit] ?? '') : '',
-        ])
-        .filter(Boolean)
+      const dateSamples = collectDateSamples(rows, guessed.date, clampedHeader + 1)
+      const amountSamples = collectNumberSamples(rows, guessed, clampedHeader + 1)
       setDateFormat(detectDateFormat(dateSamples))
       setNumberFormat(detectNumberFormat(amountSamples))
       setDefaultCurrency('EUR')
@@ -169,13 +164,18 @@ export function CsvImportWizard({
     try {
       const saved = savedMappings?.[nextAccountId]
       const activeDelimiter = saved?.delimiter ?? detectedDelimiter
-      const rows = parseCsvRows(rawText, activeDelimiter)
+      const rows =
+        activeDelimiter === delimiter && rawRows.length > 0
+          ? rawRows
+          : parseCsvRows(rawText, activeDelimiter)
       const chosenHeader =
         saved && saved.headerRow >= 0 && saved.headerRow < rows.length - 1
           ? saved.headerRow
           : detectHeaderRow(rows)
-      setDelimiter(activeDelimiter)
-      setRawRows(rows)
+      if (rows !== rawRows) {
+        setDelimiter(activeDelimiter)
+        setRawRows(rows)
+      }
       initializeFromRows(rows, chosenHeader, saved)
     } catch (err) {
       setWizardError(err instanceof Error ? err.message : 'Errore nella rilettura del CSV.')
@@ -230,6 +230,7 @@ export function CsvImportWizard({
         numberFormat,
         defaultCurrency,
         columns,
+        rawRows,
       })
       setPreview(result)
       setSearchQuery('')
