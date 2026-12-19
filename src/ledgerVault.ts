@@ -263,13 +263,6 @@ export async function unlockVault(password: string, backup?: string, options?: U
     const expected = revision
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
-    let currentStored: string | null
-    try {
-      currentStored = readStorage()
-    } catch (cause) {
-      throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
-    }
-    if (currentStored !== expected) throw new VaultError('storage-failure', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
     try {
       await writeStorage(expected, serialized)
