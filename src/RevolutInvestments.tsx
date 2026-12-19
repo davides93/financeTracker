@@ -50,7 +50,7 @@ export function RevolutInvestments({ snapshot, save }: {
     }
   }
   return <article className="panel investment-panel">
-    <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>Motore Trading non ancora incluso nel pacchetto. Ripristina un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
+    <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
     <p>Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo. Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale a zero.</p>
     <form noValidate onSubmit={event => {
       event.preventDefault()
@@ -81,7 +81,7 @@ export function RevolutInvestments({ snapshot, save }: {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ account: await accountFile.text(), pnl: await pnlFile.text() }),
         })
-        if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e il motore locale.')
+        if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e che il servizio sul computer sia attivo.')
         setPreview(await response.json() as RevolutSnapshot)
       })
     }}>
