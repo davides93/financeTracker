@@ -15,4 +15,22 @@ Tags with a suffix such as `v0.2.0-rc.1` are published as prereleases and do not
 Run the image locally: `docker run --rm -p 8080:8080 ghcr.io/<owner>/financetracker:X.Y.Z`.
 The package is private to the repository by default; grant access under the package settings on GitHub.
 
+### Refreshing `Dockerfile` base image digests
+
+`Dockerfile` pins its `FROM` base images to multi-arch manifest list SHA-256 digests so releases are reproducible and do not drift when upstream tags move. Because pinned images do not pick up upstream security patches automatically, refresh both digests before cutting a release by inspecting the top-level manifest list digest (not a single-architecture child manifest):
+
+```bash
+docker buildx imagetools inspect node:26-alpine
+docker buildx imagetools inspect nginxinc/nginx-unprivileged:stable-alpine
+```
+
+Alternatively, with [`crane`](https://github.com/google/go-containerregistry/tree/main/cmd/crane):
+
+```bash
+crane digest node:26-alpine
+crane digest nginxinc/nginx-unprivileged:stable-alpine
+```
+
+Update the `@sha256:<digest>` values on both `FROM` lines in `Dockerfile` (keeping the tag before `@sha256:`).
+
 Desktop installers are unsigned. Code signing and notarization (Apple Developer ID) are not configured.
