@@ -2,6 +2,19 @@
 
 Instructions and local verification commands for contributors and coding agents working in this repository.
 
+## Automatic Git Hooks
+
+Install the repository hooks with `npm run hooks:install` (or `node scripts/install-hooks.mjs`; also run automatically during local `npm install` via `prepare`). All hook checks fail closed when a required tool is missing or a check fails.
+
+- **`.githooks/pre-commit`** runs automatically on `git commit`:
+  - **Privacy and secrets**: `python3 scripts/check-privacy.py staged` (requires Python 3 and Gitleaks).
+  - **Staged Python files (`*.py`)**: `ruff check` and `ruff format --check` (requires Ruff).
+  - **Staged frontend files (`*.ts`, `*.tsx`, `*.js`, `*.mjs`)**: `oxlint --deny-warnings` on staged files only (requires Node and `oxlint` via `npm ci` or on `PATH`).
+  - **Staged Rust files (`*.rs`)**: `cargo fmt --manifest-path src-tauri/Cargo.toml --check` (requires Cargo and `rustfmt`).
+- **`.githooks/pre-push`** runs `python3 scripts/check-privacy.py push` before pushing.
+
+Heavier cross-file and compilation checks—including TypeScript project-reference typechecking (`tsc -b` via `npm run build`), Rust Clippy (`cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings`), and all unit test suites (`npm test`, `cargo test`, Python forecasting tests, and privacy tests)—are intentionally kept out of pre-commit and remain in manual local verification below and `.github/workflows/ci.yml`.
+
 ## Local CI Verification Commands
 
 Run the relevant checks below before opening a pull request so local runs match `.github/workflows/ci.yml`.
