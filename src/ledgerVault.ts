@@ -35,7 +35,7 @@ export type ImportBatch = {
   netCents: number
 }
 export type Account = { id: string; name: string; provider: string; opening: number }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; importBatchId?: string }
+export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; transferGroup?: string; importBatchId?: string }
 export type SpaceParticipant = {
   id: string
   name: string
