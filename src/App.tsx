@@ -40,6 +40,7 @@ function App() {
       : false
   )
   const [menuOpen, setMenuOpen] = useState(false)
+  const drawerOpen = !locked && menuOpen
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
 
@@ -55,7 +56,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!isMobile || !menuOpen) return
+    if (!isMobile || !drawerOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -64,7 +65,17 @@ function App() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [isMobile, menuOpen])
+  }, [isMobile, drawerOpen])
+
+  function handleLock() {
+    setMenuOpen(false)
+    setVault(undefined)
+  }
+
+  function handleUnlock(nextVault: Awaited<ReturnType<typeof unlockVault>>) {
+    setMenuOpen(false)
+    setVault(nextVault)
+  }
 
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
@@ -97,7 +108,7 @@ function App() {
   )
 
   const navDrawer = (
-    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !menuOpen}>
+    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !drawerOpen}>
       {navItems.map(([label, icon]) => (
         <button
           key={label}
@@ -121,22 +132,29 @@ function App() {
         <>
           <div className="sidebar-bar">
             {brandButton}
-            <div className="sidebar-actions">
-              {profileButton}
-              <button
-                ref={menuButtonRef}
-                type="button"
-                className="menu-toggle"
-                aria-expanded={menuOpen}
-                aria-controls="primary-nav"
-                onClick={() => setMenuOpen(open => !open)}
-              >
-                <Icon name={menuOpen ? 'close' : 'menu'} size={16} />
-                <span>Menu</span>
-              </button>
-            </div>
+            {locked ? (
+              <span className="sidebar-lock-badge">
+                <Icon name="lock" size={14} />
+                <span>Archivio bloccato</span>
+              </span>
+            ) : (
+              <div className="sidebar-actions">
+                {profileButton}
+                <button
+                  ref={menuButtonRef}
+                  type="button"
+                  className="menu-toggle"
+                  aria-expanded={drawerOpen}
+                  aria-controls="primary-nav"
+                  onClick={() => setMenuOpen(open => !open)}
+                >
+                  <Icon name={drawerOpen ? 'close' : 'menu'} size={16} />
+                  <span>Menu</span>
+                </button>
+              </div>
+            )}
           </div>
-          {navDrawer}
+          {!locked && navDrawer}
         </>
       ) : (
         <>
@@ -150,7 +168,7 @@ function App() {
       )}
     </aside>
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
-      ? <VaultGate onUnlock={setVault} />
+      ? <VaultGate onUnlock={handleUnlock} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
         ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
             const ledger = { ...vault.ledger, portfolio: report }
@@ -168,7 +186,7 @@ function App() {
             setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
           }} />}
         </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+        : <PrivateLedger page={activeNav} vault={vault} onUnlock={handleUnlock} onLock={handleLock} onNavigate={setActiveNav} />}
     </section>
   </main>
 }
