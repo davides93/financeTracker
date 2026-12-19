@@ -93,12 +93,24 @@ describe('LiveStatus component and persistent live regions across core views', a
     }
     const vault = { ledger, save: async () => {} }
 
+    const ledgerProps = {
+      vault,
+      saving: false,
+      onLock: () => {},
+      onCommit: async () => {},
+      canUndo: false,
+      canRedo: false,
+      onUndo: async () => {},
+      onRedo: async () => {},
+      statusNotice: '',
+      statusError: '',
+      onDismissStatus: () => {},
+    }
+
     const ledgerSpeseHtml = renderToStaticMarkup(
       React.createElement(PrivateLedger, {
         page: 'Spese',
-        vault,
-        onUnlock: () => {},
-        onLock: () => {},
+        ...ledgerProps,
       }),
     )
     assert.match(ledgerSpeseHtml, /role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/)
@@ -110,9 +122,7 @@ describe('LiveStatus component and persistent live regions across core views', a
     const ledgerContiHtml = renderToStaticMarkup(
       React.createElement(PrivateLedger, {
         page: 'Conti',
-        vault,
-        onUnlock: () => {},
-        onLock: () => {},
+        ...ledgerProps,
       }),
     )
     assert.ok(
