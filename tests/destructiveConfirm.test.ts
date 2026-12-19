@@ -106,8 +106,16 @@ describe('DestructiveConfirm and accessible confirmation markup', async () => {
       React.createElement(PrivateLedger, {
         page: 'Conti',
         vault: { ledger, save: async () => {} },
-        onUnlock: () => {},
+        saving: false,
         onLock: () => {},
+        onCommit: async () => {},
+        canUndo: false,
+        canRedo: false,
+        onUndo: async () => {},
+        onRedo: async () => {},
+        statusNotice: '',
+        statusError: '',
+        onDismissStatus: () => {},
       }),
     )
 
