@@ -148,22 +148,21 @@ def main():
     for index, position in enumerate(positions):
         folder = root / f"{index:03d}-{position['ticker']}"
         folder.mkdir()
-        tasks.append((index, position, folder))
-    results = [None] * len(positions)
+        tasks.append((position, folder))
+    results: list[dict[str, object]] = []
     with ThreadPoolExecutor(max_workers=min(args.workers, len(tasks))) as executor:
         futures = [
             (
-                index,
                 position,
                 executor.submit(
                     _download_position, position, args.start, args.end, folder
                 ),
             )
-            for index, position, folder in tasks
+            for position, folder in tasks
         ]
-        for index, position, future in futures:
+        for position, future in futures:
             result = future.result()
-            results[index] = result
+            results.append(result)
             print(f"{position['ticker']}: {result['status']}", flush=True)
     with (root / "manifest.json").open("x", encoding="utf-8") as stream:
         json.dump(
