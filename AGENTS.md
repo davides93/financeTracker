@@ -77,3 +77,4 @@ git ls-files --cached --ignored --exclude-standard
 - Never commit personal financial data, backups, exports, `.env` files, or secrets; keep all test fixtures synthetic.
 - Pin all third-party GitHub Actions in `.github/workflows/` to full 40-character commit SHAs and set `persist-credentials: false` on `actions/checkout`.
 - Keep workflow permissions read-only (`permissions: contents: read`).
+- Keep GitHub ruleset `27118584` ("Protect main: PR and passing CI") in sync with `.github/workflows/ci.yml`: `main` requires all 5 GitHub Actions (`integration_id: 15368`) status checks (`Secrets and private files`, `Frontend build and tests`, `Python lint and format`, `Python forecasting tests`, and `Rust and Tauri checks`). Update ruleset `27118584` whenever a job in `.github/workflows/ci.yml` is added or renamed.
