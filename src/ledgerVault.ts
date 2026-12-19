@@ -59,6 +59,7 @@ export type Movement = {
   label: string
   cents: number
   kind: 'income' | 'expense' | 'transfer'
+  transferGroup?: string
   importBatchId?: string
   categoryId?: string
 }
