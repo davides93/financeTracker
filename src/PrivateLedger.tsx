@@ -169,13 +169,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     setError('')
     setNotice('')
   }
-  function handleLock() {
-    setError('')
-    setNotice('')
-    setFrom('')
-    setThrough('')
-    onLock()
-  }
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
@@ -207,7 +200,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     })
   }
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
+    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button></header>
     {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
@@ -343,7 +336,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         savedMappings={ledger.importMappings}
         busy={busy}
         onConfirmImport={params => run(async () => {
-          if (!vault) return
           const next = applyImportBatch(vault.ledger, params)
           await vault.save(next, vault.ledger)
           onUnlock({ ...vault, ledger: next })
@@ -367,7 +359,6 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
                 className="rollback-button"
                 disabled={busy}
                 onClick={() => void run(async () => {
-                  if (!vault) return
                   const next = rollbackImportBatch(vault.ledger, batch.id)
                   await vault.save(next, vault.ledger)
                   onUnlock({ ...vault, ledger: next })
