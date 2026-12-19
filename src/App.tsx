@@ -1,11 +1,12 @@
 import { RevolutValuation } from './RevolutValuation'
 import { RevolutInvestments } from './RevolutInvestments'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
+import { ForecastStudio } from './ForecastStudio'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
-import type { unlockVault } from './ledgerVault'
+import type { Ledger, unlockVault } from './ledgerVault'
 
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
 
@@ -42,6 +43,25 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
+  const vaultRef = useRef(vault)
+  useEffect(() => {
+    vaultRef.current = vault
+  }, [vault])
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  const saveLedgerUpdate = useCallback((updater: (current: Ledger) => Ledger) => {
+    const task = saveQueueRef.current.then(async () => {
+      const currentVault = vaultRef.current
+      if (!currentVault) return
+      const nextLedger = updater(currentVault.ledger)
+      await currentVault.save(nextLedger, currentVault.ledger)
+      const nextVault = { ...currentVault, ledger: nextLedger }
+      vaultRef.current = nextVault
+      setVault(current => (current?.save === currentVault.save ? nextVault : current))
+    })
+    saveQueueRef.current = task.catch(() => {})
+    return task
+  }, [])
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
@@ -151,24 +171,26 @@ function App() {
     </aside>
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={setVault} />
-      : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-            const ledger = { ...vault.ledger, portfolio: report }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />
-          {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-            const ledger = { ...vault.ledger, revolutInvestments }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />}
-          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-            const ledger = { ...vault.ledger, portfolio, revolutValuation }
-            await vault.save(ledger, vault.ledger)
-            setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
-          }} />}
-        </>
-        : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
+      : activeNav === 'Previsioni'
+        ? <ForecastStudio ledger={vault.ledger} save={saveLedgerUpdate} />
+        : activeNav === 'Portafoglio'
+          ? <><Portfolio showForecast={false} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+              const ledger = { ...vault.ledger, portfolio: report }
+              await vault.save(ledger, vault.ledger)
+              setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+            }} />
+            <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
+              const ledger = { ...vault.ledger, revolutInvestments }
+              await vault.save(ledger, vault.ledger)
+              setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+            }} />
+            <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
+              const ledger = { ...vault.ledger, portfolio, revolutValuation }
+              await vault.save(ledger, vault.ledger)
+              setVault(current => current?.save === vault.save ? { ...vault, ledger } : current)
+            }} />
+          </>
+          : <PrivateLedger page={activeNav} vault={vault} onUnlock={setVault} onLock={() => setVault(undefined)} onNavigate={setActiveNav} />}
     </section>
   </main>
 }
