@@ -44,7 +44,7 @@ export type Account = {
   classification?: AccountClassification
   subtype?: AccountSubtype
 }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; importBatchId?: string }
+export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; transferGroup?: string; importBatchId?: string }
 export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
 export type Ledger = {

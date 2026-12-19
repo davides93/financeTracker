@@ -1,13 +1,34 @@
-import { nativeStorage } from './vaultStorage'
-import { applyImportBatch, rollbackImportBatch } from './historyImport'
-import { CsvImportWizard } from './CsvImportWizard'
-import { LocalCopilot } from './LocalCopilot'
-import { PaginatedList } from './PaginatedList'
+import type { FormEvent } from 'react'
 import { useId, useMemo, useRef, useState } from 'react'
+import { CsvImportWizard } from './CsvImportWizard'
+import { FormErrorSummary, FormField } from './FormField'
+import { LocalCopilot } from './LocalCopilot'
 import { formatCents } from './formatters'
+import { applyImportBatch, rollbackImportBatch } from './historyImport'
+import {
+  addAccount,
+  addMovement,
+  addSharedExpense,
+  addSpace,
+  bulkDeleteMovements,
+  bulkUpdateMovements,
+  canLinkAsTransfer,
+  deleteAccount,
+  deleteMovement,
+  deleteSharedExpense,
+  deleteSpace,
+  findTransferPair,
+  formatCentsInput,
+  linkMovementsAsTransfer,
+  parseCents,
+  unlinkTransfer,
+  updateAccount,
+  updateMovement,
+  updateSharedExpense,
+  updateSpace,
+} from './ledgerOperations'
 import { encryptedBackup } from './ledgerVault'
 import type { Account, AccountClassification, AccountSubtype, Ledger, Movement, Space, unlockVault } from './ledgerVault'
-import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import {
   ACCOUNT_CLASSIFICATION_LABELS,
   ACCOUNT_SUBTYPE_LABELS,
@@ -18,9 +39,11 @@ import {
   spaceNetBalanceCents,
 } from './netWorth'
 import type { InvestmentAccountSummary, NetWorthSummary, NetWorthTrendPoint } from './netWorth'
-import { FormErrorSummary, FormField } from './FormField'
+import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
+import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
+import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
@@ -40,6 +63,8 @@ const formatTimestamp = (iso: string) => {
     : iso
 }
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
+const PROVIDERS = ['ING', 'Revolut', 'American Express', 'Altro']
+
 function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
   if (accounts.length === 0) return ''
   const uniqueDates = new Set(accounts.map(a => a.asOf))
@@ -157,12 +182,13 @@ function NetWorthSparkline({ points }: { points: readonly NetWorthTrendPoint[] }
     </div>
   )
 }
-function parseCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
-  const normalized = value.replace(',', '.')
-  if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
-    return { ok: false, error: 'Inserisci un importo con al massimo due decimali.' }
+
+function parseCentsField(value: string): { ok: true; value: number } | { ok: false; error: string } {
+  try {
+    return { ok: true, value: parseCents(value) }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Inserisci un importo con al massimo due decimali.' }
   }
-  return { ok: true, value: Math.round(Number(normalized) * 100) }
 }
 
 const accountFieldLabels: Record<string, string> = {
@@ -194,7 +220,7 @@ function SpaceExpenseForm({
 }: {
   space: Space
   busy: boolean
-  onSave: (form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
+  onSave: (form: HTMLFormElement, label: string, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
 }) {
   const expenseErrors = useFieldErrors()
 
@@ -206,7 +232,7 @@ function SpaceExpenseForm({
         const form = event.currentTarget
         const d = new FormData(form)
         const label = field(d, 'label')
-        const parsedAmount = parseCents(field(d, 'amount'))
+        const parsedAmount = parseCentsField(field(d, 'amount'))
         const nextErrors: FieldErrors = {}
         if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
         if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
@@ -220,14 +246,8 @@ function SpaceExpenseForm({
         expenseErrors.clearAll()
         onSave(
           form,
-          current => ({
-            ...current,
-            spaces: current.spaces.map(s =>
-              s.id === space.id
-                ? { ...s, expenses: [...s.expenses, { id: crypto.randomUUID(), label, cents: amount, payer }] }
-                : s,
-            ),
-          }),
+          'Spesa condivisa aggiunta.',
+          current => addSharedExpense(current, space.id, { label, cents: amount, payer }),
           () => expenseErrors.clearAll(),
         )
       }}
@@ -275,39 +295,92 @@ function SpaceExpenseForm({
   )
 }
 
-export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
-  page: string; vault: Vault; onUnlock: (vault: Vault) => void; onLock: () => void; onNavigate?: (page: string) => void
+export function PrivateLedger({
+  page,
+  vault,
+  saving,
+  onLock,
+  onNavigate,
+  onCommit,
+  canUndo,
+  canRedo,
+  undoLabel,
+  redoLabel,
+  onUndo,
+  onRedo,
+  statusNotice,
+  statusError,
+  onDismissStatus,
+}: {
+  page: string
+  vault: Vault
+  saving: boolean
+  onLock: () => void
+  onNavigate?: (page: string) => void
+  onCommit: (next: Ledger, label: string) => Promise<void>
+  canUndo: boolean
+  canRedo: boolean
+  undoLabel?: string
+  redoLabel?: string
+  onUndo: () => Promise<void>
+  onRedo: () => Promise<void>
+  statusNotice: string
+  statusError: string
+  onDismissStatus: () => void
 }) {
-  const [busy, setBusy] = useState(false)
+  const [localBusy, setLocalBusy] = useState(false)
   const locked = useRef(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const [newProvider, setNewProvider] = useState('ING')
   const [newClassification, setNewClassification] = useState<AccountClassification>('asset')
   const [newSubtype, setNewSubtype] = useState<AccountSubtype>('checking')
-  const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [editClassification, setEditClassification] = useState<AccountClassification>('asset')
   const [editSubtype, setEditSubtype] = useState<AccountSubtype>('checking')
+
+  // Inline editing & confirmation states
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
+  const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null)
+  const [reassignTargetId, setReassignTargetId] = useState<string>('')
+
+  const [editingMovementId, setEditingMovementId] = useState<string | null>(null)
+  const [editMovementKind, setEditMovementKind] = useState<Movement['kind']>('expense')
+  const [selectedMovementIds, setSelectedMovementIds] = useState<string[]>([])
+  const [bulkAccount, setBulkAccount] = useState('')
+  const [bulkDate, setBulkDate] = useState('')
+
+  const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
+  const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
-    setNotice('')
     setEditingAccountId(null)
+    setDeletingAccountId(null)
+    setEditingMovementId(null)
+    setEditingSpaceId(null)
+    setEditingExpenseKey(null)
   }
   function handleLock() {
     setError('')
-    setNotice('')
     setFrom('')
     setThrough('')
     setEditingAccountId(null)
+    setDeletingAccountId(null)
+    setEditingMovementId(null)
+    setSelectedMovementIds([])
+    setBulkAccount('')
+    setBulkDate('')
+    setEditingSpaceId(null)
+    setEditingExpenseKey(null)
     onLock()
   }
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
+
+  const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
@@ -320,21 +393,38 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const netWorth = useMemo(() => computeNetWorth(ledger), [ledger])
   const assetsBarPct = netWorth.allocation.bankPct + netWorth.allocation.investmentsPct + netWorth.allocation.sharedPct
   const hasTrend = netWorth.trend.points.length >= 2 && netWorth.trend.momChangeCents !== null
+
+  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}`, DEFAULT_PAGE_SIZE)
+  const movementPage = paginateItems(sortedPeriod, visibleCount)
+
+  const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
+  const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
+  const canLinkSelected = canLinkAsTransfer(ledger.movements, visibleSelectedIds)
   async function run(action: () => Promise<void>) {
-    if (locked.current) return
+    if (locked.current || saving) return
     locked.current = true
-    setBusy(true); setError(''); setNotice('')
-    try { await action() } catch (err) { setError(err instanceof Error ? err.message : 'Operazione non riuscita') }
-    finally { locked.current = false; setBusy(false) }
+    setLocalBusy(true)
+    setError('')
+    try {
+      await action()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Operazione non riuscita')
+    } finally {
+      locked.current = false
+      setLocalBusy(false)
+    }
   }
-  function saveLedger(form: HTMLFormElement, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
+  function saveLedger(
+    form: HTMLFormElement,
+    label: string,
+    update: (current: Ledger) => Ledger,
+    onSuccess?: () => void,
+  ) {
     void run(async () => {
       const next = update(vault.ledger)
-      await vault.save(next, vault.ledger)
-      onUnlock({ ...vault, ledger: next })
+      await onCommit(next, label)
       form.reset()
       onSuccess?.()
-      setNotice('Salvato nell’archivio privato.')
     })
   }
   function handleProviderChange(provider: string) {
@@ -343,6 +433,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
     setNewClassification(defaults.classification)
     setNewSubtype(defaults.subtype)
   }
+
   function handleNewClassificationChange(classification: AccountClassification) {
     setNewClassification(classification)
     if (classification === 'liability' && (newSubtype === 'checking' || newSubtype === 'savings')) {
@@ -351,12 +442,15 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       setNewSubtype('checking')
     }
   }
-  function startReclassify(account: Account) {
+
+  function startEditAccount(account: Account) {
     const classification = getAccountClassification(account)
+    setDeletingAccountId(null)
     setEditingAccountId(account.id)
     setEditClassification(classification)
     setEditSubtype(account.subtype ?? (classification === 'liability' ? 'credit_card' : 'checking'))
   }
+
   function handleEditClassificationChange(classification: AccountClassification) {
     setEditClassification(classification)
     if (classification === 'liability' && (editSubtype === 'checking' || editSubtype === 'savings')) {
@@ -365,10 +459,83 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
       setEditSubtype('checking')
     }
   }
+
+  function submitInline(
+    event: FormEvent<HTMLFormElement>,
+    label: string,
+    update: (data: FormData, current: Ledger) => Ledger,
+    onSuccess?: () => void,
+  ) {
+    event.preventDefault()
+    if (!vault) return
+    const data = new FormData(event.currentTarget)
+    void run(async () => {
+      const next = update(data, vault.ledger)
+      await onCommit(next, label)
+      onSuccess?.()
+    })
+  }
+
+  function mutate(label: string, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
+    if (!vault) return
+    void run(async () => {
+      const next = update(vault.ledger)
+      await onCommit(next, label)
+      onSuccess?.()
+    })
+  }
+
+  function toggleMovementSelection(id: string) {
+    setSelectedMovementIds(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]))
+  }
+
+  function toggleSelectAll() {
+    if (allVisibleSelected) setSelectedMovementIds([])
+    else setSelectedMovementIds(sortedPeriod.map(m => m.id))
+  }
+
+  const displayError = error || statusError
+
   return <div className="investment private-ledger">
-    <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
-    {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
-      {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
+    <header className="topbar">
+      <div>
+        <h1>{page}</h1>
+        <p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
+      </div>
+      <div className="ledger-header-actions">
+        <button
+          type="button"
+          className="quiet-button"
+          disabled={busy || !canUndo}
+          onClick={() => void onUndo()}
+          title={undoLabel ? `Annulla: ${undoLabel} (Ctrl/Cmd+Z)` : 'Annulla (Ctrl/Cmd+Z)'}
+        >Annulla</button>
+        <button
+          type="button"
+          className="quiet-button"
+          disabled={busy || !canRedo}
+          onClick={() => void onRedo()}
+          title={redoLabel ? `Ripristina: ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Ripristina (Ctrl/Cmd+Shift+Z)'}
+        >Ripristina</button>
+        <button type="button" className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>
+      </div>
+    </header>
+
+    {displayError && <div className="status-banner status-error" role="alert">
+      <span>{displayError}</span>
+      <button type="button" className="quiet-button" onClick={() => { setError(''); onDismissStatus() }}>Chiudi</button>
+    </div>}
+
+    {statusNotice && <div className="status-banner status-notice" role="status">
+      <span>{statusNotice}</span>
+      <div className="status-banner-actions">
+        {canUndo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onUndo()}>Annulla</button>}
+        {canRedo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onRedo()}>Ripristina</button>}
+        <button type="button" className="quiet-button" onClick={onDismissStatus}>Chiudi</button>
+      </div>
+    </div>}
+
+    {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-top">
           <div className="net-worth-header">
             <h2 className="net-worth-label">Patrimonio netto totale</h2>
@@ -477,188 +644,222 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           </div>
         </div>
       </section>}
+
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
           const bal = balance(a.id, a.opening)
           const classification = getAccountClassification(a)
           const isLiability = classification === 'liability'
-          const isEditing = page === 'Conti' && editingAccountId === a.id
-          return (
-            <article className="panel investment-panel" key={a.id}>
-              <div className="account-card-header">
+          const movementCount = ledger.movements.filter(m => m.account === a.id).length
+          const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
+          const isEditing = editingAccountId === a.id
+          const isDeleting = deletingAccountId === a.id
+          const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
+          return <article className="panel investment-panel account-card" key={a.id}>
+            {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
+              e,
+              `Conto "${a.name}" aggiornato.`,
+              (d, current) => updateAccount(current, a.id, {
+                name: field(d, 'name'),
+                provider: field(d, 'provider'),
+                opening: parseCents(field(d, 'opening')),
+                classification: editClassification,
+                subtype: editSubtype,
+              }),
+              () => setEditingAccountId(null),
+            )}>
+              <label>Istituto<select name="provider" defaultValue={a.provider}>{providerOptions.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
+              <label>Classificazione
+                <select
+                  name="classification"
+                  value={editClassification}
+                  onChange={e => handleEditClassificationChange(e.target.value as AccountClassification)}
+                >
+                  <option value="asset">Attività</option>
+                  <option value="liability">Passività</option>
+                </select>
+              </label>
+              <label>Tipo
+                <select
+                  name="subtype"
+                  value={editSubtype}
+                  onChange={e => setEditSubtype(e.target.value as AccountSubtype)}
+                >
+                  <option value="checking">Conto corrente</option>
+                  <option value="savings">Conto deposito</option>
+                  <option value="credit_card">Carta di credito</option>
+                  <option value="loan">Prestito / Mutuo</option>
+                  <option value="other">Altro</option>
+                </select>
+              </label>
+              <label>Nome<input name="name" defaultValue={a.name} required maxLength={80} /></label>
+              <label>Saldo iniziale in EUR<input name="opening" defaultValue={formatCentsInput(a.opening)} required inputMode="decimal" /></label>
+              <div className="inline-actions">
+                <button className="connect" disabled={busy}>Salva</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingAccountId(null)}>Annulla</button>
+              </div>
+            </form> : <>
+              <div className="card-header">
                 <h2>{a.name}</h2>
-                {page === 'Conti' && !isEditing && (
+                <div className="inline-actions">
+                  <button type="button" className="quiet-button" disabled={busy} onClick={() => startEditAccount(a)}>Modifica</button>
                   <button
                     type="button"
-                    className="quiet-button account-reclassify-btn"
+                    className="quiet-button danger-button"
                     disabled={busy}
-                    onClick={() => startReclassify(a)}
-                  >
-                    Riclassifica
-                  </button>
-                )}
+                    onClick={() => {
+                      if (movementCount === 0) {
+                        mutate(`Conto "${a.name}" eliminato.`, current => deleteAccount(current, a.id, { mode: 'empty' }))
+                      } else {
+                        setEditingAccountId(null)
+                        setDeletingAccountId(a.id)
+                        setReassignTargetId(otherAccounts[0]?.id ?? '')
+                      }
+                    }}
+                  >Elimina</button>
+                </div>
               </div>
-              <strong className={`investment-total${isLiability || bal < 0 ? ' negative' : ''}`}>{formatCents(bal)}</strong>
+              <strong className={`investment-total${isLiability || bal < 0 ? ' negative' : ''}`}>{money(bal)}</strong>
               <p className={isLiability ? 'account-meta-liability' : 'account-meta'}>
                 {a.provider}
                 {a.subtype ? ` · ${ACCOUNT_SUBTYPE_LABELS[a.subtype]}` : ''}
                 {' · '}
                 {ACCOUNT_CLASSIFICATION_LABELS[classification]}
+                {` · ${movementCount} ${movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale ${money(a.opening)}`}
               </p>
-              {isEditing && (
-                <form
-                  className="account-reclassify-form"
-                  onSubmit={event => {
-                    event.preventDefault()
-                    void run(async () => {
-                      const next: Ledger = {
-                        ...vault.ledger,
-                        accounts: vault.ledger.accounts.map(acc =>
-                          acc.id === a.id
-                            ? { ...acc, classification: editClassification, subtype: editSubtype }
-                            : acc,
-                        ),
-                      }
-                      await vault.save(next, vault.ledger)
-                      onUnlock({ ...vault, ledger: next })
-                      setEditingAccountId(null)
-                      setNotice(`Classificazione di "${a.name}" aggiornata.`)
-                    })
-                  }}
-                >
-                  <div className="account-reclassify-fields">
-                    <label>
-                      Classificazione
-                      <select
-                        value={editClassification}
-                        onChange={e => handleEditClassificationChange(e.target.value as AccountClassification)}
-                      >
-                        <option value="asset">Attività</option>
-                        <option value="liability">Passività</option>
-                      </select>
-                    </label>
-                    <label>
-                      Tipo
-                      <select
-                        value={editSubtype}
-                        onChange={e => setEditSubtype(e.target.value as AccountSubtype)}
-                      >
-                        <option value="checking">Conto corrente</option>
-                        <option value="savings">Conto deposito</option>
-                        <option value="credit_card">Carta di credito</option>
-                        <option value="loan">Prestito / Mutuo</option>
-                        <option value="other">Altro</option>
-                      </select>
-                    </label>
-                  </div>
-                  <div className="account-reclassify-actions">
-                    <button type="submit" className="connect" disabled={busy}>Salva</button>
-                    <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingAccountId(null)}>Annulla</button>
-                  </div>
-                </form>
-              )}
-            </article>
-          )
+              {isDeleting && <div className="danger-box">
+                <p>Questo conto ha {movementCount} {movementCount === 1 ? 'movimento collegato' : 'movimenti collegati'}. Scegli come procedere:</p>
+                {otherAccounts.length > 0 && <div className="danger-row">
+                  <label>Sposta su
+                    <select value={reassignTargetId} onChange={e => setReassignTargetId(e.target.value)}>
+                      {otherAccounts.map(other => <option key={other.id} value={other.id}>{other.name}</option>)}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    disabled={busy || !reassignTargetId}
+                    onClick={() => mutate(
+                      `Conto "${a.name}" eliminato e movimenti spostati.`,
+                      current => deleteAccount(current, a.id, { mode: 'reassign', targetAccountId: reassignTargetId }),
+                      () => setDeletingAccountId(null),
+                    )}
+                  >Sposta ed elimina</button>
+                </div>}
+                <div className="inline-actions">
+                  <button
+                    type="button"
+                    className="quiet-button danger-button"
+                    disabled={busy}
+                    onClick={() => mutate(
+                      `Conto "${a.name}" e ${movementCount} movimenti eliminati.`,
+                      current => deleteAccount(current, a.id, { mode: 'cascade' }),
+                      () => setDeletingAccountId(null),
+                    )}
+                  >Elimina conto e {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'}</button>
+                  <button type="button" className="quiet-button" disabled={busy} onClick={() => setDeletingAccountId(null)}>Annulla</button>
+                </div>
+              </div>}
+            </>}
+          </article>
         })}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
       </div>}
-      {page === 'Conti' && <article className="panel investment-panel"><h2>Aggiungi conto o carta</h2><form noValidate onSubmit={event => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const d = new FormData(form)
-        const name = field(d, 'name')
-        const parsedOpening = parseCents(field(d, 'opening'))
-        const nextErrors: FieldErrors = {}
-        if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
-        if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
-        if (Object.keys(nextErrors).length > 0) {
-          setError('')
-          accountErrors.setErrors(nextErrors)
-          return
-        }
-        const opening = parsedOpening.ok ? parsedOpening.value : 0
-        const provider = newProvider
-        const classification = newClassification
-        const subtype = newSubtype
-        accountErrors.clearAll()
-        saveLedger(
-          form,
-          current => ({
-            ...current,
-            accounts: [...current.accounts, { id: crypto.randomUUID(), name, provider, opening, classification, subtype }],
-          }),
-          () => {
-            accountErrors.clearAll()
-            setNewProvider('ING')
-            setNewClassification('asset')
-            setNewSubtype('checking')
-          },
-        )
-      }}>
-        <FormErrorSummary
-          errors={accountErrors.errors}
-          fieldLabels={accountFieldLabels}
-          fieldId={accountErrors.fieldId}
-          submitCount={accountErrors.submitCount}
-        />
-        <FormField label="Istituto" id={accountErrors.fieldId('provider')}>
-          {props => (
-            <select
-              {...props}
-              name="provider"
-              value={newProvider}
-              onChange={e => handleProviderChange(e.target.value)}
-            >
-              <option value="ING">ING</option>
-              <option value="Revolut">Revolut</option>
-              <option value="American Express">American Express</option>
-              <option value="Altro">Altro</option>
-            </select>
-          )}
-        </FormField>
-        <FormField label="Classificazione" id={accountErrors.fieldId('classification')}>
-          {props => (
-            <select
-              {...props}
-              name="classification"
-              value={newClassification}
-              onChange={e => handleNewClassificationChange(e.target.value as AccountClassification)}
-            >
-              <option value="asset">Attività</option>
-              <option value="liability">Passività</option>
-            </select>
-          )}
-        </FormField>
-        <FormField label="Tipo" id={accountErrors.fieldId('subtype')}>
-          {props => (
-            <select
-              {...props}
-              name="subtype"
-              value={newSubtype}
-              onChange={e => setNewSubtype(e.target.value as AccountSubtype)}
-            >
-              <option value="checking">Conto corrente</option>
-              <option value="savings">Conto deposito</option>
-              <option value="credit_card">Carta di credito</option>
-              <option value="loan">Prestito / Mutuo</option>
-              <option value="other">Altro</option>
-            </select>
-          )}
-        </FormField>
-        <FormField label="Nome" id={accountErrors.fieldId('name')} error={accountErrors.errors.name}>
-          {props => (
-            <input
-              {...props}
-              name="name"
-              required
-              maxLength={80}
-              onChange={() => accountErrors.clearField('name')}
-            />
-          )}
-        </FormField>
-        <FormField label="Saldo iniziale in EUR" id={accountErrors.fieldId('opening')} error={accountErrors.errors.opening}>
-          {props => (
-            <>
+
+      {page === 'Conti' && <article className="panel investment-panel">
+        <h2>Aggiungi conto o carta</h2>
+        <form noValidate onSubmit={event => {
+          event.preventDefault()
+          const form = event.currentTarget
+          const d = new FormData(form)
+          const name = field(d, 'name')
+          const parsedOpening = parseCentsField(field(d, 'opening'))
+          const nextErrors: FieldErrors = {}
+          if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
+          if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
+          if (Object.keys(nextErrors).length > 0) {
+            setError('')
+            accountErrors.setErrors(nextErrors)
+            return
+          }
+          const opening = parsedOpening.ok ? parsedOpening.value : 0
+          const provider = newProvider
+          const classification = newClassification
+          const subtype = newSubtype
+          accountErrors.clearAll()
+          saveLedger(
+            form,
+            'Conto aggiunto.',
+            current => addAccount(current, { name, provider, opening, classification, subtype }),
+            () => {
+              accountErrors.clearAll()
+              setNewProvider('ING')
+              setNewClassification('asset')
+              setNewSubtype('checking')
+            },
+          )
+        }}>
+          <FormErrorSummary
+            errors={accountErrors.errors}
+            fieldLabels={accountFieldLabels}
+            fieldId={accountErrors.fieldId}
+            submitCount={accountErrors.submitCount}
+          />
+          <FormField label="Istituto" id={accountErrors.fieldId('provider')}>
+            {props => (
+              <select
+                {...props}
+                name="provider"
+                value={newProvider}
+                onChange={e => handleProviderChange(e.target.value)}
+              >
+                {PROVIDERS.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Classificazione" id={accountErrors.fieldId('classification')}>
+            {props => (
+              <select
+                {...props}
+                name="classification"
+                value={newClassification}
+                onChange={e => handleNewClassificationChange(e.target.value as AccountClassification)}
+              >
+                <option value="asset">Attività</option>
+                <option value="liability">Passività</option>
+              </select>
+            )}
+          </FormField>
+          <FormField label="Tipo" id={accountErrors.fieldId('subtype')}>
+            {props => (
+              <select
+                {...props}
+                name="subtype"
+                value={newSubtype}
+                onChange={e => setNewSubtype(e.target.value as AccountSubtype)}
+              >
+                <option value="checking">Conto corrente</option>
+                <option value="savings">Conto deposito</option>
+                <option value="credit_card">Carta di credito</option>
+                <option value="loan">Prestito / Mutuo</option>
+                <option value="other">Altro</option>
+              </select>
+            )}
+          </FormField>
+          <FormField label="Nome" id={accountErrors.fieldId('name')} error={accountErrors.errors.name}>
+            {props => (
+              <input
+                {...props}
+                name="name"
+                required
+                maxLength={80}
+                onChange={() => accountErrors.clearField('name')}
+              />
+            )}
+          </FormField>
+          <FormField label="Saldo iniziale in EUR" id={accountErrors.fieldId('opening')} error={accountErrors.errors.opening}>
+            {props => (
+              <>
               <input
                 {...props}
                 name="opening"
@@ -670,13 +871,15 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
               {newClassification === 'liability' && (
                 <p className="account-opening-hint">Per un debito esistente inserisci un valore negativo (es. -1920).</p>
               )}
-            </>
-          )}
-        </FormField>
-        <div className="form-submit-slot">
-          <button className="connect" disabled={busy}>Salva conto</button>
-        </div>
-      </form><p>Registrazione manuale. Il collegamento agli istituti richiede un provider Open Banking configurato.</p></article>}
+              </>
+            )}
+          </FormField>
+          <div className="form-submit-slot">
+            <button className="connect" disabled={busy}>Salva conto</button>
+          </div>
+        </form>
+        <p>Registrazione manuale. Il collegamento agli istituti richiede un provider Open Banking configurato.</p>
+      </article>}
       {page === 'Conti' && ledger.accounts.length > 0 && <CsvImportWizard
         accounts={ledger.accounts}
         existingMovements={ledger.movements}
@@ -685,11 +888,10 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         onConfirmImport={params => run(async () => {
           if (!vault) return
           const next = applyImportBatch(vault.ledger, params)
-          await vault.save(next, vault.ledger)
-          onUnlock({ ...vault, ledger: next })
-          setNotice(`Importati ${params.movements.length} movimenti da ${params.fileName} nell’archivio privato.`)
+          await onCommit(next, `Importati ${params.movements.length} movimenti da ${params.fileName}.`)
         })}
       />}
+
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
         <h2>Importazioni recenti</h2>
         <p>Ogni importazione CSV è tracciata come batch cifrato. Puoi annullare un batch in un clic per rimuovere tutti i suoi movimenti e ripristinare il saldo precedente.</p>
@@ -706,13 +908,10 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
                 type="button"
                 className="rollback-button"
                 disabled={busy}
-                onClick={() => void run(async () => {
-                  if (!vault) return
-                  const next = rollbackImportBatch(vault.ledger, batch.id)
-                  await vault.save(next, vault.ledger)
-                  onUnlock({ ...vault, ledger: next })
-                  setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
-                })}
+                onClick={() => mutate(
+                  `Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`,
+                  current => rollbackImportBatch(current, batch.id),
+                )}
               >
                 Annulla importazione
               </button>
@@ -720,14 +919,20 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           ))}
         </ul>
       </article>}
-      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
-        <p>Uscite nel periodo {formatCents(periodExpenses)} · {period.length} movimenti</p>
-        <div className="history-filters"><label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label><label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label></div>
+
+      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel">
+        <h2>Movimenti personali</h2>
+        <p>Uscite nel periodo {money(periodExpenses)} · {period.length} movimenti</p>
+        <div className="history-filters">
+          <label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
+          <label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label>
+        </div>
+
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget
           const d = new FormData(form)
-          const parsedAmount = parseCents(field(d, 'amount'))
+          const parsedAmount = parseCentsField(field(d, 'amount'))
           const label = field(d, 'label')
           const kind = field(d, 'kind') as Movement['kind']
           const account = field(d, 'account')
@@ -750,14 +955,15 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           movementErrors.clearAll()
           saveLedger(
             form,
-            current => {
-              const movement: Movement = { id: crypto.randomUUID(), account, date, label, kind, cents: kind === 'income' ? amount : -amount }
-              const movements = [...current.movements, movement]
-              if (kind === 'transfer') {
-                movements.push({ ...movement, id: crypto.randomUUID(), account: target, cents: amount })
-              }
-              return { ...current, movements }
-            },
+            'Movimento registrato.',
+            current => addMovement(current, {
+              account,
+              date,
+              label,
+              amount,
+              kind,
+              targetAccount: target || undefined,
+            }),
             () => movementErrors.clearAll(),
           )
         }}>
@@ -828,16 +1034,158 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             <button className="connect" disabled={busy}>Registra movimento</button>
           </div>
         </form>}
+
+        {sortedPeriod.length > 0 && <div className="bulk-toolbar">
+          <label className="select-all-label">
+            <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} />
+            <span>{visibleSelectedIds.length > 0 ? `${visibleSelectedIds.length} selezionati` : 'Seleziona tutti'}</span>
+          </label>
+          {visibleSelectedIds.length > 0 && <div className="bulk-controls">
+            <select aria-label="Aggiorna conto selezionati" value={bulkAccount} onChange={e => setBulkAccount(e.target.value)}>
+              <option value="">Conto (invariato)</option>
+              {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+            <input aria-label="Aggiorna data selezionati" type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)} />
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy || (!bulkAccount && !bulkDate)}
+              onClick={() => mutate(
+                `Aggiornati ${visibleSelectedIds.length} movimenti.`,
+                current => bulkUpdateMovements(current, visibleSelectedIds, { account: bulkAccount || undefined, date: bulkDate || undefined }),
+                () => { setBulkAccount(''); setBulkDate(''); setSelectedMovementIds([]) },
+              )}
+            >Applica modifiche</button>
+            {canLinkSelected && <button
+              type="button"
+              className="quiet-button"
+              disabled={busy}
+              onClick={() => mutate(
+                'Movimenti collegati come trasferimento.',
+                current => linkMovementsAsTransfer(current, visibleSelectedIds[0], visibleSelectedIds[1]),
+                () => setSelectedMovementIds([]),
+              )}
+            >Collega come trasferimento</button>}
+            <button
+              type="button"
+              className="quiet-button danger-button"
+              disabled={busy}
+              onClick={() => mutate(
+                `Eliminati ${visibleSelectedIds.length} movimenti.`,
+                current => bulkDeleteMovements(current, visibleSelectedIds),
+                () => setSelectedMovementIds([]),
+              )}
+            >Elimina selezionati</button>
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => setSelectedMovementIds([])}>Deseleziona</button>
+          </div>}
+        </div>}
+
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
-        <PaginatedList
-          items={sortedPeriod}
-          resetKey={`${page}|${from}|${through}`}
-          getKey={m => m.id}
-          renderItem={m => <>{m.date} · {m.label} · {accountName(m.account)} · {formatCents(m.cents)}</>}
-        />
+
+        {movementPage.total > 0 && <>
+          <p>Mostrati {movementPage.shown} di {movementPage.total} movimenti</p>
+          <ul className="ledger-list">
+            {movementPage.items.map(m => {
+              const pair = findTransferPair(ledger.movements, m)
+              const isEditing = editingMovementId === m.id
+              const isSelected = visibleSelectedIds.includes(m.id)
+              const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
+              const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
+              return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
+                {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
+                  e,
+                  pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
+                  (d, current) => updateMovement(current, m.id, {
+                    account: field(d, 'account'),
+                    date: field(d, 'date'),
+                    label: field(d, 'label'),
+                    amount: parseCents(field(d, 'amount')),
+                    kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
+                    targetAccount: field(d, 'target') || undefined,
+                  }),
+                  () => setEditingMovementId(null),
+                )}>
+                  <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
+                  <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
+                  <label>{pair ? 'Conto origine' : 'Conto'}
+                    <select name="account" defaultValue={sourceAccount}>
+                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </label>
+                  {pair ? <label>Conto destinazione
+                    <select name="target" defaultValue={targetAccount}>
+                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </label> : <>
+                    <label>Tipo
+                      <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
+                        <option value="expense">Spesa</option>
+                        <option value="income">Entrata</option>
+                        <option value="transfer">Trasferimento</option>
+                      </select>
+                    </label>
+                    {editMovementKind === 'transfer' && <label>Destinazione
+                      <select name="target" defaultValue="">
+                        <option value="">Scegli conto</option>
+                        {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                    </label>}
+                  </>}
+                  <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
+                  <div className="inline-actions">
+                    <button className="connect" disabled={busy}>Salva</button>
+                    <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
+                  </div>
+                </form> : <>
+                  <div className="ledger-row-main">
+                    <input
+                      type="checkbox"
+                      aria-label={`Seleziona ${m.label}`}
+                      checked={isSelected}
+                      onChange={() => toggleMovementSelection(m.id)}
+                    />
+                    <span className="ledger-row-text">
+                      {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
+                      {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
+                      {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
+                    </span>
+                  </div>
+                  <div className="inline-actions">
+                    <button
+                      type="button"
+                      className="quiet-button"
+                      disabled={busy}
+                      onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
+                    >Modifica</button>
+                    {pair && m.transferGroup && <button
+                      type="button"
+                      className="quiet-button"
+                      disabled={busy}
+                      onClick={() => mutate('Trasferimento scollegato.', current => unlinkTransfer(current, m.transferGroup!))}
+                    >Scollega</button>}
+                    <button
+                      type="button"
+                      className="quiet-button danger-button"
+                      disabled={busy}
+                      onClick={() => mutate(
+                        pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
+                        current => deleteMovement(current, m.id),
+                        () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
+                      )}
+                    >Elimina</button>
+                  </div>
+                </>}
+              </li>
+            })}
+          </ul>
+          {movementPage.hasMore && <button type="button" className="quiet-button" onClick={() => showMore(movementPage.total)}>Mostra altri</button>}
+        </>}
       </article>}
+
       {page === 'Condivisi' && <>
-        <article className="panel investment-panel"><h2>Spazi condivisi locali</h2><p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
+        <article className="panel investment-panel">
+          <h2>Spazi condivisi locali</h2>
+          <p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
           <form noValidate onSubmit={event => {
             event.preventDefault()
             const form = event.currentTarget
@@ -855,7 +1203,8 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             spaceErrors.clearAll()
             saveLedger(
               form,
-              current => ({ ...current, spaces: [...current.spaces, { id: crypto.randomUUID(), name, member, expenses: [] }] }),
+              'Spazio condiviso creato.',
+              current => addSpace(current, { name, member }),
               () => spaceErrors.clearAll(),
             )
           }}>
@@ -892,14 +1241,87 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
             </div>
           </form>
         </article>
+
         {ledger.spaces.map(space => {
           const net = spaceNetBalanceCents(space)
-          return <article key={space.id} className="panel investment-panel"><h2>{space.name}</h2><p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
+          const isEditingSpace = editingSpaceId === space.id
+          return <article key={space.id} className="panel investment-panel">
+            {isEditingSpace ? <form className="inline-edit-form" onSubmit={e => submitInline(
+              e,
+              `Spazio "${space.name}" aggiornato.`,
+              (d, current) => updateSpace(current, space.id, { name: field(d, 'name'), member: field(d, 'member') }),
+              () => setEditingSpaceId(null),
+            )}>
+              <label>Spazio<input name="name" defaultValue={space.name} maxLength={80} required /></label>
+              <label>Partecipante<input name="member" defaultValue={space.member} maxLength={80} required /></label>
+              <div className="inline-actions">
+                <button className="connect" disabled={busy}>Salva</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingSpaceId(null)}>Annulla</button>
+              </div>
+            </form> : <div className="card-header">
+              <div>
+                <h2>{space.name}</h2>
+                <p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
+              </div>
+              <div className="inline-actions">
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingSpaceId(space.id)}>Modifica spazio</button>
+                <button
+                  type="button"
+                  className="quiet-button danger-button"
+                  disabled={busy}
+                  onClick={() => mutate(`Spazio "${space.name}" eliminato.`, current => deleteSpace(current, space.id))}
+                >Elimina spazio</button>
+              </div>
+            </div>}
+
             <SpaceExpenseForm space={space} busy={busy} onSave={saveLedger} />
-            <ul>{space.expenses.map(item => <li key={item.id}>{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</li>)}</ul>
+
+            <ul className="ledger-list">
+              {space.expenses.map(item => {
+                const key = `${space.id}:${item.id}`
+                const isEditingExpense = editingExpenseKey === key
+                return <li key={item.id} className="ledger-row">
+                  {isEditingExpense ? <form className="inline-edit-form" onSubmit={e => submitInline(
+                    e,
+                    'Spesa condivisa aggiornata.',
+                    (d, current) => updateSharedExpense(current, space.id, item.id, {
+                      label: field(d, 'label'),
+                      cents: parseCents(field(d, 'amount')),
+                      payer: field(d, 'payer') === 'me' ? 'me' : 'other',
+                    }),
+                    () => setEditingExpenseKey(null),
+                  )}>
+                    <label>Spesa<input name="label" defaultValue={item.label} maxLength={120} required /></label>
+                    <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(item.cents)} required inputMode="decimal" /></label>
+                    <label>Pagato da
+                      <select name="payer" defaultValue={item.payer}>
+                        <option value="me">Io</option>
+                        <option value="other">{space.member}</option>
+                      </select>
+                    </label>
+                    <div className="inline-actions">
+                      <button className="connect" disabled={busy}>Salva</button>
+                      <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingExpenseKey(null)}>Annulla</button>
+                    </div>
+                  </form> : <>
+                    <span>{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</span>
+                    <div className="inline-actions">
+                      <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingExpenseKey(key)}>Modifica</button>
+                      <button
+                        type="button"
+                        className="quiet-button danger-button"
+                        disabled={busy}
+                        onClick={() => mutate('Spesa condivisa eliminata.', current => deleteSharedExpense(current, space.id, item.id))}
+                      >Elimina</button>
+                    </div>
+                  </>}
+                </li>
+              })}
+            </ul>
           </article>
         })}
       </>}
+
       {page !== 'Profilo' && <LocalCopilot key={page} context={() => buildPrivateLedgerCopilotContext({
         page,
         ledger,
@@ -913,9 +1335,12 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         money,
         netWorth,
       })} />}
-      {page === 'Profilo' && <article className="panel investment-panel"><h2>Accesso e sincronizzazione</h2><p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
+
+      {page === 'Profilo' && <article className="panel investment-panel">
+        <h2>Accesso e sincronizzazione</h2>
+        <p>Archivio locale sbloccato. Accesso Google, Drive e inviti remoti sono in preparazione.</p>
         <p>Per ripristinare la copia servono il file e la stessa passphrase.</p>
-        <button className="quiet-button" disabled={busy} onClick={() => {
+        <button type="button" className="quiet-button" disabled={busy} onClick={() => {
           const backup = encryptedBackup()
           if (!backup) return
           const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }))
@@ -924,6 +1349,7 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
           link.download = 'finance-tracker-cifrato.json'
           link.click()
           setTimeout(() => URL.revokeObjectURL(url), 1000)
-        }}>Esporta copia cifrata</button></article>}
+        }}>Esporta copia cifrata</button>
+      </article>}
   </div>
 }
