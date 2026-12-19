@@ -309,20 +309,6 @@ export function PrivateLedger({
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
   }
-  function handleLock() {
-    setError('')
-    setFrom('')
-    setThrough('')
-    setEditingAccountId(null)
-    setDeletingAccountId(null)
-    setEditingMovementId(null)
-    setSelectedMovementIds([])
-    setBulkAccount('')
-    setBulkDate('')
-    setEditingSpaceId(null)
-    setEditingExpenseKey(null)
-    onLock()
-  }
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
@@ -439,7 +425,6 @@ export function PrivateLedger({
     onSuccess?: () => void,
   ) {
     event.preventDefault()
-    if (!vault) return
     const data = new FormData(event.currentTarget)
     void run(async () => {
       const next = update(data, vault.ledger)
@@ -449,7 +434,6 @@ export function PrivateLedger({
   }
 
   function mutate(label: string, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
-    if (!vault) return
     void run(async () => {
       const next = update(vault.ledger)
       await onCommit(next, label)
@@ -489,7 +473,7 @@ export function PrivateLedger({
           onClick={() => void onRedo()}
           title={redoLabel ? `Ripristina: ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Ripristina (Ctrl/Cmd+Shift+Z)'}
         >Ripristina</button>
-        <button type="button" className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>
+        <button type="button" className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button>
       </div>
     </header>
 
@@ -745,7 +729,6 @@ export function PrivateLedger({
         savedMappings={ledger.importMappings}
         busy={busy}
         onConfirmImport={params => run(async () => {
-          if (!vault) return
           const next = applyImportBatch(vault.ledger, params)
           await onCommit(next, `Importati ${params.movements.length} movimenti da ${params.fileName}.`)
         })}
