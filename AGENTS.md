@@ -76,4 +76,5 @@ git ls-files --cached --ignored --exclude-standard
 
 - Never commit personal financial data, backups, exports, `.env` files, or secrets; keep all test fixtures synthetic.
 - Pin all third-party GitHub Actions in `.github/workflows/` to full 40-character commit SHAs and set `persist-credentials: false` on `actions/checkout`.
+- Pin every `FROM` line in `Dockerfile` to a multi-arch manifest list SHA-256 digest (keeping the tracked tag before `@sha256:`); see `docs/RELEASING.md` for digest refresh commands.
 - Keep workflow permissions read-only (`permissions: contents: read`).
