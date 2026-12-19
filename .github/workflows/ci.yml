@@ -154,3 +154,75 @@ jobs:
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Run Rust vault unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+
+  container:
+    name: Container build and smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build container image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile
+          push: false
+          load: true
+          tags: orizzonte-web:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test container image
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_name="orizzonte-smoke"
+          cleanup() {
+            local exit_code=$?
+            if [ "$exit_code" -ne 0 ]; then
+              docker logs "$container_name" || true
+            fi
+            docker rm -f "$container_name" >/dev/null 2>&1 || true
+            exit "$exit_code"
+          }
+          trap cleanup EXIT
+
+          docker run -d --name "$container_name" -p 127.0.0.1:8080:8080 orizzonte-web:ci
+
+          ready=0
+          for _ in $(seq 1 20); do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8080/ || true)"
+            if [ "$status" = "200" ]; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" -ne 1 ]; then
+            echo '::error::Container did not return HTTP 200 on http://127.0.0.1:8080/ within 20 seconds.'
+            exit 1
+          fi
+
+          headers="$(curl --fail --silent --show-error --dump-header - --output /dev/null http://127.0.0.1:8080/ | tr -d '\r')"
+          printf '%s\n' "$headers" | grep -qi '^content-security-policy:' || {
+            echo '::error::Missing Content-Security-Policy header.'
+            exit 1
+          }
+          printf '%s\n' "$headers" | grep -qi '^x-content-type-options:[[:space:]]*nosniff[[:space:]]*$' || {
+            echo '::error::Missing or invalid X-Content-Type-Options header.'
+            exit 1
+          }
+          printf '%s\n' "$headers" | grep -qi '^referrer-policy:[[:space:]]*no-referrer[[:space:]]*$' || {
+            echo '::error::Missing or invalid Referrer-Policy header.'
+            exit 1
+          }
+
+          spa_status="$(curl --silent --output /tmp/orizzonte-spa.html --write-out '%{http_code}' http://127.0.0.1:8080/dashboard/smoke-check)"
+          if [ "$spa_status" != "200" ] || ! grep -qi '<!doctype html>' /tmp/orizzonte-spa.html; then
+            echo "::error::SPA fallback route returned HTTP ${spa_status} without index.html."
+            exit 1
+          fi
+
