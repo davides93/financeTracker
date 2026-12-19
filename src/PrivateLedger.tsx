@@ -3,7 +3,8 @@ import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import { CsvImportWizard } from './CsvImportWizard'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { DestructiveConfirm } from './DestructiveConfirm'
 import { formatCents } from './formatters'
 import { encryptedBackup } from './ledgerVault'
 import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
@@ -163,17 +164,45 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   const [notice, setNotice] = useState('')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [pendingRollbackBatchId, setPendingRollbackBatchId] = useState<string | null>(null)
+  const restoreRollbackFocusIdRef = useRef<string | null>(null)
+  const focusAfterRollbackRef = useRef(false)
+  const rollbackButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const batchesHeadingRef = useRef<HTMLHeadingElement>(null)
+  const statusRef = useRef<HTMLParagraphElement>(null)
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
     setError('')
     setNotice('')
+    setPendingRollbackBatchId(null)
   }
+  const batchCount = vault.ledger.importBatches?.length ?? 0
+  useEffect(() => {
+    const targetId = restoreRollbackFocusIdRef.current
+    if (targetId && pendingRollbackBatchId === null) {
+      const button = rollbackButtonRefs.current.get(targetId)
+      if (button) {
+        button.focus()
+        restoreRollbackFocusIdRef.current = null
+      }
+    }
+  }, [pendingRollbackBatchId, batchCount])
+  useEffect(() => {
+    if (!focusAfterRollbackRef.current || pendingRollbackBatchId !== null) return
+    focusAfterRollbackRef.current = false
+    if (batchesHeadingRef.current) {
+      batchesHeadingRef.current.focus()
+    } else {
+      statusRef.current?.focus()
+    }
+  }, [pendingRollbackBatchId, batchCount])
   function handleLock() {
     setError('')
     setNotice('')
     setFrom('')
     setThrough('')
+    setPendingRollbackBatchId(null)
     onLock()
   }
   const accountErrors = useFieldErrors()
@@ -208,7 +237,8 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
   }
   return <div className="investment private-ledger">
     <header className="topbar"><div><h1>{page}</h1><p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p></div><button className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button></header>
-    {error && <p role="alert" className="operational-alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <p role="alert" className="operational-alert">{error}</p>}
+    <p ref={statusRef} role="status" aria-live="polite" tabIndex={-1} className={notice ? 'status-notice' : 'sr-only-status'}>{notice}</p>
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
           <h2 className="net-worth-label">Patrimonio netto totale</h2>
@@ -351,33 +381,68 @@ export function PrivateLedger({ page, vault, onUnlock, onLock, onNavigate }: {
         })}
       />}
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
-        <h2>Importazioni recenti</h2>
-        <p>Ogni importazione CSV è tracciata come batch cifrato. Puoi annullare un batch in un clic per rimuovere tutti i suoi movimenti e ripristinare il saldo precedente.</p>
+        <h2 ref={batchesHeadingRef} tabIndex={-1}>Importazioni recenti</h2>
+        <p>Ogni importazione CSV è tracciata come batch cifrato. Prima di annullare un batch puoi verificare i movimenti e la variazione di saldo che verranno rimossi.</p>
         <ul className="batch-list">
-          {(ledger.importBatches ?? []).map(batch => (
-            <li key={batch.id} className="batch-item">
-              <div className="batch-meta">
-                <strong>{batch.fileName}</strong>
-                <span>
-                  {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="rollback-button"
-                disabled={busy}
-                onClick={() => void run(async () => {
-                  if (!vault) return
-                  const next = rollbackImportBatch(vault.ledger, batch.id)
-                  await vault.save(next, vault.ledger)
-                  onUnlock({ ...vault, ledger: next })
-                  setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`)
-                })}
-              >
-                Annulla importazione
-              </button>
-            </li>
-          ))}
+          {(ledger.importBatches ?? []).map(batch => {
+            const confirming = pendingRollbackBatchId === batch.id
+            return (
+              <li key={batch.id} className={confirming ? 'batch-item batch-item-confirming' : 'batch-item'}>
+                <div className="batch-meta">
+                  <strong>{batch.fileName}</strong>
+                  <span>
+                    {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} {batch.rowCount === 1 ? 'movimento' : 'movimenti'} · variazione {money(batch.netCents)}
+                  </span>
+                </div>
+                {!confirming && (
+                  <button
+                    ref={node => {
+                      if (node) rollbackButtonRefs.current.set(batch.id, node)
+                      else rollbackButtonRefs.current.delete(batch.id)
+                    }}
+                    type="button"
+                    className="rollback-button"
+                    aria-label={`Annulla importazione ${batch.fileName}`}
+                    disabled={busy}
+                    onClick={() => {
+                      setError('')
+                      setNotice('')
+                      setPendingRollbackBatchId(batch.id)
+                    }}
+                  >
+                    Annulla importazione
+                  </button>
+                )}
+                {confirming && (
+                  <DestructiveConfirm
+                    focusKey={batch.id}
+                    title={`Confermare l’annullamento di ${batch.fileName}?`}
+                    description={
+                      <p>
+                        Verranno rimossi {batch.rowCount} {batch.rowCount === 1 ? 'movimento' : 'movimenti'} da {accountName(batch.account)} (variazione {money(batch.netCents)}) e ripristinato il saldo precedente.
+                      </p>
+                    }
+                    confirmLabel="Conferma annullamento"
+                    cancelLabel="Mantieni importazione"
+                    busy={busy}
+                    onCancel={() => {
+                      restoreRollbackFocusIdRef.current = batch.id
+                      setPendingRollbackBatchId(null)
+                    }}
+                    onConfirm={() => void run(async () => {
+                      if (!vault) return
+                      const next = rollbackImportBatch(vault.ledger, batch.id)
+                      await vault.save(next, vault.ledger)
+                      focusAfterRollbackRef.current = true
+                      setPendingRollbackBatchId(null)
+                      onUnlock({ ...vault, ledger: next })
+                      setNotice(`Importazione "${batch.fileName}" annullata (${batch.rowCount} ${batch.rowCount === 1 ? 'movimento rimosso' : 'movimenti rimossi'}).`)
+                    })}
+                  />
+                )}
+              </li>
+            )
+          })}
         </ul>
       </article>}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
