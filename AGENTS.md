@@ -62,6 +62,7 @@ ruff format --check forecasting scripts tests
 ### Python Forecasting
 
 ```bash
+python3 -m pip install -r forecasting/requirements-ci.txt
 HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 python -m unittest discover -s forecasting/tests -v
 ```
 
