@@ -1,4 +1,4 @@
-import { readStorage, writeStorage } from './vaultStorage.ts'
+import { clearStorage, readStorage, writeStorage } from './vaultStorage.ts'
 import type { SavedValuation } from './RevolutValuation'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
@@ -35,7 +35,7 @@ export type ImportBatch = {
   netCents: number
 }
 export type Account = { id: string; name: string; provider: string; opening: number }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; importBatchId?: string }
+export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; transferGroup?: string; importBatchId?: string }
 export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
 export type Ledger = {
@@ -49,14 +49,41 @@ export type Ledger = {
   importBatches?: ImportBatch[]
 }
 
+export type VaultErrorCode =
+  | 'wrong-passphrase'
+  | 'invalid-json'
+  | 'invalid-schema'
+  | 'backup-conflict'
+  | 'storage-failure'
+
+export class VaultError extends Error {
+  readonly code: VaultErrorCode
+  constructor(code: VaultErrorCode, message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'VaultError'
+    this.code = code
+  }
+}
+
+type UnlockOptions = { replace?: boolean }
+
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const ENCODE_CHUNK_BYTES = 12_288 // Multiple of 3 bytes so intermediate btoa chunks emit no '=' padding.
 const DECODE_CHUNK_CHARS = 16_384 // Multiple of 4 base64 characters.
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
-const INVALID_FORMAT_ERROR = 'Formato archivio non valido.'
 
 type DecodedEnvelope = { salt: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; data: Uint8Array<ArrayBuffer> }
+
+function invalidEnvelopeError(fromBackup: boolean, cause?: unknown): VaultError {
+  return new VaultError(
+    'invalid-json',
+    fromBackup
+      ? 'Il file selezionato non è una copia cifrata valida di Orizzonte. Scegli un altro file .json.'
+      : 'Il formato cifrato dell’archivio locale è danneggiato. Ripristina una copia cifrata o azzera l’archivio da «Recupero archivio».',
+    cause !== undefined ? { cause } : undefined,
+  )
+}
 
 function encodeBase64(bytes: Uint8Array): string {
   const chunks: string[] = []
@@ -67,9 +94,9 @@ function encodeBase64(bytes: Uint8Array): string {
   return chunks.join('')
 }
 
-function decodeBase64(value: unknown): Uint8Array<ArrayBuffer> {
+function decodeBase64(value: unknown, fromBackup: boolean): Uint8Array<ArrayBuffer> {
   if (typeof value !== 'string' || value.length % 4 !== 0 || !BASE64_PATTERN.test(value)) {
-    throw new Error(INVALID_FORMAT_ERROR)
+    throw invalidEnvelopeError(fromBackup)
   }
   if (value.length === 0) return new Uint8Array(0)
   const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0
@@ -82,42 +109,53 @@ function decodeBase64(value: unknown): Uint8Array<ArrayBuffer> {
   return output
 }
 
-function decodeByteArray(value: unknown): Uint8Array<ArrayBuffer> {
-  if (!Array.isArray(value)) throw new Error(INVALID_FORMAT_ERROR)
+function decodeByteArray(value: unknown, fromBackup: boolean): Uint8Array<ArrayBuffer> {
+  if (!Array.isArray(value)) throw invalidEnvelopeError(fromBackup)
   const bytes = new Uint8Array(value.length)
   for (let i = 0; i < value.length; i++) {
     const n = value[i]
     if (typeof n !== 'number' || !Number.isInteger(n) || n < 0 || n > 255) {
-      throw new Error(INVALID_FORMAT_ERROR)
+      throw invalidEnvelopeError(fromBackup)
     }
     bytes[i] = n
   }
   return bytes
 }
 
-function parseEnvelope(source: string): DecodedEnvelope {
-  const parsed: unknown = JSON.parse(source)
+function parseEnvelope(source: string, fromBackup: boolean): DecodedEnvelope {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(source)
+  } catch (cause) {
+    throw new VaultError(
+      'invalid-json',
+      fromBackup
+        ? 'Il file di backup non è un JSON valido. Seleziona una copia cifrata esportata da Orizzonte.'
+        : 'I dati salvati nell’archivio locale non sono leggibili. Ripristina una copia cifrata o azzera l’archivio da «Recupero archivio».',
+      { cause },
+    )
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error(INVALID_FORMAT_ERROR)
+    throw invalidEnvelopeError(fromBackup)
   }
   const record = parsed as Record<string, unknown>
   let envelope: DecodedEnvelope
   if ('v' in record && record.v !== undefined) {
-    if (record.v !== 2) throw new Error(INVALID_FORMAT_ERROR)
+    if (record.v !== 2) throw invalidEnvelopeError(fromBackup)
     envelope = {
-      salt: decodeBase64(record.salt),
-      iv: decodeBase64(record.iv),
-      data: decodeBase64(record.data),
+      salt: decodeBase64(record.salt, fromBackup),
+      iv: decodeBase64(record.iv, fromBackup),
+      data: decodeBase64(record.data, fromBackup),
     }
   } else {
     envelope = {
-      salt: decodeByteArray(record.salt),
-      iv: decodeByteArray(record.iv),
-      data: decodeByteArray(record.data),
+      salt: decodeByteArray(record.salt, fromBackup),
+      iv: decodeByteArray(record.iv, fromBackup),
+      data: decodeByteArray(record.data, fromBackup),
     }
   }
   if (envelope.salt.byteLength !== 16 || envelope.iv.byteLength !== 12 || envelope.data.byteLength < 16) {
-    throw new Error(INVALID_FORMAT_ERROR)
+    throw invalidEnvelopeError(fromBackup)
   }
   return envelope
 }
@@ -127,11 +165,70 @@ export const hasVault = () => readStorage() !== null
 
 export const encryptedBackup = () => readStorage()
 
-export async function unlockVault(password: string, backup?: string) {
-  const raw = readStorage()
-  if (backup && raw !== null) throw new Error('Ripristino disponibile solo su un profilo senza archivio.')
-  const source = backup ?? raw
-  const stored = source ? parseEnvelope(source) : undefined
+function parseLedger(plaintext: string): Ledger {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(plaintext)
+  } catch (cause) {
+    throw new VaultError(
+      'invalid-schema',
+      'Il contenuto decifrato dell’archivio non è valido. Verifica il file di backup o azzera l’archivio locale.',
+      { cause },
+    )
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    !Array.isArray((parsed as Ledger).accounts) ||
+    !Array.isArray((parsed as Ledger).movements) ||
+    !Array.isArray((parsed as Ledger).spaces)
+  ) {
+    throw new VaultError(
+      'invalid-schema',
+      'La struttura dell’archivio non è valida. Seleziona una copia cifrata compatibile con Orizzonte.',
+    )
+  }
+  return parsed as Ledger
+}
+
+function toStorageError(cause: unknown, fallback: string): VaultError {
+  if (cause instanceof VaultError) return cause
+  if (cause instanceof Error && cause.message.startsWith('Archivio modificato')) {
+    return new VaultError('storage-failure', cause.message, { cause })
+  }
+  return new VaultError('storage-failure', fallback, { cause })
+}
+
+export async function resetVault() {
+  let raw: string | null
+  try {
+    raw = readStorage()
+  } catch (cause) {
+    throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Ricarica la pagina e riprova.')
+  }
+  try {
+    await clearStorage(raw)
+  } catch (cause) {
+    throw toStorageError(cause, 'Impossibile azzerare l’archivio locale. Verifica i permessi di archiviazione e riprova.')
+  }
+}
+
+export async function unlockVault(password: string, backup?: string, options?: UnlockOptions) {
+  let raw: string | null
+  try {
+    raw = readStorage()
+  } catch (cause) {
+    throw toStorageError(cause, 'Impossibile leggere lo spazio locale del dispositivo. Ricarica la pagina e riprova.')
+  }
+  const fromBackup = backup !== undefined
+  if (fromBackup && raw !== null && !options?.replace) {
+    throw new VaultError(
+      'backup-conflict',
+      'Esiste già un archivio locale. Apri «Recupero archivio» e conferma la sostituzione per ripristinare questa copia.',
+    )
+  }
+  const source = fromBackup ? backup : raw
+  const stored = source !== null ? parseEnvelope(source, fromBackup) : undefined
   const salt = stored ? stored.salt : crypto.getRandomValues(new Uint8Array(16))
   const saltBase64 = encodeBase64(salt)
   const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
@@ -139,25 +236,49 @@ export async function unlockVault(password: string, backup?: string) {
     { name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' },
     material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
   )
-  const ledger = stored ? JSON.parse(decoder.decode(await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: stored.iv }, key, stored.data,
-  ))) as Ledger : emptyLedger
-  if (!Array.isArray(ledger.accounts) || !Array.isArray(ledger.movements) || !Array.isArray(ledger.spaces)) {
-    throw new Error(INVALID_FORMAT_ERROR)
+  let ledger: Ledger
+  if (stored) {
+    let decrypted: ArrayBuffer
+    try {
+      decrypted = await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: stored.iv }, key, stored.data,
+      )
+    } catch (cause) {
+      throw new VaultError(
+        'wrong-passphrase',
+        fromBackup
+          ? 'Passphrase errata per questa copia cifrata. Verifica la passphrase e riprova.'
+          : 'Passphrase errata. Controlla eventuali maiuscole o usa «Recupero archivio» per ripristinare una copia o azzerare i dati locali.',
+        { cause },
+      )
+    }
+    ledger = parseLedger(decoder.decode(decrypted))
+  } else {
+    ledger = emptyLedger
   }
   let revision = raw
   let currentLedger = ledger
   async function save(next: Ledger, previous: Ledger = currentLedger) {
-    if (previous !== currentLedger) throw new Error('Archivio aggiornato durante l’operazione. Riprova.')
+    if (previous !== currentLedger) throw new VaultError('storage-failure', 'Archivio aggiornato durante l’operazione. Riprova.')
     const expected = revision
     const iv = crypto.getRandomValues(new Uint8Array(12))
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
-    if (readStorage() !== expected) throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
+    let currentStored: string | null
+    try {
+      currentStored = readStorage()
+    } catch (cause) {
+      throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
+    }
+    if (currentStored !== expected) throw new VaultError('storage-failure', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
-    await writeStorage(expected, serialized)
+    try {
+      await writeStorage(expected, serialized)
+    } catch (cause) {
+      throw toStorageError(cause, 'Impossibile salvare l’archivio nello spazio locale. Verifica lo spazio disponibile o le impostazioni di privacy del browser e riprova.')
+    }
     revision = serialized
     currentLedger = next
   }
-  if (!stored || backup) await save(ledger)
+  if (!stored || fromBackup) await save(ledger)
   return { ledger, save }
 }
