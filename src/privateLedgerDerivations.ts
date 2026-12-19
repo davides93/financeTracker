@@ -113,16 +113,32 @@ export function applyBulkKindChange(
   targetKind: 'expense' | 'income',
 ): Ledger {
   if (selectedIds.size === 0) return ledger
+  const affectedTransferGroups = new Set<string>()
+  for (const m of ledger.movements) {
+    if (selectedIds.has(m.id) && m.transferGroup) {
+      affectedTransferGroups.add(m.transferGroup)
+    }
+  }
   return {
     ...ledger,
     movements: ledger.movements.map(m => {
-      if (!selectedIds.has(m.id)) return m
-      const magnitude = Math.abs(m.cents)
-      return {
-        ...m,
-        kind: targetKind,
-        cents: targetKind === 'income' ? magnitude : -magnitude,
+      if (selectedIds.has(m.id)) {
+        const magnitude = Math.abs(m.cents)
+        const { transferGroup: _removed, ...rest } = m
+        return {
+          ...rest,
+          kind: targetKind,
+          cents: targetKind === 'income' ? magnitude : -magnitude,
+        }
       }
+      if (m.transferGroup && affectedTransferGroups.has(m.transferGroup)) {
+        const { transferGroup: _removed, ...rest } = m
+        return {
+          ...rest,
+          kind: m.cents < 0 ? 'expense' : 'income',
+        }
+      }
+      return m
     }),
   }
 }
