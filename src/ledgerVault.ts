@@ -49,6 +49,7 @@ export type Movement = {
   label: string
   cents: number
   kind: 'income' | 'expense' | 'transfer' | 'adjustment'
+  transferGroup?: string
   importBatchId?: string
 }
 export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
