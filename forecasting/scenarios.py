@@ -17,7 +17,7 @@ def add_months(start, count):
 def schedule(start, end, monthly=0, weekly=0):
     if any(not math.isfinite(v) or v < 0 for v in (monthly, weekly)):
         raise ValueError("Contributions must be finite and non-negative")
-    events = {}
+    events: dict[date, float] = {}
     for n in range(1, (end.year - start.year) * 12 + 13):
         payment = add_months(start, n)
         if payment > end:

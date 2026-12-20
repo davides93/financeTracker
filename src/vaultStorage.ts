@@ -11,12 +11,17 @@ export function readStorage() {
   if (!ready) throw new Error('Archivio non inizializzato.')
   return nativeStorage ? nativeValue : localStorage.getItem(key)
 }
+function assertExpectedBrowserValue(expected: string | null) {
+  if (localStorage.getItem(key) !== expected) {
+    throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
+  }
+}
 export async function writeStorage(expected: string | null, value: string) {
   if (nativeStorage) {
     await invoke('vault_write', { expected, value })
     nativeValue = value
   } else {
-    if (localStorage.getItem(key) !== expected) throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
+    assertExpectedBrowserValue(expected)
     localStorage.setItem(key, value)
   }
 }
@@ -25,7 +30,7 @@ export async function clearStorage(expected: string | null) {
     await invoke('vault_clear', { expected })
     nativeValue = null
   } else {
-    if (localStorage.getItem(key) !== expected) throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
+    assertExpectedBrowserValue(expected)
     localStorage.removeItem(key)
   }
 }
