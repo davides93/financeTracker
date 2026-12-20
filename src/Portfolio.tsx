@@ -1,10 +1,11 @@
 import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
-import { useState } from 'react'
-import { formatEur, formatIsoDateIt, formatPac } from './formatters'
-import { parsePortfolioReport } from './portfolioReport'
+import { useRef, useState } from 'react'
+import { formatCents, formatEur, formatIsoDateIt, formatPac } from './formatters'
+import { parsePortfolioReport, portfolioTotalCents } from './portfolioReport'
 import type { Report } from './portfolioReport'
+import { DestructiveConfirm } from './DestructiveConfirm'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
@@ -16,33 +17,88 @@ const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut',
 const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
 const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
 
+type PendingReplace = {
+  next: Report
+  source: 'file' | 'monitor'
+  fileName?: string
+  requestId: number
+}
+
 export function Portfolio({ showForecast, report, save, onNavigate }: {
   showForecast: boolean; report?: Report; save: (report: Report) => Promise<void>; onNavigate?: (page: string) => void
 }) {
   const [preview, setPreview] = useState<Report>()
+  const [pendingReplace, setPendingReplace] = useState<PendingReplace>()
+  const [notice, setNotice] = useState('')
   const { busy, error, clearError, run } = useAsyncGuard('Importazione non riuscita.')
+  const requestCounter = useRef(0)
+  const fileFormRef = useRef<HTMLFormElement>(null)
+  const fileSubmitButtonRef = useRef<HTMLButtonElement>(null)
+  const monitorButtonRef = useRef<HTMLButtonElement>(null)
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
   if (prevShowForecast !== showForecast) {
     setPrevShowForecast(showForecast)
     clearError()
+    setNotice('')
+    setPendingReplace(undefined)
     setDirectaOpen(false)
   }
   const reportErrors = useFieldErrors()
   const directaErrors = useFieldErrors()
-  function importReport(read: () => Promise<string>, previewOnly = false) {
+  function importReport(read: () => Promise<string>, options: { previewOnly?: boolean; confirmIfExists?: boolean; source?: 'file' | 'monitor' } = {}) {
+    const { previewOnly = false, confirmIfExists = false, source = 'monitor' } = options
     return run(async () => {
+      setNotice('')
       const next = parsePortfolioReport(await read())
-      if (previewOnly) setPreview(next)
-      else { await save(next); setPreview(undefined) }
+      if (previewOnly) {
+        setPendingReplace(undefined)
+        setPreview(next)
+      } else if (confirmIfExists && report) {
+        requestCounter.current += 1
+        setPreview(undefined)
+        setPendingReplace({ next, source, requestId: requestCounter.current })
+      } else {
+        await save(next)
+        setPreview(undefined)
+        setPendingReplace(undefined)
+        setNotice(report ? 'Rapporto investimenti aggiornato nell’archivio privato.' : 'Rapporto investimenti salvato nell’archivio privato.')
+      }
     })
+  }
+  function restorePendingTriggerFocus(source: 'file' | 'monitor') {
+    const trigger = source === 'monitor' ? monitorButtonRef.current : fileSubmitButtonRef.current
+    trigger?.focus()
+  }
+  function confirmPendingReplace() {
+    if (!pendingReplace) return
+    const target = pendingReplace
+    void run(async () => {
+      setNotice('')
+      await save(target.next)
+      setPendingReplace(undefined)
+      setPreview(undefined)
+      reportErrors.clearAll()
+      if (target.source === 'file') fileFormRef.current?.reset()
+      setNotice('Rapporto investimenti sostituito nell’archivio privato.')
+      restorePendingTriggerFocus(target.source)
+    })
+  }
+  function cancelPendingReplace() {
+    if (!pendingReplace) return
+    const source = pendingReplace.source
+    setPendingReplace(undefined)
+    restorePendingTriggerFocus(source)
   }
   const accounts = Object.entries(report?.config.accounts ?? {})
   const scenarioKey = report && Object.hasOwn(report.results, selected) ? selected : Object.keys(report?.results ?? {})[0]
   const scenario = report?.results[scenarioKey]
-  const initialCents = accounts.reduce((sum, [, account]) => sum + Math.round(account.initial_eur * 100), 0)
+  const initialCents = report ? portfolioTotalCents(report) : 0
   const initial = initialCents / 100
+  const pendingTotalCents = pendingReplace ? portfolioTotalCents(pendingReplace.next) : 0
+  const pendingDeltaCents = pendingTotalCents - initialCents
+  const signedPendingDelta = pendingDeltaCents > 0 ? `+${formatCents(pendingDeltaCents)}` : formatCents(pendingDeltaCents)
   const path = scenario?.path ?? []
   const max = Math.max(1, ...path.map(p => Math.max(p.total_eur, p.capital_without_returns_eur)))
   const line = (key: 'total_eur' | 'capital_without_returns_eur') => path.map((p, i) =>
@@ -51,12 +107,16 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
 
   return <div className="investment">
     <header className="topbar"><div><h1>{showForecast ? 'Previsioni' : 'Portafoglio'}</h1><p>Rapporto salvato nell’archivio privato</p></div></header>
+    <p role="status" aria-live="polite" className={notice ? 'status-notice' : 'sr-only-status'}>{notice}</p>
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
-      <p>Carica il file JSON esportato dal programma desktop Directa e Revolut. Il nuovo file sostituisce il rapporto precedente.</p>
-      <form noValidate onSubmit={event => {
+      <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. Se esiste già un rapporto salvato, potrai verificare il nuovo totale prima di sostituirlo.</p>
+      <form ref={fileFormRef} noValidate onSubmit={event => {
         event.preventDefault()
-        const file = new FormData(event.currentTarget).get('report')
+        const form = event.currentTarget
+        const file = new FormData(form).get('report')
+        setPendingReplace(undefined)
+        setNotice('')
         if (!(file instanceof File) || !file.size) {
           clearError()
           reportErrors.setFieldError('report', 'Seleziona un file JSON.')
@@ -76,9 +136,17 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
             reportErrors.setFieldError('report', err instanceof Error ? err.message : 'Rapporto JSON non valido.')
             return
           }
+          if (report) {
+            requestCounter.current += 1
+            setPreview(undefined)
+            setPendingReplace({ next, source: 'file', fileName: file.name, requestId: requestCounter.current })
+            return
+          }
           await save(next)
           setPreview(undefined)
           reportErrors.clearAll()
+          form.reset()
+          setNotice('Rapporto investimenti salvato nell’archivio privato.')
         })
       }}>
         <FormErrorSummary
@@ -100,14 +168,36 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           )}
         </FormField>
         <div className="form-submit-slot">
-          <button className="connect" disabled={busy}>Salva rapporto</button>
+          <button ref={fileSubmitButtonRef} className="connect" disabled={busy}>Salva rapporto</button>
         </div>
       </form>
-      <button className="quiet-button" disabled={busy || nativeStorage} onClick={() => void importReport(async () => {
+      <button ref={monitorButtonRef} type="button" className="quiet-button" disabled={busy || nativeStorage} onClick={() => void importReport(async () => {
         const response = await fetch('/api/portfolio')
         if (!response.ok) throw new Error('Sincronizzazione dal computer non disponibile. Verifica che il programma desktop sia avviato.')
         return response.text()
-      })}>Sincronizza dal computer</button>
+      }, { confirmIfExists: true, source: 'monitor' })}>Sincronizza dal computer</button>
+      {pendingReplace && report && (
+        <DestructiveConfirm
+          focusKey={pendingReplace.requestId}
+          title="Sostituire il rapporto investimenti salvato?"
+          description={
+            <>
+              <p>
+                Origine: {pendingReplace.source === 'file' && pendingReplace.fileName ? pendingReplace.fileName : 'monitor locale'}.
+              </p>
+              <p>
+                Totale investimenti attuale: <strong>{formatEur(initial)}</strong> · Nuovo totale: <strong>{formatEur(pendingTotalCents / 100)}</strong> (variazione {signedPendingDelta}).
+              </p>
+              <p>Confermando, il rapporto salvato nell’archivio privato verrà sostituito.</p>
+            </>
+          }
+          confirmLabel="Conferma sostituzione rapporto"
+          cancelLabel="Annulla"
+          busy={busy}
+          onConfirm={confirmPendingReplace}
+          onCancel={cancelPendingReplace}
+        />
+      )}
     </article>}
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>L’analisi diretta del CSV Directa è disponibile solo nella versione browser collegata al computer. Da qui puoi importare il rapporto JSON o un backup cifrato.</p>}
@@ -133,7 +223,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           })
           if (!response.ok) throw new Error('Verifica il formato del file PatrimonioTotale e che il servizio sul computer sia attivo.')
           return response.text()
-        }, true)
+        }, { previewOnly: true })
       }}>
         <FormErrorSummary
           errors={directaErrors.errors}

@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   assignMovementCategory,
   buildCategoryMap,
@@ -9,6 +9,7 @@ import {
 } from './categoriesBudgets'
 import { CategoryBadge, CategoryManagementPanel, MonthlyBudgetPanel } from './CategoriesBudgetsSection'
 import { CsvImportWizard } from './CsvImportWizard'
+import { DestructiveConfirm } from './DestructiveConfirm'
 import { FormErrorSummary, FormField } from './FormField'
 import { Icon } from './Icon'
 import { LocalCopilot } from './LocalCopilot'
@@ -292,6 +293,12 @@ export function PrivateLedger({
   const [recFrequency, setRecFrequency] = useState<RecurringFrequency>('monthly')
   const [recDayOfMonth, setRecDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
   const [recWeekendShift, setRecWeekendShift] = useState<WeekendShift>('none')
+  const [pendingRollbackBatchId, setPendingRollbackBatchId] = useState<string | null>(null)
+  const restoreRollbackFocusIdRef = useRef<string | null>(null)
+  const focusAfterRollbackRef = useRef(false)
+  const rollbackButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const batchesHeadingRef = useRef<HTMLHeadingElement>(null)
+  const statusRef = useRef<HTMLDivElement>(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
@@ -310,7 +317,6 @@ export function PrivateLedger({
 
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
-
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
@@ -319,6 +325,7 @@ export function PrivateLedger({
   if (prevPage !== page) {
     setPrevPage(page)
     clearError()
+    setPendingRollbackBatchId(null)
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -328,6 +335,26 @@ export function PrivateLedger({
     movementErrors.clearAll()
     spaceErrors.clearAll()
   }
+  const batchCount = vault.ledger.importBatches?.length ?? 0
+  useEffect(() => {
+    const targetId = restoreRollbackFocusIdRef.current
+    if (targetId && pendingRollbackBatchId === null) {
+      const button = rollbackButtonRefs.current.get(targetId)
+      if (button) {
+        button.focus()
+        restoreRollbackFocusIdRef.current = null
+      }
+    }
+  }, [pendingRollbackBatchId, batchCount])
+  useEffect(() => {
+    if (!focusAfterRollbackRef.current || pendingRollbackBatchId !== null) return
+    focusAfterRollbackRef.current = false
+    if (batchesHeadingRef.current) {
+      batchesHeadingRef.current.focus()
+    } else {
+      statusRef.current?.focus()
+    }
+  }, [pendingRollbackBatchId, batchCount])
 
   function resetFilters() {
     setSearchQuery('')
@@ -523,14 +550,22 @@ export function PrivateLedger({
       <button type="button" className="quiet-button" onClick={() => { clearError(); onDismissStatus() }}>Chiudi</button>
     </div>}
 
-    {statusNotice && <div className="status-banner status-notice" role="status">
-      <span>{statusNotice}</span>
-      <div className="status-banner-actions">
-        {canUndo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onUndo()}>Annulla</button>}
-        {canRedo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onRedo()}>Ripristina</button>}
-        <button type="button" className="quiet-button" onClick={onDismissStatus}>Chiudi</button>
-      </div>
-    </div>}
+    <div
+      ref={statusRef}
+      role="status"
+      aria-live="polite"
+      tabIndex={-1}
+      className={statusNotice ? 'status-banner status-notice' : 'sr-only-status'}
+    >
+      {statusNotice && <>
+        <span>{statusNotice}</span>
+        <div className="status-banner-actions">
+          {canUndo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onUndo()}>Annulla</button>}
+          {canRedo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onRedo()}>Ripristina</button>}
+          <button type="button" className="quiet-button" onClick={onDismissStatus}>Chiudi</button>
+        </div>
+      </>}
+    </div>
 
     <>
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
@@ -779,30 +814,67 @@ export function PrivateLedger({
       />}
 
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
-        <h2>Importazioni recenti</h2>
-        <p>Ogni importazione CSV è tracciata come batch cifrato. Puoi annullare un batch in un clic per rimuovere tutti i suoi movimenti e ripristinare il saldo precedente.</p>
+        <h2 ref={batchesHeadingRef} tabIndex={-1}>Importazioni recenti</h2>
+        <p>Ogni importazione CSV è tracciata come batch cifrato. Prima di annullare un batch puoi verificare i movimenti e la variazione di saldo che verranno rimossi.</p>
         <ul className="batch-list">
-          {(ledger.importBatches ?? []).map(batch => (
-            <li key={batch.id} className="batch-item">
-              <div className="batch-meta">
-                <strong>{batch.fileName}</strong>
-                <span>
-                  {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="rollback-button"
-                disabled={busy}
-                onClick={() => mutate(
-                  `Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`,
-                  current => rollbackImportBatch(current, batch.id),
+          {(ledger.importBatches ?? []).map(batch => {
+            const confirming = pendingRollbackBatchId === batch.id
+            return (
+              <li key={batch.id} className={confirming ? 'batch-item batch-item-confirming' : 'batch-item'}>
+                <div className="batch-meta">
+                  <strong>{batch.fileName}</strong>
+                  <span>
+                    {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} {batch.rowCount === 1 ? 'movimento' : 'movimenti'} · variazione {money(batch.netCents)}
+                  </span>
+                </div>
+                {!confirming && (
+                  <button
+                    ref={node => {
+                      if (node) rollbackButtonRefs.current.set(batch.id, node)
+                      else rollbackButtonRefs.current.delete(batch.id)
+                    }}
+                    type="button"
+                    className="rollback-button"
+                    aria-label={`Annulla importazione ${batch.fileName}`}
+                    disabled={busy}
+                    onClick={() => {
+                      clearError()
+                      onDismissStatus()
+                      setPendingRollbackBatchId(batch.id)
+                    }}
+                  >
+                    Annulla importazione
+                  </button>
                 )}
-              >
-                Annulla importazione
-              </button>
-            </li>
-          ))}
+                {confirming && (
+                  <DestructiveConfirm
+                    focusKey={batch.id}
+                    title={`Confermare l’annullamento di ${batch.fileName}?`}
+                    description={
+                      <p>
+                        Verranno rimossi {batch.rowCount} {batch.rowCount === 1 ? 'movimento' : 'movimenti'} da {accountName(batch.account)} (variazione {money(batch.netCents)}) e ripristinato il saldo precedente.
+                      </p>
+                    }
+                    confirmLabel="Conferma annullamento"
+                    cancelLabel="Mantieni importazione"
+                    busy={busy}
+                    onCancel={() => {
+                      restoreRollbackFocusIdRef.current = batch.id
+                      setPendingRollbackBatchId(null)
+                    }}
+                    onConfirm={() => mutate(
+                      `Importazione "${batch.fileName}" annullata (${batch.rowCount} ${batch.rowCount === 1 ? 'movimento rimosso' : 'movimenti rimossi'}).`,
+                      current => rollbackImportBatch(current, batch.id),
+                      () => {
+                        focusAfterRollbackRef.current = true
+                        setPendingRollbackBatchId(null)
+                      },
+                    )}
+                  />
+                )}
+              </li>
+            )
+          })}
         </ul>
       </article>}
       {page === 'Spese' && <UpcomingSchedulesPanel
