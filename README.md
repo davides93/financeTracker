@@ -131,8 +131,10 @@ per segreti; `.gitignore` non rileva dati inseriti dentro un sorgente.
 
 ## Controlli automatici su GitHub
 
-La Action [CI](https://github.com/davides93/financeTracker/actions/workflows/ci.yml) viene eseguita a ogni push e
-pull request, anche sui branch diversi da `main`, ed è avviabile manualmente.
+La Action [CI](https://github.com/davides93/financeTracker/actions/workflows/ci.yml) viene eseguita sui push su
+`main`, sulle pull request ed è avviabile manualmente; nuovi push su una pull
+request annullano automaticamente eventuali esecuzioni precedenti ancora in
+corso.
 Esegue build frontend, lint, test JavaScript e Python, controlli Rust/Tauri su
 Linux (`cargo fmt --check`, `cargo clippy` e test unitari del vault in
 `src-tauri`) e Gitleaks su tutta la cronologia Git disponibile. La generazione
