@@ -91,10 +91,6 @@ export type NetWorthSummary = {
   trend: NetWorthTrend
 }
 
-export function formatIsoDateIt(iso: string): string {
-  return iso.split('-').reverse().join('/')
-}
-
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {
   const account = ledger.accounts.find(a => a.id === accountId)
   if (!account) return 0
@@ -108,6 +104,18 @@ export function spaceNetBalanceCents(space: Space): number {
     (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
     0,
   )
+}
+
+const precomputedMonthlyDeltas = new WeakMap<
+  ReadonlyMap<string, number>,
+  ReadonlyMap<string, ReadonlyMap<string, number>>
+>()
+
+export function registerAccountMonthlyDeltas(
+  totals: ReadonlyMap<string, number>,
+  monthlyByAccount: ReadonlyMap<string, ReadonlyMap<string, number>>,
+): void {
+  precomputedMonthlyDeltas.set(totals, monthlyByAccount)
 }
 
 function enumerateMonths(firstMonth: string, lastMonth: string): string[] {
@@ -135,18 +143,32 @@ function formatMonthShortIt(ym: string): string {
 export function deriveMonthlyNetWorthTrend(
   ledger: Ledger,
   currentTotalNetWorthCents: number,
-  options?: { hasPortfolio?: boolean },
+  options?: {
+    hasPortfolio?: boolean
+    precomputedMonthlyByAccount?: ReadonlyMap<string, ReadonlyMap<string, number>>
+    skipMovementScan?: boolean
+  },
 ): NetWorthTrend {
   const hasConstantInvestments = options?.hasPortfolio ?? Object.keys(ledger.portfolio?.config.accounts ?? {}).length > 0
   const hasConstantSharedSpaces = ledger.spaces.some(s => s.expenses.length > 0)
-  const accountIds = new Set(ledger.accounts.map(a => a.id))
   const monthlyDelta = new Map<string, number>()
 
-  for (const movement of ledger.movements) {
-    if (!accountIds.has(movement.account)) continue
-    if (!isValidIsoDate(movement.date)) continue
-    const ym = movement.date.slice(0, 7)
-    monthlyDelta.set(ym, (monthlyDelta.get(ym) ?? 0) + movement.cents)
+  if (options?.precomputedMonthlyByAccount) {
+    for (const account of ledger.accounts) {
+      const accountMonths = options.precomputedMonthlyByAccount.get(account.id)
+      if (!accountMonths) continue
+      for (const [ym, cents] of accountMonths) {
+        monthlyDelta.set(ym, (monthlyDelta.get(ym) ?? 0) + cents)
+      }
+    }
+  } else if (!options?.skipMovementScan) {
+    const accountIds = new Set(ledger.accounts.map(a => a.id))
+    for (const movement of ledger.movements) {
+      if (!accountIds.has(movement.account)) continue
+      if (!isValidIsoDate(movement.date)) continue
+      const ym = movement.date.slice(0, 7)
+      monthlyDelta.set(ym, (monthlyDelta.get(ym) ?? 0) + movement.cents)
+    }
   }
 
   const distinctMonths = [...monthlyDelta.keys()].sort()
@@ -194,10 +216,34 @@ export function deriveMonthlyNetWorthTrend(
   }
 }
 
-export function computeNetWorth(ledger: Ledger): NetWorthSummary {
-  const movementsByAccount = new Map<string, number>()
-  for (const movement of ledger.movements) {
-    movementsByAccount.set(movement.account, (movementsByAccount.get(movement.account) ?? 0) + movement.cents)
+export function computeNetWorth(
+  ledger: Ledger,
+  accountMovementTotals?: ReadonlyMap<string, number>,
+): NetWorthSummary {
+  let movementsByAccount: ReadonlyMap<string, number>
+  let precomputedMonthly: ReadonlyMap<string, ReadonlyMap<string, number>> | undefined
+  let skipMovementScan = false
+  if (accountMovementTotals) {
+    movementsByAccount = accountMovementTotals
+    precomputedMonthly = precomputedMonthlyDeltas.get(accountMovementTotals)
+    skipMovementScan = !precomputedMonthly && accountMovementTotals.size === 0
+  } else {
+    const totals = new Map<string, number>()
+    const monthlyByAccount = new Map<string, Map<string, number>>()
+    for (const movement of ledger.movements) {
+      totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
+      if (isValidIsoDate(movement.date)) {
+        const ym = movement.date.slice(0, 7)
+        let byMonth = monthlyByAccount.get(movement.account)
+        if (!byMonth) {
+          byMonth = new Map<string, number>()
+          monthlyByAccount.set(movement.account, byMonth)
+        }
+        byMonth.set(ym, (byMonth.get(ym) ?? 0) + movement.cents)
+      }
+    }
+    movementsByAccount = totals
+    precomputedMonthly = monthlyByAccount
   }
 
   let bankCashCents = 0
@@ -281,7 +327,11 @@ export function computeNetWorth(ledger: Ledger): NetWorthSummary {
     : { bankPct: 0, investmentsPct: 0, sharedPct: 0, liabilitiesPct: 0 }
 
   const hasPortfolio = investmentAccounts.length > 0
-  const trend = deriveMonthlyNetWorthTrend(ledger, totalNetWorthCents, { hasPortfolio })
+  const trend = deriveMonthlyNetWorthTrend(ledger, totalNetWorthCents, {
+    hasPortfolio,
+    precomputedMonthlyByAccount: precomputedMonthly,
+    skipMovementScan,
+  })
 
   return {
     bankCashCents,
