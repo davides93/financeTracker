@@ -6,6 +6,7 @@ import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
 import type { Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
 import { LiveStatus } from './LiveStatus'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
@@ -15,22 +16,20 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
 }) {
   const [preview, setPreview] = useState<{ value: Valuation; snapshot: RevolutSnapshot; report: Report }>()
   const [checked, setChecked] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState({ text: '', seq: 0 })
+  const { busy, error, errorSeq, clearError, run } = useAsyncGuard('Salvataggio non riuscito.')
   const [statusAnnouncement, setStatusAnnouncement] = useState({ text: '', seq: 0 })
   const [blockersAnnouncement, setBlockersAnnouncement] = useState({ text: '', seq: 0 })
   const valuationErrors = useFieldErrors()
-  const showError = (text: string) => setError(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   const showStatus = (text: string) => setStatusAnnouncement(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   const showBlockers = (text: string) => setBlockersAnnouncement(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   const stale = preview && (preview.snapshot !== snapshot || preview.report !== report)
   return <article className="panel investment-panel">
     <h2>Valorizza le posizioni Revolut</h2>
-    <p>Import offline di quotazioni JSON in EUR. Ogni prezzo deve avere data, ISIN, ticker, mercato MIC e fonte HTTPS. Nessuna richiesta di mercato automatica. Prezzi di oltre sette giorni e anomalie nello storico bloccano la conferma.</p>
+    <p>Carica le quotazioni JSON in EUR offline. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; prezzi di oltre sette giorni o anomalie nello storico bloccano la conferma.</p>
     {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form noValidate onSubmit={event => {
       event.preventDefault()
       const file = new FormData(event.currentTarget).get('quotes')
-      setPreview(undefined); setChecked(false); showError(''); showStatus(''); showBlockers('')
+      setPreview(undefined); setChecked(false); clearError(); showStatus(''); showBlockers('')
       if (!(file instanceof File) || !file.size) {
         valuationErrors.setFieldError('quotes', 'Seleziona un file JSON di quotazioni.')
         return
@@ -40,8 +39,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
         return
       }
       valuationErrors.clearErrors()
-      setBusy(true)
-      void (async () => {
+      void run(async () => {
         try {
           const value = valueRevolut(snapshot, parseQuotes(await file.text()))
           setPreview({ value, snapshot, report })
@@ -57,8 +55,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
         } catch (e) {
           valuationErrors.setFieldError('quotes', e instanceof Error ? e.message : 'File non valido.')
         }
-        finally { setBusy(false) }
-      })()
+      })
     }}>
       <FormErrorSummary
         errors={valuationErrors.errors}
@@ -84,7 +81,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
         <button className="connect" disabled={busy}>Anteprima valorizzazione</button>
       </div>
     </form>}
-    <LiveStatus politeness="assertive" message={error.text} announcementKey={error.seq} className="operational-alert" />
+    <LiveStatus politeness="assertive" message={error} announcementKey={errorSeq} className="operational-alert" />
     <LiveStatus politeness="assertive" visuallyHidden message={blockersAnnouncement.text} announcementKey={blockersAnnouncement.seq} />
     <LiveStatus politeness="assertive" visuallyHidden message={stale ? 'Storico o rapporto cambiato: genera una nuova anteprima.' : ''} />
     <LiveStatus politeness="polite" visuallyHidden message={statusAnnouncement.text} announcementKey={statusAnnouncement.seq} />
@@ -96,21 +93,17 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
       {preview.value.missing.length > 0 && <p>Mancanti: {preview.value.missing.join(', ')}</p>}
       <ul>{preview.value.blockers.map((b, i) => <li key={i}>{b}</li>)}</ul>
       {stale && <p>Storico o rapporto cambiato: genera una nuova anteprima.</p>}
-      <label><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> Ho verificato fonti, ISIN, mercato, quantità, cassa e corporate action. Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</label>
+      <label><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> Ho verificato fonti, codice ISIN, codice di borsa, quantità, cassa ed eventi societari (come frazionamenti o dividendi). Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</label>
       <button className="connect" disabled={busy || !checked || !!stale || !!preview.value.blockers.length} onClick={() => {
-        setBusy(true); showError('')
-        void (async () => {
-          try {
-            // Compute only after explicit confirmation; persist report and evidence atomically.
-            const confirmedValue = preview.value
-            const next = applyValuation(preview.report, confirmedValue)
-            await save(next, { value: confirmedValue, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
-            setPreview(undefined); setChecked(false)
-            showBlockers('')
-            showStatus(`Ultima valorizzazione confermata · ${confirmedValue.as_of} · ${formatEur(confirmedValue.total_eur)}.`)
-          } catch (e) { showError(e instanceof Error ? e.message : 'Salvataggio non riuscito.') }
-          finally { setBusy(false) }
-        })()
+        void run(async () => {
+          // Compute only after explicit confirmation; persist report and evidence atomically.
+          const confirmedValue = preview.value
+          const next = applyValuation(preview.report, confirmedValue)
+          await save(next, { value: confirmedValue, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
+          setPreview(undefined); setChecked(false)
+          showBlockers('')
+          showStatus(`Ultima valorizzazione confermata · ${confirmedValue.as_of} · ${formatEur(confirmedValue.total_eur)}.`)
+        })
       }}>Conferma valorizzazione e ricalcola scenari</button>
       <button className="quiet-button" disabled={busy} onClick={() => { setPreview(undefined); showStatus(''); showBlockers('') }}>Scarta valorizzazione</button>
     </>}

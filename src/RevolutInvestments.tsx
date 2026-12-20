@@ -1,8 +1,9 @@
 import { nativeStorage } from './vaultStorage'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { PaginatedList } from './PaginatedList'
 import { LiveStatus } from './LiveStatus'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 
@@ -26,26 +27,14 @@ export function RevolutInvestments({ snapshot, save }: {
   snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>
 }) {
   const [preview, setPreview] = useState<RevolutSnapshot>()
-  const [busy, setBusy] = useState(false)
-  const pending = useRef(false)
-  const [error, setError] = useState({ text: '', seq: 0 })
+  const { busy, error, errorSeq, clearError, run } = useAsyncGuard('Operazione non riuscita.')
   const [statusAnnouncement, setStatusAnnouncement] = useState({ text: '', seq: 0 })
   const [warningAnnouncement, setWarningAnnouncement] = useState({ text: '', seq: 0 })
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [movementsOpen, setMovementsOpen] = useState(false)
   const revolutErrors = useFieldErrors()
-  const showError = (text: string) => setError(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   const showStatus = (text: string) => setStatusAnnouncement(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   const showWarning = (text: string) => setWarningAnnouncement(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
-  async function run(action: () => Promise<void>) {
-    if (pending.current) return
-    pending.current = true
-    setBusy(true)
-    showError('')
-    try { await action() }
-    catch (failure) { showError(failure instanceof Error ? failure.message : 'Operazione non riuscita.') }
-    finally { pending.current = false; setBusy(false) }
-  }
   const visible = preview ?? snapshot
   const [hasVisible, setHasVisible] = useState(Boolean(visible))
   if (hasVisible !== Boolean(visible)) {
@@ -56,7 +45,7 @@ export function RevolutInvestments({ snapshot, save }: {
     }
   }
   return <article className="panel investment-panel">
-    <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>Motore Trading non ancora incluso nel pacchetto. Ripristina un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
+    <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
     <p>Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo. Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale a zero.</p>
     <form noValidate onSubmit={event => {
       event.preventDefault()
@@ -76,7 +65,7 @@ export function RevolutInvestments({ snapshot, save }: {
         nextErrors.pnl = 'La dimensione combinata dei due CSV supera 2 MB.'
       }
       if (Object.keys(nextErrors).length > 0) {
-        showError('')
+        clearError()
         revolutErrors.setErrors(nextErrors)
         return
       }
@@ -89,7 +78,7 @@ export function RevolutInvestments({ snapshot, save }: {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ account: await accountFile.text(), pnl: await pnlFile.text() }),
         })
-        if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e il motore locale.')
+        if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e che il servizio sul computer sia attivo.')
         const next = await response.json() as RevolutSnapshot
         setPreview(next)
         const openCount = next.positions.filter(p => p.open).length
@@ -136,7 +125,7 @@ export function RevolutInvestments({ snapshot, save }: {
         <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
       </div>
     </form>
-    <LiveStatus politeness="assertive" message={error.text} announcementKey={error.seq} className="operational-alert" />
+    <LiveStatus politeness="assertive" message={error} announcementKey={errorSeq} className="operational-alert" />
     <LiveStatus politeness="assertive" visuallyHidden message={warningAnnouncement.text} announcementKey={warningAnnouncement.seq} />
     <LiveStatus politeness="polite" visuallyHidden message={statusAnnouncement.text} announcementKey={statusAnnouncement.seq} />
     {visible && <>
