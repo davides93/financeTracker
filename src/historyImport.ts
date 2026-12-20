@@ -66,6 +66,8 @@ export type CsvImportResult = {
 
 export const DATE_SAMPLE_LIMIT = 30
 export const NUMBER_SAMPLE_LIMIT = 40
+const encoder = new TextEncoder()
+export const HASH_CHUNK_SIZE = 256
 
 const DELIMITERS: CsvDelimiter[] = [';', ',', '\t']
 
@@ -552,6 +554,13 @@ export async function prepareHistoryWithOptions(
   const categoryByName = new Map((options.categories ?? []).map(category => [category.name.trim().toLowerCase(), category]))
   const newCategories: Category[] = []
   const occurrences = new Map<string, number>()
+  const candidates: Array<{
+    date: string
+    label: string
+    cents: number
+    category: string | undefined
+    payload: string
+  }> = []
   const movements: Movement[] = []
   const errors: CsvRowError[] = []
   let skipped = 0
@@ -736,34 +745,50 @@ export async function prepareHistoryWithOptions(
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
-    const id = 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
-    if (known.has(id)) {
-      duplicates++
-      continue
-    }
-    known.add(id)
-    let categoryId = activeRules.length > 0 ? matchPayeeRule(label, activeRules, validCategoryIds) : undefined
-    if (category && category.length <= 60) {
-      const key = category.toLowerCase()
-      let match = categoryByName.get(key)
-      if (!match) {
-        match = { id: crypto.randomUUID(), name: category }
-        categoryByName.set(key, match)
-        newCategories.push(match)
-      }
-      categoryId = match.id
-    }
-    const movement: Movement = {
-      id,
-      account,
+    candidates.push({
       date,
       label,
       cents,
-      kind: cents < 0 ? 'expense' : 'income',
-      ...(categoryId ? { categoryId } : {}),
+      category,
+      payload: JSON.stringify([account, identity]),
+    })
+  }
+
+  for (let start = 0; start < candidates.length; start += HASH_CHUNK_SIZE) {
+    const chunk = candidates.slice(start, start + HASH_CHUNK_SIZE)
+    const digests = await Promise.all(
+      chunk.map(candidate => crypto.subtle.digest('SHA-256', encoder.encode(candidate.payload))),
+    )
+    for (let i = 0; i < chunk.length; i++) {
+      const id = 'csv-' + Array.from(new Uint8Array(digests[i]), byte => byte.toString(16).padStart(2, '0')).join('')
+      if (known.has(id)) {
+        duplicates++
+        continue
+      }
+      known.add(id)
+      const { date, label, cents, category } = chunk[i]
+      let categoryId = activeRules.length > 0 ? matchPayeeRule(label, activeRules, validCategoryIds) : undefined
+      if (category && category.length <= 60) {
+        const key = category.toLowerCase()
+        let match = categoryByName.get(key)
+        if (!match) {
+          match = { id: crypto.randomUUID(), name: category }
+          categoryByName.set(key, match)
+          newCategories.push(match)
+        }
+        categoryId = match.id
+      }
+      const movement: Movement = {
+        id,
+        account,
+        date,
+        label,
+        cents,
+        kind: cents < 0 ? 'expense' : 'income',
+        ...(categoryId ? { categoryId } : {}),
+      }
+      movements.push(movement)
     }
-    movements.push(movement)
   }
 
   movements.sort((a, b) => a.date.localeCompare(b.date))
