@@ -1,4 +1,5 @@
 import unittest
+from typing import Any
 
 import torch
 
@@ -11,7 +12,7 @@ class WeightEditTests(unittest.TestCase):
         with torch.no_grad():
             self.model.weight.fill_(1.0)
         self.base = self.model.weight.detach().clone()
-        self.manifest = {
+        self.manifest: dict[str, Any] = {
             "hypothesis": "Test a bounded scalar edit and exact rollback",
             "tensors": [
                 {
