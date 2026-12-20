@@ -60,6 +60,8 @@ type Props = {
     fileName: string
     movements: Movement[]
     profile: SavedImportProfile
+    newCategories?: Category[]
+    saveMapping?: boolean
   }) => Promise<void>
 }
 
@@ -147,6 +149,7 @@ export function CsvImportWizard({
 }: Props) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [account, setAccount] = useState<string>(accounts[0]?.id ?? '')
+  const [expenseTracker, setExpenseTracker] = useState(false)
   const [fileName, setFileName] = useState('')
   const [rawText, setRawText] = useState('')
   const [delimiter, setDelimiter] = useState<CsvDelimiter>(',')
@@ -213,7 +216,9 @@ export function CsvImportWizard({
     try {
       const text = await file.text()
       const detected = detectDelimiter(text)
-      const saved = savedMappings?.[selectedAccountId]
+      const isExpenseFile = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] === 'Date,Description,Category,Amount,Currency'
+      setExpenseTracker(isExpenseFile && file.name.toLowerCase() === 'expenses.csv')
+      const saved = isExpenseFile ? undefined : savedMappings?.[selectedAccountId]
       const activeDelimiter = saved?.delimiter ?? detected
       const rows = parseCsvRows(text, activeDelimiter)
       if (rows.length < 2) {
@@ -312,6 +317,7 @@ export function CsvImportWizard({
         headerRow,
         dateFormat,
         numberFormat,
+        expenseTracker,
         defaultCurrency,
         columns,
         rawRows,
@@ -347,9 +353,14 @@ export function CsvImportWizard({
     setPage(1)
   }
 
+  const previewCategories = useMemo(
+    () => [...categories, ...(preview?.newCategories ?? [])],
+    [categories, preview],
+  )
+
   const resolvedPreviewMovements = useMemo(() => {
     if (!preview) return []
-    const validIds = new Set(categories.map(c => c.id))
+    const validIds = new Set(previewCategories.map(c => c.id))
     return preview.movements.map(m => {
       if (Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)) {
         const chosen = categoryOverrides[m.id]
@@ -365,7 +376,7 @@ export function CsvImportWizard({
       }
       return m
     })
-  }, [preview, categoryOverrides, categories])
+  }, [preview, categoryOverrides, previewCategories])
 
   const autoMatchedCount = useMemo(
     () => (preview ? preview.movements.filter(m => Boolean(m.categoryId)).length : 0),
@@ -410,6 +421,8 @@ export function CsvImportWizard({
       account: selectedAccountId,
       fileName: fileName || 'estratto.csv',
       movements: resolvedPreviewMovements,
+      newCategories: preview.newCategories,
+      saveMapping: !expenseTracker,
       profile,
     })
     resetWizard()
@@ -670,6 +683,10 @@ export function CsvImportWizard({
           </div>
 
           <div className="csv-checkboxes">
+            {headers.join(',') === 'Date,Description,Category,Amount,Currency' && <label className="csv-checkbox">
+              <input type="checkbox" checked={expenseTracker} onChange={e => setExpenseTracker(e.target.checked)} />
+              <span>Expense Tracker · importa gli importi come uscite e conserva le categorie</span>
+            </label>}
             <label className="csv-checkbox">
               <input
                 type="checkbox"
@@ -735,7 +752,7 @@ export function CsvImportWizard({
                 {formatCents(preview.netCents)}
               </strong>
             </div>
-            {categories.length > 0 && (
+            {previewCategories.length > 0 && (
               <div className="csv-stat">
                 <span>Categorizzati</span>
                 <strong>{categorizedCount} / {preview.movements.length}</strong>
@@ -744,7 +761,8 @@ export function CsvImportWizard({
           </div>
           {autoMatchedCount > 0 && (
             <p className="csv-info-banner">
-              Le regole automatiche hanno classificato <strong>{autoMatchedCount}</strong> {autoMatchedCount === 1 ? 'movimento' : 'movimenti'}. Puoi modificare la categoria di qualsiasi riga prima di confermare.
+              {expenseTracker ? 'Il CSV ha classificato ' : 'Le regole automatiche hanno classificato '}
+              <strong>{autoMatchedCount}</strong> {autoMatchedCount === 1 ? 'movimento' : 'movimenti'}. Puoi modificare la categoria di qualsiasi riga prima di confermare.
             </p>
           )}
 
@@ -830,7 +848,7 @@ export function CsvImportWizard({
                       <th>Data</th>
                       <th>Descrizione</th>
                       <th>Tipo</th>
-                      {categories.length > 0 && <th>Categoria</th>}
+                      {previewCategories.length > 0 && <th>Categoria</th>}
                       <th className="num">Importo</th>
                     </tr>
                   </thead>
@@ -844,7 +862,7 @@ export function CsvImportWizard({
                           <td>{m.date}</td>
                           <td>{m.label}</td>
                           <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
-                          {categories.length > 0 && (
+                          {previewCategories.length > 0 && (
                             <td>
                               <div className="csv-category-cell">
                                 <select
@@ -855,11 +873,11 @@ export function CsvImportWizard({
                                   }
                                 >
                                   <option value="">Senza categoria</option>
-                                  {categories.map(cat => (
+                                  {previewCategories.map(cat => (
                                     <option key={cat.id} value={cat.id}>{cat.name}</option>
                                   ))}
                                 </select>
-                                {isRuleMatched && <span className="rule-auto-badge">Regola</span>}
+                                {isRuleMatched && <span className="rule-auto-badge">{expenseTracker ? "Dal CSV" : "Regola"}</span>}
                               </div>
                             </td>
                           )}
@@ -871,7 +889,7 @@ export function CsvImportWizard({
                     })}
                     {paginatedMovements.length === 0 && (
                       <tr>
-                        <td colSpan={categories.length > 0 ? 5 : 4}>Nessun movimento corrisponde al filtro inserito.</td>
+                        <td colSpan={previewCategories.length > 0 ? 5 : 4}>Nessun movimento corrisponde al filtro inserito.</td>
                       </tr>
                     )}
                   </tbody>
