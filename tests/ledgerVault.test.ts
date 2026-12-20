@@ -12,12 +12,19 @@ const encoder = new TextEncoder()
 const store = new Map<string, string>()
 let storageReads: string[] = []
 let failWrites = false
+let onStorageRead: (() => void) | null = null
 
 Object.defineProperty(globalThis, 'localStorage', {
   value: {
     getItem(key: string) {
       storageReads.push(key)
-      return store.has(key) ? store.get(key)! : null
+      const value = store.has(key) ? store.get(key)! : null
+      if (onStorageRead) {
+        const hook = onStorageRead
+        onStorageRead = null
+        hook()
+      }
+      return value
     },
     setItem(key: string, value: string) {
       if (failWrites) throw new DOMException('QuotaExceededError', 'QuotaExceededError')
@@ -44,6 +51,7 @@ await initializeStorage()
 
 beforeEach(async () => {
   failWrites = false
+  onStorageRead = null
   store.clear()
   storageReads = []
   await initializeStorage()
@@ -413,4 +421,23 @@ test('rejects stale-writer CAS conflicts without overwriting storage, including 
   await resetVault()
   assert.equal(store.has(STORAGE_KEY), false)
   assert.equal(store.has(REV_KEY), false)
+})
+
+test('rejects stale-writer CAS conflict on resetVault without mutating storage', async () => {
+  await unlockVault(PASSPHRASE)
+  const originalRaw = store.get(STORAGE_KEY)!
+  const concurrentWrite = '{"v":2,"concurrent":"reset-conflict"}'
+
+  onStorageRead = () => {
+    store.set(STORAGE_KEY, concurrentWrite)
+    store.set(REV_KEY, '2')
+  }
+
+  await assert.rejects(
+    () => resetVault(),
+    (err: unknown) => err instanceof VaultError && err.code === 'storage-failure' && /Archivio modificato/.test(err.message),
+  )
+  assert.equal(store.get(STORAGE_KEY), concurrentWrite)
+  assert.equal(store.get(REV_KEY), '2')
+  assert.notEqual(store.get(STORAGE_KEY), originalRaw)
 })

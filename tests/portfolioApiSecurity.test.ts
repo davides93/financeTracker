@@ -196,4 +196,101 @@ describe('Vite dev server /api/portfolio CORS and origin validation', () => {
       assert.equal(missingOriginRes.headers.get('access-control-allow-origin'), null)
     }
   })
+
+  test('blocks private directories and sensitive files via server.fs.deny while serving app assets', async () => {
+    const requiredDenyPatterns = [
+      '.env',
+      '.env.*',
+      '*.{crt,pem}',
+      '**/.git/**',
+      '**/forecasting/**',
+      '**/backups/**',
+      '**/data/**',
+      '**/outputs/**',
+      '**/exports/**',
+      '**/imports/**',
+      '**/private/**',
+      '**/secrets/**',
+      '**/.agents/**',
+      '**/.codex/**',
+      '**/.venv/**',
+      '**/__pycache__/**',
+      '**/design/**',
+      '*.key',
+      '*.p12',
+      '*.pfx',
+      '*.keystore',
+      '*.jks',
+      'credentials*.json',
+      'service-account*.json',
+      '*.csv',
+      '*.pdf',
+      '*.ofx',
+      '*.qfx',
+      '*.qif',
+      '*.sqlite*',
+      '*.db',
+      '*.db-*',
+      '*.vault*',
+    ]
+    for (const pattern of requiredDenyPatterns) {
+      assert.ok(
+        server.config.server.fs.deny.includes(pattern),
+        `server.fs.deny should include ${pattern}`,
+      )
+    }
+
+    const canaryCases = [
+      { relDir: 'backups', relFile: 'backups/canary-backup.json', marker: 'backup-fs-marker' },
+      { relDir: 'secrets', relFile: 'secrets/canary-secret.txt', marker: 'secrets-fs-marker' },
+      { relDir: 'data', relFile: 'data/canary-ledger.json', marker: 'data-fs-marker' },
+      { relDir: null, relFile: 'credentials-canary.json', marker: 'credentials-fs-marker' },
+      { relDir: null, relFile: 'canary-export.csv', marker: 'csv-fs-marker' },
+      { relDir: null, relFile: 'canary-ledger.sqlite3', marker: 'sqlite-fs-marker' },
+      { relDir: null, relFile: 'canary-ledger.vault.json', marker: 'vault-fs-marker' },
+      { relDir: null, relFile: 'canary-cert.key', marker: 'key-fs-marker' },
+    ] as const
+
+    const createdDirs: string[] = []
+    const createdFiles: string[] = []
+
+    try {
+      for (const item of canaryCases) {
+        if (item.relDir) {
+          const dirPath = fileURLToPath(new URL(`./${item.relDir}`, repoRoot))
+          if (!(await pathExists(dirPath))) {
+            await mkdir(dirPath, { recursive: true })
+            createdDirs.push(dirPath)
+          }
+        }
+        const filePath = fileURLToPath(new URL(`./${item.relFile}`, repoRoot))
+        assert.equal(await pathExists(filePath), false, `canary path should not pre-exist: ${item.relFile}`)
+        await writeFile(filePath, JSON.stringify({ canary: item.marker }), 'utf8')
+        createdFiles.push(filePath)
+      }
+
+      for (const item of canaryCases) {
+        const res = await fetch(`http://127.0.0.1:${port}/${item.relFile}`, {
+          headers: { Origin: 'http://untrusted.localhost:9999' },
+        })
+        assert.equal(res.status, 403, `/${item.relFile} should be denied with 403`)
+        assert.equal(res.headers.get('access-control-allow-origin'), null)
+        const body = await res.text()
+        assert.equal(body.includes(item.marker), false, `/${item.relFile} response should omit canary marker`)
+      }
+    } finally {
+      for (const filePath of createdFiles) {
+        await rm(filePath, { force: true })
+      }
+      for (const dirPath of createdDirs) {
+        await rm(dirPath, { recursive: true, force: true })
+      }
+    }
+
+    // Legitimate app entrypoints and static assets must still be served.
+    for (const allowedPath of ['/', '/src/main.tsx', '/favicon.svg']) {
+      const res = await fetch(`http://127.0.0.1:${port}${allowedPath}`)
+      assert.equal(res.status, 200, `${allowedPath} should remain accessible`)
+    }
+  })
 })

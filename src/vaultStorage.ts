@@ -45,10 +45,15 @@ export function readStorage() {
   if (!ready) throw new Error('Archivio non inizializzato.')
   return nativeStorage ? nativeValue : localStorage.getItem(key)
 }
-
 export function readRevision(): number | null {
   if (!ready) throw new Error('Archivio non inizializzato.')
   return nativeStorage ? nativeRevision : readBrowserRevision()
+}
+
+function assertExpectedBrowserRevision(expectedRevision: number | null) {
+  if (readBrowserRevision() !== expectedRevision) {
+    throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
+  }
 }
 
 export async function writeStorage(expectedRevision: number | null, value: string): Promise<number> {
@@ -58,9 +63,7 @@ export async function writeStorage(expectedRevision: number | null, value: strin
     nativeRevision = nextRevision
     return nextRevision
   }
-  if (readBrowserRevision() !== expectedRevision) {
-    throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
-  }
+  assertExpectedBrowserRevision(expectedRevision)
   const nextRevision = (expectedRevision ?? 0) + 1
   // Browser localStorage cannot update two keys atomically across simultaneous tabs if an older
   // cached tab writes only `orizzonte.private-ledger.v1`. Keep the envelope write immediately
@@ -76,9 +79,7 @@ export async function clearStorage(expectedRevision: number | null) {
     nativeValue = null
     nativeRevision = null
   } else {
-    if (readBrowserRevision() !== expectedRevision) {
-      throw new Error('Archivio modificato in un’altra scheda. Blocca e riapri.')
-    }
+    assertExpectedBrowserRevision(expectedRevision)
     localStorage.removeItem(key)
     localStorage.removeItem(revKey)
   }
