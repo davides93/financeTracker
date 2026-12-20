@@ -83,12 +83,12 @@
 .danger-box p { margin: 0; color: #7a2a21; }
 .danger-row { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .danger-row label { display: grid; gap: 4px; font-size: 12px; }
-.danger-row select { font: inherit; padding: 6px 8px; border: 1px solid #cbd4d9; border-radius: 7px; background: white; color: #192329; }
+.danger-row select { font: inherit; padding: 6px 8px; border: 1px solid var(--control-border); border-radius: 7px; background: white; color: #192329; }
 
 .bulk-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0; padding: 10px 12px; border-radius: 8px; background: #f3f6f2; border: 1px solid var(--line); }
 .select-all-label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .bulk-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.bulk-controls select, .bulk-controls input { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid #cbd4d9; border-radius: 7px; background: white; color: #192329; }
+.bulk-controls select, .bulk-controls input { font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--control-border); border-radius: 7px; background: white; color: #192329; }
 
 .ledger-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
 .ledger-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: rgba(255, 255, 255, 0.72); margin-block: 0; }
@@ -117,7 +117,7 @@
 .vault-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
 .vault-field label { font-size: 13px; font-weight: 500; color: #2c3630; }
 .vault-password-wrap { position: relative; display: flex; align-items: center; }
-.form-field .vault-password-wrap input { width: 100%; height: 42px; padding: 8px 76px 8px 13px; border: 1px solid #cfd5d0; border-radius: 8px; background: #ffffff; color: #18201c; font: inherit; font-size: 14px; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.form-field .vault-password-wrap input { width: 100%; height: 42px; padding: 8px 76px 8px 13px; border: 1px solid var(--control-border); border-radius: 8px; background: #ffffff; color: #18201c; font: inherit; font-size: 14px; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
 .form-field-invalid .vault-password-wrap input { border: 1.5px solid #b91c1c; }
 .form-field .vault-password-wrap input:focus { border-color: var(--green); }
 .form-field-invalid .vault-password-wrap input:focus { border-color: #b91c1c; }
@@ -222,7 +222,7 @@
 .csv-controls-grid label { display: grid; gap: 5px; font-size: 12px; font-weight: 600; color: #3d4640; }
 .csv-controls-grid input, .csv-controls-grid select, .csv-search input {
   font: inherit; font-weight: 400; width: 100%; box-sizing: border-box;
-  padding: 8px 10px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329;
+  padding: 8px 10px; border: 1px solid var(--control-border); border-radius: 8px; background: white; color: #192329;
 }
 
 .csv-checkboxes { display: grid; gap: 8px; }
@@ -519,4 +519,11 @@
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink);
+}
+.private-ledger form > label input:focus-visible, .private-ledger form > label select:focus-visible,
+.private-ledger .history-filters input:focus-visible, .danger-row select:focus-visible,
+.bulk-controls select:focus-visible, .bulk-controls input:focus-visible,
+.vault-password-wrap input:focus-visible, .csv-controls-grid input:focus-visible,
+.csv-controls-grid select:focus-visible, .csv-search input:focus-visible {
+  border-color: var(--control-border-strong);
 }

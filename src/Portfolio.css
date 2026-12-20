@@ -10,3 +10,5 @@
 .investment-panel svg { display: block; width: 100%; max-height: 250px; }
 .inline-nav-link { border: 0; padding: 0; background: transparent; color: var(--green); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .inline-nav-link:hover { opacity: 0.8; }
+.investment-panel form > label input, .investment-panel form > label select { font: inherit; padding: 8px; border: 1px solid var(--control-border); border-radius: 8px; background: white; color: #192329; }
+.investment-panel select:focus-visible, .investment-panel form > label input:focus-visible, .investment-panel form > label select:focus-visible { border-color: var(--control-border-strong); }

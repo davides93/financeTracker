@@ -94,3 +94,4 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
 .profile:disabled{cursor:default;opacity:.85}
 .profile:disabled:hover{background:transparent}
 @media(max-width:760px){.sidebar-footer,.nav-lock{display:none}}
+.quiet-button:focus-visible,.month:focus-visible,.provider:focus-visible,.space-form input:focus-visible,.space-form select:focus-visible{border-color:var(--control-border-strong)}
