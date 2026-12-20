@@ -9,5 +9,5 @@ if (process.env.CI !== 'true') {
   if (current && current !== '.githooks') throw new Error('Existing hooksPath detected; integrate privacy hooks before replacing it.')
   for (const hook of ['pre-commit', 'pre-push']) chmodSync(`.githooks/${hook}`, 0o755)
   execFileSync('git', ['config', '--local', 'core.hooksPath', '.githooks'])
-  console.log('Privacy hooks installed. Python 3 and Gitleaks are required; checks fail closed.')
+  console.log('Git hooks installed. Required tools (checks fail closed): Python 3 and Gitleaks (privacy), Ruff (Python), Node and oxlint (frontend), Cargo and rustfmt (Rust).')
 }
