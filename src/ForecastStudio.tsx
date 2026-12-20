@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { LocalCopilot } from './LocalCopilot'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
-import { formatCents, formatEur, isValidIsoDate, parseEurCents } from './formatters'
-import { computeNetWorth, formatIsoDateIt } from './netWorth'
+import { formatCents, formatEur, formatIsoDateIt, isValidIsoDate, parseEurCents } from './formatters'
+import { computeNetWorth } from './netWorth'
 import {
   DEFAULT_FORECAST_SETTINGS,
   MAX_ANNUAL_RATE_PCT,

@@ -34,8 +34,35 @@ export type ImportBatch = {
   rowCount: number
   netCents: number
 }
+export type CategoryColorToken = 'forest' | 'sage' | 'amber' | 'terracotta' | 'slate' | 'plum' | 'teal' | 'ochre'
+export type Category = {
+  id: string
+  name: string
+  color?: CategoryColorToken
+}
+export type PayeeRule = {
+  id: string
+  keyword: string
+  categoryId: string
+}
+export type CategoryBudget = {
+  categoryId: string
+  monthlyLimitCents: number
+  rollover: boolean
+  startMonth?: string
+}
 export type Account = { id: string; name: string; provider: string; opening: number }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; transferGroup?: string; importBatchId?: string }
+export type Movement = {
+  id: string
+  account: string
+  date: string
+  label: string
+  cents: number
+  kind: 'income' | 'expense' | 'transfer'
+  transferGroup?: string
+  importBatchId?: string
+  categoryId?: string
+}
 export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
 export type ForecastCapitalBase = 'cash' | 'net-worth'
@@ -65,6 +92,9 @@ export type Ledger = {
   importBatches?: ImportBatch[]
   goals?: SavingsGoal[]
   forecastSettings?: ForecastSettings
+  categories?: Category[]
+  payeeRules?: PayeeRule[]
+  budgets?: CategoryBudget[]
 }
 
 export type VaultErrorCode =
