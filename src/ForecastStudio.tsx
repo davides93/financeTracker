@@ -76,8 +76,12 @@ function defaultGoalDateIso(todayIso: string): string {
 export function ForecastStudio({
   ledger,
   save,
+  onLock,
+  saving,
 }: {
   ledger: Ledger
+  onLock: () => void
+  saving: boolean
   save: (updater: (current: Ledger) => Ledger) => Promise<void>
 }) {
   const [todayIso] = useState(() => new Date().toISOString().slice(0, 10))
@@ -451,6 +455,7 @@ export function ForecastStudio({
           <h1>Previsioni</h1>
           <p>Proiezione interattiva e obiettivi salvati nell’archivio privato</p>
         </div>
+        <button type="button" className="quiet-button" disabled={saving || goalBusy} onClick={onLock}>Blocca archivio</button>
       </header>
 
       {saveError && <p role="alert" className="operational-alert">{saveError}</p>}

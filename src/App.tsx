@@ -193,7 +193,7 @@ function App() {
       if (event.key !== 'Escape') return
       event.preventDefault()
       setMenuOpen(false)
-      menuButtonRef.current?.focus()
+      menuButtonRef.current?.focus({ preventScroll: true })
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -202,10 +202,13 @@ function App() {
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
     setActiveNav(target)
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+    }
     if (isMobile) {
       setMenuOpen(false)
       if (moveFocusToWorkspace) {
-        requestAnimationFrame(() => workspaceRef.current?.focus())
+        requestAnimationFrame(() => workspaceRef.current?.focus({ preventScroll: true }))
       }
     }
   }
@@ -222,9 +225,13 @@ function App() {
       disabled={locked}
       className={!locked && activeNav === 'Profilo' ? 'profile active' : 'profile'}
       aria-current={!locked && activeNav === 'Profilo' ? 'page' : undefined}
+      title={vault ? 'Archivio aperto' : 'Accesso e privacy'}
       onClick={() => selectNav('Profilo')}
     >
-      <Icon name="lock" />
+      <span className="profile-icon">
+        <Icon name="lock" />
+        {vault && <span className="vault-status-dot" aria-hidden="true" />}
+      </span>
       <span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
     </button>
   )
@@ -293,9 +300,9 @@ function App() {
     <main id="main-content" className="workspace" ref={workspaceRef} tabIndex={-1}>{demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}{!vault
       ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate onUnlock={handleUnlock} />
       : activeNav === 'Previsioni'
-        ? <ForecastStudio ledger={vault.ledger} save={saveLedgerUpdate} />
+        ? <ForecastStudio ledger={vault.ledger} save={saveLedgerUpdate} onLock={handleLock} saving={saving} />
         : activeNav === 'Portafoglio'
-          ? <><Portfolio showForecast={false} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+          ? <><Portfolio showForecast={false} report={vault.ledger.portfolio} onNavigate={selectNav} onLock={handleLock} save={async report => {
               await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
             }} />
             <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
@@ -310,7 +317,7 @@ function App() {
               vault={vault}
               saving={saving}
               onLock={handleLock}
-              onNavigate={setActiveNav}
+              onNavigate={selectNav}
               onCommit={commitLedger}
               canUndo={history.past.length > 0}
               canRedo={history.future.length > 0}
