@@ -71,7 +71,7 @@
 }
 
 .form-field input[type='file'] {
-  padding: 6px 8px;
+  padding: 4px 10px 4px 4px;
 }
 
 .form-field-invalid input,
