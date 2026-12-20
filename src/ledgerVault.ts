@@ -107,6 +107,22 @@ export type SharedExpense = {
   scheduleCycleDate?: string
 }
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
+export type ForecastCapitalBase = 'cash' | 'net-worth'
+export type ForecastSettings = {
+  capitalBase: ForecastCapitalBase
+  monthlySavingsCents?: number
+  annualReturnPct: number
+  horizonYears: number
+  inflationPct: number
+  showPurchasingPower?: boolean
+}
+export type SavingsGoal = {
+  id: string
+  title: string
+  targetCents: number
+  targetDate: string
+  monthlyTargetCents?: number
+}
 export type Ledger = {
   accounts: Account[]
   movements: Movement[]
@@ -116,6 +132,8 @@ export type Ledger = {
   revolutValuation?: SavedValuation
   importMappings?: Record<string, SavedImportProfile>
   importBatches?: ImportBatch[]
+  goals?: SavingsGoal[]
+  forecastSettings?: ForecastSettings
   categories?: Category[]
   payeeRules?: PayeeRule[]
   budgets?: CategoryBudget[]
@@ -262,7 +280,23 @@ function parseLedger(plaintext: string): Ledger {
       'La struttura dell’archivio non è valida. Seleziona una copia cifrata compatibile con Orizzonte.',
     )
   }
-  return parsed as Ledger
+  const candidate = parsed as Ledger
+  if (candidate.goals !== undefined && !Array.isArray(candidate.goals)) {
+    throw new VaultError(
+      'invalid-schema',
+      'La struttura degli obiettivi nell’archivio non è valida. Seleziona una copia cifrata compatibile con Orizzonte.',
+    )
+  }
+  if (
+    candidate.forecastSettings !== undefined &&
+    (candidate.forecastSettings === null || typeof candidate.forecastSettings !== 'object' || Array.isArray(candidate.forecastSettings))
+  ) {
+    throw new VaultError(
+      'invalid-schema',
+      'Le impostazioni di previsione nell’archivio non sono valide. Seleziona una copia cifrata compatibile con Orizzonte.',
+    )
+  }
+  return candidate
 }
 
 function toStorageError(cause: unknown, fallback: string): VaultError {

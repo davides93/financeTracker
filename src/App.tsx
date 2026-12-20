@@ -4,6 +4,7 @@ import { RevolutInvestments } from './RevolutInvestments'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import './controls.css'
+import { ForecastStudio } from './ForecastStudio'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
@@ -42,6 +43,22 @@ function App() {
   const busyRef = useRef(false)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
+
+  const saveLedgerUpdate = useCallback((updater: (current: Ledger) => Ledger) => {
+    const task = saveQueueRef.current.then(async () => {
+      const currentVault = vaultRef.current
+      if (!currentVault) return
+      const nextLedger = updater(currentVault.ledger)
+      await currentVault.save(nextLedger, currentVault.ledger)
+      if (vaultRef.current?.save !== currentVault.save) return
+      const nextVault = { ...currentVault, ledger: nextLedger }
+      vaultRef.current = nextVault
+      setVault(current => (current?.save === currentVault.save ? nextVault : current))
+    })
+    saveQueueRef.current = task.catch(() => {})
+    return task
+  }, [])
 
   const handleUnlock = useCallback((unlocked: Vault) => {
     const cleared = emptyHistory()
@@ -274,34 +291,36 @@ function App() {
     </aside>
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}{!vault
       ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate onUnlock={handleUnlock} />
-      : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-      ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-          await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
-        }} />
-        {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-          await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
-        }} />}
-        {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-          await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
-        }} />}
-      </>
-      : <PrivateLedger
-          page={activeNav}
-          vault={vault}
-          saving={saving}
-          onLock={handleLock}
-          onNavigate={setActiveNav}
-          onCommit={commitLedger}
-          canUndo={history.past.length > 0}
-          canRedo={history.future.length > 0}
-          undoLabel={history.past[history.past.length - 1]?.label}
-          redoLabel={history.future[history.future.length - 1]?.label}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-          statusNotice={statusNotice}
-          statusError={statusError}
-          onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
-        />}
+      : activeNav === 'Previsioni'
+        ? <ForecastStudio ledger={vault.ledger} save={saveLedgerUpdate} />
+        : activeNav === 'Portafoglio'
+          ? <><Portfolio showForecast={false} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+              await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
+            }} />
+            <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
+              await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
+            }} />
+            <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
+              await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
+            }} />
+          </>
+          : <PrivateLedger
+              page={activeNav}
+              vault={vault}
+              saving={saving}
+              onLock={handleLock}
+              onNavigate={setActiveNav}
+              onCommit={commitLedger}
+              canUndo={history.past.length > 0}
+              canRedo={history.future.length > 0}
+              undoLabel={history.past[history.past.length - 1]?.label}
+              redoLabel={history.future[history.future.length - 1]?.label}
+              onUndo={handleUndo}
+              onRedo={handleRedo}
+              statusNotice={statusNotice}
+              statusError={statusError}
+              onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
+            />}
     </section>
   </main>
 }
