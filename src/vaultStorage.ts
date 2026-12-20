@@ -31,6 +31,11 @@ export function readStorage() {
   if (!ready) throw new Error('Archivio non inizializzato.')
   return nativeStorage ? nativeValue : localStorage.getItem(key)
 }
+function assertExpectedBrowserValue(expected: string | null) {
+  if (localStorage.getItem(key) !== expected) {
+    throw new StorageError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+  }
+}
 export async function writeStorage(expected: string | null, value: string) {
   if (nativeStorage) {
     try {
@@ -40,9 +45,7 @@ export async function writeStorage(expected: string | null, value: string) {
       throw classifyNativeError(err)
     }
   } else {
-    if (localStorage.getItem(key) !== expected) {
-      throw new StorageError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
-    }
+    assertExpectedBrowserValue(expected)
     try {
       localStorage.setItem(key, value)
     } catch (cause) {
@@ -59,9 +62,7 @@ export async function clearStorage(expected: string | null) {
       throw classifyNativeError(err)
     }
   } else {
-    if (localStorage.getItem(key) !== expected) {
-      throw new StorageError('concurrent-modification', 'Archivio modificato in un’altra scheda. Ricarica prima di riprovare.')
-    }
+    assertExpectedBrowserValue(expected)
     try {
       localStorage.removeItem(key)
     } catch (cause) {

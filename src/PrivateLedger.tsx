@@ -1,9 +1,18 @@
 import type { FormEvent } from 'react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
+import {
+  assignMovementCategory,
+  buildCategoryMap,
+  computeMonthlyCategoryBreakdown,
+  getDefaultBudgetMonth,
+  UNCATEGORIZED_FILTER,
+} from './categoriesBudgets'
+import { CategoryBadge, CategoryManagementPanel, MonthlyBudgetPanel } from './CategoriesBudgetsSection'
 import { CsvImportWizard } from './CsvImportWizard'
 import { FormErrorSummary, FormField } from './FormField'
+import { Icon } from './Icon'
 import { LocalCopilot } from './LocalCopilot'
-import { formatCents } from './formatters'
+import { formatCents, formatIsoDateIt, isValidIsoDate } from './formatters'
 import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import { exportAccountsCsv, exportMovementsCsv, exportReadableJson } from './ledgerExport'
 import {
@@ -29,11 +38,26 @@ import {
   updateSpace,
 } from './ledgerOperations'
 import { encryptedBackup, MIN_PASSPHRASE_LENGTH } from './ledgerVault'
-import type { Ledger, Movement, Space, unlockVault } from './ledgerVault'
-import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from './netWorth'
+import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, WeekendShift, unlockVault } from './ledgerVault'
+import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { useAsyncGuard } from './useAsyncGuard'
+import {
+  addRecurringSchedule,
+  createPersonalSchedule,
+  createSharedSchedule,
+  deleteSchedule,
+  deriveDueSchedules,
+  getRecurringSchedules,
+  postDueSchedule,
+  skipDueSchedule,
+  todayIsoDate,
+  togglePauseSchedule,
+} from './recurringSchedules'
+import type { UpcomingWindowDays } from './recurringSchedules'
+import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 import { nativeStorage } from './vaultStorage'
@@ -111,13 +135,20 @@ const expenseFieldLabels: Record<string, string> = {
 function SpaceExpenseForm({
   space,
   busy,
+  today,
   onSave,
 }: {
   space: Space
   busy: boolean
+  today: string
   onSave: (form: HTMLFormElement, label: string, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
 }) {
   const expenseErrors = useFieldErrors()
+  const [isRecurring, setIsRecurring] = useState(false)
+  const [startDate, setStartDate] = useState(today)
+  const [frequency, setFrequency] = useState<RecurringFrequency>('monthly')
+  const [dayOfMonth, setDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
+  const [weekendShift, setWeekendShift] = useState<WeekendShift>('none')
 
   return (
     <form
@@ -132,6 +163,9 @@ function SpaceExpenseForm({
         if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
         if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
         else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+        if (isRecurring && !isValidIsoDate(startDate)) {
+          nextErrors.startDate = 'Seleziona una data valida per la prima scadenza.'
+        }
         if (Object.keys(nextErrors).length > 0) {
           expenseErrors.setErrors(nextErrors)
           return
@@ -139,6 +173,28 @@ function SpaceExpenseForm({
         const amount = parsedAmount.ok ? parsedAmount.value : 0
         const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
         expenseErrors.clearAll()
+        if (isRecurring) {
+          const schedule = createSharedSchedule({
+            spaceId: space.id,
+            label,
+            cents: amount,
+            payer,
+            startDate,
+            frequency,
+            dayOfMonth,
+            weekendShift,
+          })
+          onSave(
+            form,
+            `Spesa ricorrente «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
+            current => addRecurringSchedule(current, schedule),
+            () => {
+              expenseErrors.clearAll()
+              setIsRecurring(false)
+            },
+          )
+          return
+        }
         onSave(
           form,
           'Spesa condivisa aggiunta.',
@@ -149,7 +205,7 @@ function SpaceExpenseForm({
     >
       <FormErrorSummary
         errors={expenseErrors.errors}
-        fieldLabels={expenseFieldLabels}
+        fieldLabels={{ ...expenseFieldLabels, startDate: 'Prima scadenza' }}
         fieldId={expenseErrors.fieldId}
         submitCount={expenseErrors.submitCount}
       />
@@ -184,8 +240,28 @@ function SpaceExpenseForm({
         )}
       </FormField>
       <div className="form-submit-slot">
-        <button className="connect" disabled={busy}>Aggiungi spesa</button>
+        <button className="connect" disabled={busy}>
+          {isRecurring ? 'Salva spesa ricorrente' : 'Aggiungi spesa'}
+        </button>
       </div>
+      <RecurringFields
+        enabled={isRecurring}
+        onToggle={setIsRecurring}
+        frequency={frequency}
+        onFrequencyChange={setFrequency}
+        dayOfMonth={dayOfMonth}
+        onDayOfMonthChange={setDayOfMonth}
+        weekendShift={weekendShift}
+        onWeekendShiftChange={setWeekendShift}
+        showStartDate
+        startDate={startDate}
+        onStartDateChange={next => {
+          setStartDate(next)
+          if (isValidIsoDate(next)) setDayOfMonth(Number(next.slice(8, 10)) || 1)
+          expenseErrors.clearField('startDate')
+        }}
+        idPrefix={`space-${space.id}`}
+      />
     </form>
   )
 }
@@ -223,15 +299,23 @@ export function PrivateLedger({
   statusError: string
   onDismissStatus: () => void
 }) {
-  const [localBusy, setLocalBusy] = useState(false)
-  const locked = useRef(false)
-  const [error, setError] = useState('')
+  const { busy: localBusy, error, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const [notice, setNotice] = useState('')
   const [pendingPlainExport, setPendingPlainExport] = useState<PlainExportKind>()
+  const today = todayIsoDate()
+  const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
+  const [movementRecurring, setMovementRecurring] = useState(false)
+  const [recFrequency, setRecFrequency] = useState<RecurringFrequency>('monthly')
+  const [recDayOfMonth, setRecDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
+  const [recWeekendShift, setRecWeekendShift] = useState<WeekendShift>('none')
 
-  // Inline editing & confirmation states
+  const [searchQuery, setSearchQuery] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [selectedBudgetMonth, setSelectedBudgetMonth] = useState('')
+  const [accountFilter, setAccountFilter] = useState('')
+  const [kindFilter, setKindFilter] = useState<Movement['kind'] | ''>('')
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null)
   const [reassignTargetId, setReassignTargetId] = useState<string>('')
@@ -245,10 +329,14 @@ export function PrivateLedger({
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
 
+  const accountErrors = useFieldErrors()
+  const movementErrors = useFieldErrors()
+  const spaceErrors = useFieldErrors()
+
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
-    setError('')
+    clearError()
     setNotice('')
     setPendingPlainExport(undefined)
     setEditingAccountId(null)
@@ -256,13 +344,29 @@ export function PrivateLedger({
     setEditingMovementId(null)
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
+    accountErrors.clearAll()
+    movementErrors.clearAll()
+    spaceErrors.clearAll()
   }
-  function handleLock() {
-    setError('')
+
+  function resetFilters() {
+    setSearchQuery('')
+    setAccountFilter('')
+    setKindFilter('')
     setFrom('')
     setThrough('')
+    setCategoryFilter('')
+  }
+  const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || categoryFilter || from || through)
+
+  function handleLock() {
+    clearError()
     setNotice('')
     setPendingPlainExport(undefined)
+    resetFilters()
+    accountErrors.clearAll()
+    movementErrors.clearAll()
+    spaceErrors.clearAll()
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -271,45 +375,64 @@ export function PrivateLedger({
     setBulkDate('')
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
+    setSelectedBudgetMonth('')
     onLock()
   }
-  const accountErrors = useFieldErrors()
-  const movementErrors = useFieldErrors()
-  const spaceErrors = useFieldErrors()
 
   const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
+  const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
+  const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
+  const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
+  const effectiveCategoryFilter =
+    page === 'Spese' && categoryFilter && (categoryFilter === UNCATEGORIZED_FILTER || validCategoryIds.has(categoryFilter))
+      ? categoryFilter
+      : ''
+  const activeBudgetMonth = selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through)
+  const monthlyBreakdown = useMemo(
+    () => computeMonthlyCategoryBreakdown(ledger, activeBudgetMonth),
+    [ledger, activeBudgetMonth],
+  )
+  const spaceById = useMemo(() => new Map(ledger.spaces.map(s => [s.id, s])), [ledger.spaces])
+  const allSchedules = useMemo(() => getRecurringSchedules(ledger), [ledger])
+  const dueSchedules = useMemo(
+    () => deriveDueSchedules(allSchedules, today, windowDays),
+    [allSchedules, today, windowDays],
+  )
+  const sharedDueSchedules = useMemo(
+    () => deriveDueSchedules(allSchedules, today, windowDays, { scope: 'shared' }),
+    [allSchedules, today, windowDays],
+  )
   const { period, periodExpenses, sortedPeriod } = useMemo(
-    () => derivePeriodMovements(ledger.movements, from, through),
-    [ledger.movements, from, through],
+    () => derivePeriodMovements(ledger.movements, from, through, {
+      query: searchQuery,
+      accountId: accountFilter,
+      kind: kindFilter,
+      accountNames,
+      categoryId: effectiveCategoryFilter,
+      validCategoryIds,
+    }),
+    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds],
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
-  const netWorth = useMemo(() => computeNetWorth(ledger), [ledger])
+  const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}`, DEFAULT_PAGE_SIZE)
+  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}`, DEFAULT_PAGE_SIZE)
   const movementPage = paginateItems(sortedPeriod, visibleCount)
 
   const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
   const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
-  const canLinkSelected = canLinkAsTransfer(ledger.movements, visibleSelectedIds)
+  const canLinkSelected = ledger ? canLinkAsTransfer(ledger.movements, visibleSelectedIds) : false
+
   async function run(action: () => Promise<void>) {
-    if (locked.current || saving) return
-    locked.current = true
-    setLocalBusy(true)
-    setError('')
+    if (saving) return
     setNotice('')
-    try {
-      await action()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Operazione non riuscita')
-    } finally {
-      locked.current = false
-      setLocalBusy(false)
-    }
+    await guardRun(action)
   }
+
   function saveLedger(
     form: HTMLFormElement,
     label: string,
@@ -324,7 +447,6 @@ export function PrivateLedger({
     })
   }
   function executePlainExport(kind: PlainExportKind) {
-    if (!ledger) return
     if (kind === 'movements-csv') {
       downloadFile('finance-tracker-movimenti.csv', exportMovementsCsv(ledger), 'text/csv;charset=utf-8')
       setNotice('CSV dei movimenti esportato in chiaro.')
@@ -337,6 +459,52 @@ export function PrivateLedger({
     }
     setPendingPlainExport(undefined)
   }
+  function handlePostSchedule(schedule: RecurringSchedule, amountCents: number, updateDefault: boolean) {
+    void run(async () => {
+      const result = postDueSchedule(vault.ledger, schedule.id, {
+        amountCents,
+        updateDefaultAmount: updateDefault,
+      })
+      if (!result.posted) {
+        throw new Error(result.reason === 'already-posted'
+          ? `La scadenza «${schedule.label}» risulta già registrata per questo ciclo.`
+          : 'Impossibile registrare la scadenza selezionata.')
+      }
+      await onCommit(
+        result.ledger,
+        `Scadenza «${schedule.label}» registrata (${money(amountCents)}). Prossima scadenza: ${formatIsoDateIt(result.nextDueDate)}.`,
+      )
+    })
+  }
+  function handleSkipSchedule(schedule: RecurringSchedule) {
+    void run(async () => {
+      const next = skipDueSchedule(vault.ledger, schedule.id)
+      const updated = getRecurringSchedules(next).find(s => s.id === schedule.id)
+      await onCommit(
+        next,
+        updated
+          ? `Scadenza «${schedule.label}» saltata. Prossima scadenza: ${formatIsoDateIt(updated.nextDueDate)}.`
+          : `Scadenza «${schedule.label}» saltata.`,
+      )
+    })
+  }
+  function handleTogglePauseSchedule(schedule: RecurringSchedule) {
+    void run(async () => {
+      const next = togglePauseSchedule(vault.ledger, schedule.id)
+      await onCommit(
+        next,
+        schedule.paused
+          ? `Ricorrenza «${schedule.label}» riattivata.`
+          : `Ricorrenza «${schedule.label}» messa in pausa.`,
+      )
+    })
+  }
+  function handleDeleteSchedule(schedule: RecurringSchedule) {
+    void run(async () => {
+      const next = deleteSchedule(vault.ledger, schedule.id)
+      await onCommit(next, `Ricorrenza «${schedule.label}» eliminata.`)
+    })
+  }
 
   function submitInline(
     event: FormEvent<HTMLFormElement>,
@@ -345,7 +513,6 @@ export function PrivateLedger({
     onSuccess?: () => void,
   ) {
     event.preventDefault()
-    if (!vault) return
     const data = new FormData(event.currentTarget)
     void run(async () => {
       const next = update(data, vault.ledger)
@@ -355,7 +522,6 @@ export function PrivateLedger({
   }
 
   function mutate(label: string, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
-    if (!vault) return
     void run(async () => {
       const next = update(vault.ledger)
       await onCommit(next, label)
@@ -375,13 +541,20 @@ export function PrivateLedger({
   const displayError = error || statusError
   const displayNotice = notice || statusNotice
 
+  function updateLedgerDirect(update: (current: Ledger) => Ledger, noticeMessage: string) {
+    return run(async () => {
+      const next = update(vault.ledger)
+      if (next !== vault.ledger) await onCommit(next, noticeMessage)
+    })
+  }
+
   return <div className="investment private-ledger">
     <header className="topbar">
       <div>
         <h1>{page}</h1>
         <p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
       </div>
-      <div className="ledger-header-actions">
+      {vault && <div className="ledger-header-actions">
         <button
           type="button"
           className="quiet-button"
@@ -397,12 +570,12 @@ export function PrivateLedger({
           title={redoLabel ? `Ripristina: ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Ripristina (Ctrl/Cmd+Shift+Z)'}
         >Ripristina</button>
         <button type="button" className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>
-      </div>
+      </div>}
     </header>
 
     {displayError && <div className="status-banner status-error" role="alert">
       <span>{displayError}</span>
-      <button type="button" className="quiet-button" onClick={() => { setError(''); onDismissStatus() }}>Chiudi</button>
+      <button type="button" className="quiet-button" onClick={() => { clearError(); onDismissStatus() }}>Chiudi</button>
     </div>}
 
     {displayNotice && <div className="status-banner status-notice" role="status">
@@ -414,7 +587,8 @@ export function PrivateLedger({
       </div>
     </div>}
 
-    {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
+    <>
+      {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
         <div className="net-worth-header">
           <h2 className="net-worth-label">Patrimonio netto totale</h2>
           <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
@@ -473,7 +647,24 @@ export function PrivateLedger({
           </div>
         </div>
       </section>}
-
+      {page === 'Panoramica' && <UpcomingSchedulesPanel
+        dueItems={dueSchedules}
+        allSchedules={allSchedules}
+        windowDays={windowDays}
+        onWindowDaysChange={setWindowDays}
+        today={today}
+        accountName={accountName}
+        spaceById={spaceById}
+        money={money}
+        signedMoney={signedMoney}
+        busy={busy}
+        compact
+        onNavigateSpese={onNavigate ? () => onNavigate('Spese') : undefined}
+        onPost={handlePostSchedule}
+        onSkip={handleSkipSchedule}
+        onTogglePause={handleTogglePauseSchedule}
+        onDelete={handleDeleteSchedule}
+      />}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
           const movementCount = ledger.movements.filter(m => m.account === a.id).length
@@ -573,7 +764,7 @@ export function PrivateLedger({
           if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
           if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
           if (Object.keys(nextErrors).length > 0) {
-            setError('')
+            clearError()
             accountErrors.setErrors(nextErrors)
             return
           }
@@ -633,9 +824,10 @@ export function PrivateLedger({
         accounts={ledger.accounts}
         existingMovements={ledger.movements}
         savedMappings={ledger.importMappings}
+        categories={categories}
+        payeeRules={ledger.payeeRules}
         busy={busy}
         onConfirmImport={params => run(async () => {
-          if (!vault) return
           const next = applyImportBatch(vault.ledger, params)
           await onCommit(next, `Importati ${params.movements.length} movimenti da ${params.fileName}.`)
         })}
@@ -668,15 +860,101 @@ export function PrivateLedger({
           ))}
         </ul>
       </article>}
+      {page === 'Spese' && <UpcomingSchedulesPanel
+        dueItems={dueSchedules}
+        allSchedules={allSchedules}
+        windowDays={windowDays}
+        onWindowDaysChange={setWindowDays}
+        today={today}
+        accountName={accountName}
+        spaceById={spaceById}
+        money={money}
+        signedMoney={signedMoney}
+        busy={busy}
+        onPost={handlePostSchedule}
+        onSkip={handleSkipSchedule}
+        onTogglePause={handleTogglePauseSchedule}
+        onDelete={handleDeleteSchedule}
+      />}
 
-      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel">
-        <h2>Movimenti personali</h2>
-        <p>Uscite nel periodo {money(periodExpenses)} · {period.length} movimenti</p>
-        <div className="history-filters">
-          <label>Dal <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></label>
-          <label>Al <input type="date" value={through} onChange={e => setThrough(e.target.value)} /></label>
+      {(page === 'Spese' || page === 'Panoramica') && monthlyBreakdown && (
+        <MonthlyBudgetPanel
+          breakdown={monthlyBreakdown}
+          selectedMonth={activeBudgetMonth}
+          onChangeMonth={setSelectedBudgetMonth}
+          onNavigateToSpese={page === 'Panoramica' && onNavigate ? () => onNavigate('Spese') : undefined}
+        />
+      )}
+      {page === 'Spese' && (
+        <CategoryManagementPanel
+          ledger={ledger}
+          activeMonth={activeBudgetMonth}
+          busy={busy}
+          onUpdateLedger={updateLedgerDirect}
+        />
+      )}
+      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
+        <p className="movements-summary">
+          Uscite nel periodo {formatCents(periodExpenses)} · {movementPage.hasMore
+            ? `Mostrati ${movementPage.shown} di ${movementPage.total} movimenti`
+            : `${movementPage.total} movimenti`}
+        </p>
+        <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
+          <label className="history-filter-search">
+            <span>Cerca</span>
+            <input
+              type="search"
+              placeholder="Cerca descrizione..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </label>
+          <label className="history-filter-select">
+            <span>Conto</span>
+            <select value={accountFilter} onChange={e => setAccountFilter(e.target.value)}>
+              <option value="">Tutti i conti</option>
+              {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          </label>
+          <label className="history-filter-select">
+            <span>Tipo</span>
+            <select value={kindFilter} onChange={e => setKindFilter(e.target.value as Movement['kind'] | '')}>
+              <option value="">Tutti i tipi</option>
+              <option value="expense">Spesa</option>
+              <option value="income">Entrata</option>
+              <option value="transfer">Trasferimento</option>
+            </select>
+          </label>
+          {page === 'Spese' && categories.length > 0 && (
+            <label className="history-filter-select">
+              <span>Categoria</span>
+              <select
+                aria-label="Filtra movimenti per categoria"
+                value={effectiveCategoryFilter}
+                onChange={e => setCategoryFilter(e.target.value)}
+              >
+                <option value="">Tutte le categorie</option>
+                <option value={UNCATEGORIZED_FILTER}>Senza categoria</option>
+                {categories.map(cat => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="history-filter-date">
+            <span>Dal</span>
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)} />
+          </label>
+          <label className="history-filter-date">
+            <span>Al</span>
+            <input type="date" value={through} onChange={e => setThrough(e.target.value)} />
+          </label>
+          {hasActiveFilters && (
+            <button type="button" className="quiet-button history-filter-reset" onClick={resetFilters}>
+              Azzera filtri
+            </button>
+          )}
         </div>
-
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget
@@ -687,6 +965,8 @@ export function PrivateLedger({
           const account = field(d, 'account')
           const date = field(d, 'date')
           const target = field(d, 'target')
+          const rawCategoryId = field(d, 'categoryId')
+          const categoryId = kind !== 'transfer' && rawCategoryId && validCategoryIds.has(rawCategoryId) ? rawCategoryId : undefined
           const nextErrors: FieldErrors = {}
           if (kind === 'transfer' && (!target || target === account)) {
             nextErrors.target = 'Scegli un conto di destinazione diverso.'
@@ -696,12 +976,35 @@ export function PrivateLedger({
           if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
           else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
           if (Object.keys(nextErrors).length > 0) {
-            setError('')
+            clearError()
             movementErrors.setErrors(nextErrors)
             return
           }
           const amount = parsedAmount.ok ? parsedAmount.value : 0
           movementErrors.clearAll()
+          if (movementRecurring) {
+            const schedule = createPersonalSchedule({
+              label,
+              cents: amount,
+              kind,
+              account,
+              targetAccount: kind === 'transfer' ? target : undefined,
+              startDate: date,
+              frequency: recFrequency,
+              dayOfMonth: recDayOfMonth,
+              weekendShift: recWeekendShift,
+            })
+            saveLedger(
+              form,
+              `Ricorrenza «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
+              current => addRecurringSchedule(current, schedule),
+              () => {
+                movementErrors.clearAll()
+                setMovementRecurring(false)
+              },
+            )
+            return
+          }
           saveLedger(
             form,
             'Movimento registrato.',
@@ -712,6 +1015,7 @@ export function PrivateLedger({
               amount,
               kind,
               targetAccount: target || undefined,
+              categoryId: categoryId || undefined,
             }),
             () => movementErrors.clearAll(),
           )
@@ -746,14 +1050,30 @@ export function PrivateLedger({
               </select>
             )}
           </FormField>
+          <FormField label="Categoria (facoltativa)" id={movementErrors.fieldId('categoryId')}>
+            {props => (
+              <select {...props} name="categoryId" defaultValue="">
+                <option value="">Senza categoria</option>
+                {categories.map(cat => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </select>
+            )}
+          </FormField>
           <FormField label="Data" id={movementErrors.fieldId('date')} error={movementErrors.errors.date}>
             {props => (
               <input
                 {...props}
                 name="date"
                 type="date"
+                defaultValue={today}
                 required
-                onChange={() => movementErrors.clearField('date')}
+                onChange={e => {
+                  movementErrors.clearField('date')
+                  if (isValidIsoDate(e.target.value)) {
+                    setRecDayOfMonth(Number(e.target.value.slice(8, 10)) || 1)
+                  }
+                }}
               />
             )}
           </FormField>
@@ -780,8 +1100,21 @@ export function PrivateLedger({
             )}
           </FormField>
           <div className="form-submit-slot">
-            <button className="connect" disabled={busy}>Registra movimento</button>
+            <button className="connect" disabled={busy}>
+              {movementRecurring ? 'Salva ricorrenza' : 'Registra movimento'}
+            </button>
           </div>
+          <RecurringFields
+            enabled={movementRecurring}
+            onToggle={setMovementRecurring}
+            frequency={recFrequency}
+            onFrequencyChange={setRecFrequency}
+            dayOfMonth={recDayOfMonth}
+            onDayOfMonthChange={setRecDayOfMonth}
+            weekendShift={recWeekendShift}
+            onWeekendShiftChange={setRecWeekendShift}
+            idPrefix="movement"
+          />
         </form>}
 
         {sortedPeriod.length > 0 && <div className="bulk-toolbar">
@@ -897,6 +1230,24 @@ export function PrivateLedger({
                       {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
                       {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
                       {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
+                      {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
+                        <select
+                          className="movement-category-select"
+                          aria-label={`Categoria per ${m.label} del ${m.date}`}
+                          disabled={busy}
+                          value={m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : ''}
+                          onChange={e => {
+                            const nextCategoryId = e.target.value || undefined
+                            void updateLedgerDirect(
+                              current => assignMovementCategory(current, m.id, nextCategoryId),
+                              'Categoria del movimento aggiornata.',
+                            )
+                          }}
+                        >
+                          <option value="">Senza categoria</option>
+                          {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                        </select>
+                      ) : m.categoryId && categoryMap.get(m.categoryId) ? <CategoryBadge category={categoryMap.get(m.categoryId)!} /> : null)}
                     </span>
                   </div>
                   <div className="inline-actions">
@@ -945,7 +1296,7 @@ export function PrivateLedger({
             if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
             if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
             if (Object.keys(nextErrors).length > 0) {
-              setError('')
+              clearError()
               spaceErrors.setErrors(nextErrors)
               return
             }
@@ -993,6 +1344,11 @@ export function PrivateLedger({
 
         {ledger.spaces.map(space => {
           const net = spaceNetBalanceCents(space)
+          const spaceSchedules = allSchedules.filter(s => s.scope === 'shared' && s.spaceId === space.id)
+          const spaceDueMap = new Map(
+            deriveDueSchedules(spaceSchedules, today, windowDays, { scope: 'shared', spaceId: space.id })
+              .map(item => [item.schedule.id, item.status]),
+          )
           const isEditingSpace = editingSpaceId === space.id
           return <article key={space.id} className="panel investment-panel">
             {isEditingSpace ? <form className="inline-edit-form" onSubmit={e => submitInline(
@@ -1023,7 +1379,30 @@ export function PrivateLedger({
               </div>
             </div>}
 
-            <SpaceExpenseForm space={space} busy={busy} onSave={saveLedger} />
+            <SpaceExpenseForm space={space} busy={busy} today={today} onSave={saveLedger} />
+
+            {spaceSchedules.length > 0 && (
+              <div className="space-recurring-block">
+                <h3><Icon name="repeat" size={15} /> Spese ricorrenti dello spazio</h3>
+                {spaceSchedules.map(schedule => (
+                  <RecurringScheduleRow
+                    key={schedule.id}
+                    schedule={schedule}
+                    status={spaceDueMap.get(schedule.id)}
+                    today={today}
+                    accountName={accountName}
+                    spaceById={spaceById}
+                    money={money}
+                    signedMoney={signedMoney}
+                    busy={busy}
+                    onPost={handlePostSchedule}
+                    onSkip={handleSkipSchedule}
+                    onTogglePause={handleTogglePauseSchedule}
+                    onDelete={handleDeleteSchedule}
+                  />
+                ))}
+              </div>
+            )}
 
             <ul className="ledger-list">
               {space.expenses.map(item => {
@@ -1053,7 +1432,7 @@ export function PrivateLedger({
                       <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingExpenseKey(null)}>Annulla</button>
                     </div>
                   </form> : <>
-                    <span>{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</span>
+                    <span>{item.date ? `${item.date} · ` : ''}{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</span>
                     <div className="inline-actions">
                       <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingExpenseKey(key)}>Modifica</button>
                       <button
@@ -1083,6 +1462,8 @@ export function PrivateLedger({
         balance,
         money,
         netWorth,
+        budgetMonth: activeBudgetMonth,
+        dueSchedules: page === 'Condivisi' ? sharedDueSchedules : dueSchedules,
       })} />}
       {page === 'Profilo' && <div className="vault-stack">
         <article className="panel investment-panel">
@@ -1091,7 +1472,7 @@ export function PrivateLedger({
           <p>Per ripristinare la copia cifrata servono il file e la stessa passphrase.</p>
           <div className="vault-actions">
             <button type="button" className="connect" disabled={busy} onClick={() => {
-              const backup = encryptedBackup()
+              const backup = import.meta.env.MODE === 'demo' ? null : encryptedBackup()
               if (!backup) return
               downloadFile('finance-tracker-cifrato.json', backup, 'application/json')
               setNotice('Copia cifrata esportata.')
@@ -1137,5 +1518,6 @@ export function PrivateLedger({
           </form>
         </article>
       </div>}
+    </>
   </div>
 }
