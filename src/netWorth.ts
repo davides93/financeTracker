@@ -1,5 +1,4 @@
 import type { Ledger, Space } from './ledgerVault'
-import { formatItalianDate } from './formatDate.ts'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -32,10 +31,6 @@ export type NetWorthSummary = {
   allocation: NetWorthAllocation
 }
 
-export function formatIsoDateIt(iso: string): string {
-  return formatItalianDate(iso)
-}
-
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {
   const account = ledger.accounts.find(a => a.id === accountId)
   if (!account) return 0
@@ -51,10 +46,19 @@ export function spaceNetBalanceCents(space: Space): number {
   )
 }
 
-export function computeNetWorth(ledger: Ledger): NetWorthSummary {
-  const movementsByAccount = new Map<string, number>()
-  for (const movement of ledger.movements) {
-    movementsByAccount.set(movement.account, (movementsByAccount.get(movement.account) ?? 0) + movement.cents)
+export function computeNetWorth(
+  ledger: Ledger,
+  accountMovementTotals?: ReadonlyMap<string, number>,
+): NetWorthSummary {
+  let movementsByAccount: ReadonlyMap<string, number>
+  if (accountMovementTotals) {
+    movementsByAccount = accountMovementTotals
+  } else {
+    const totals = new Map<string, number>()
+    for (const movement of ledger.movements) {
+      totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
+    }
+    movementsByAccount = totals
   }
 
   const bankCashCents = ledger.accounts.reduce(
