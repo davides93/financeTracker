@@ -131,8 +131,10 @@ per segreti; `.gitignore` non rileva dati inseriti dentro un sorgente.
 
 ## Controlli automatici su GitHub
 
-La Action [CI](https://github.com/davides93/financeTracker/actions/workflows/ci.yml) viene eseguita a ogni push e
-pull request, anche sui branch diversi da `main`, ed è avviabile manualmente.
+La Action [CI](https://github.com/davides93/financeTracker/actions/workflows/ci.yml) viene eseguita sui push su
+`main`, sulle pull request ed è avviabile manualmente; nuovi push su una pull
+request annullano automaticamente eventuali esecuzioni precedenti ancora in
+corso.
 Esegue build frontend, lint, test JavaScript e Python, controlli Rust/Tauri su
 Linux (`cargo fmt --check`, `cargo clippy` e test unitari del vault in
 `src-tauri`) e Gitleaks su tutta la cronologia Git disponibile. La generazione
@@ -141,10 +143,14 @@ incluse.
 Le dipendenze dei test Python sono separate dai modelli di ricerca e usano
 PyTorch su CPU; i test non richiedono dati personali o pesi scaricati.
 
-Il controllo privacy fallisce anche quando un file tracciato corrisponde alle
-regole `.gitignore` (per esempio dati finanziari, backup o `.env` aggiunti con
-`git add -f`). Gitleaks oscura i valori rilevati nei log; la CI non carica
-report di scansione o artefatti contenenti dati finanziari.
+Il controllo privacy in CI esegue anche `scripts/check-privacy.py push` sulla
+cronologia dei commit (oltre alla verifica dei file tracciati che corrispondono
+alle regole `.gitignore`, per esempio dati finanziari, backup o `.env` aggiunti
+con `git add -f`, ai test unitari `tests/test_privacy.py` e alla scansione
+Gitleaks). In questo modo le stesse regole degli hook locali restano applicate
+anche se `--no-verify` viene usato in locale. Gitleaks oscura i valori rilevati
+nei log; la CI non carica report di scansione o artefatti contenenti dati
+finanziari.
 
 Questi controlli avvengono **dopo il push**: un errore della Action non annulla
 la pubblicazione e lo scanner non riconosce ogni possibile dato personale.
