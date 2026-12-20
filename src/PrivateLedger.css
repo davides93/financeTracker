@@ -1,6 +1,4 @@
-.private-ledger form { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; margin: 16px 0; }
-.private-ledger form > label { display: grid; gap: 5px; min-width: 0; font-size: 13px; }
-.private-ledger form > label input, .private-ledger form > label select { font: inherit; max-width: 100%; padding: 8px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329; }
+.private-ledger form > label { font-size: 13px; }
 .private-ledger li { margin-block: 7px; overflow-wrap: anywhere; }
 .private-ledger .movements-summary { margin: 6px 0 0; color: #4a504d; font-size: 13.5px; }
 .private-ledger .history-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 10px; margin-top: 14px; }
