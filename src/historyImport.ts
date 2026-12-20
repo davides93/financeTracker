@@ -1,4 +1,5 @@
 import type {
+  Category,
   CsvColumnMapping,
   CsvDateFormat,
   CsvDelimiter,
@@ -6,8 +7,10 @@ import type {
   ImportBatch,
   Ledger,
   Movement,
+  PayeeRule,
   SavedImportProfile,
 } from './ledgerVault'
+import { matchPayeeRule } from './categoriesBudgets.ts'
 
 export type RawCsvRow = {
   lineNumber: number
@@ -36,16 +39,21 @@ export type CsvRowError = {
 }
 
 export type CsvImportOptions = {
+  expenseTracker?: boolean
   delimiter?: CsvDelimiter
   headerRow?: number
   dateFormat?: CsvDateFormat
   numberFormat?: CsvNumberFormat
   defaultCurrency?: 'EUR' | ''
   columns?: Partial<CsvColumnIndices>
+  rawRows?: RawCsvRow[]
+  payeeRules?: PayeeRule[]
+  categories?: Category[]
 }
 
 export type CsvImportResult = {
   movements: Movement[]
+  newCategories?: Category[]
   errors: CsvRowError[]
   nonEurCount: number
   malformedCount: number
@@ -55,6 +63,9 @@ export type CsvImportResult = {
   netCents: number
   dateRange: { from: string; to: string } | null
 }
+
+export const DATE_SAMPLE_LIMIT = 30
+export const NUMBER_SAMPLE_LIMIT = 40
 
 const DELIMITERS: CsvDelimiter[] = [';', ',', '\t']
 
@@ -133,8 +144,20 @@ export function parseCsvRows(text: string, delimiter: CsvDelimiter): RawCsvRow[]
 }
 
 export function detectDelimiter(text: string): CsvDelimiter {
-  const clean = stripBom(text)
-  const sampleLines = clean.split(/\r?\n/).filter(line => line.trim().length > 0).slice(0, 30)
+  const sampleLines: string[] = []
+  let pos = text.charCodeAt(0) === 0xfeff ? 1 : 0
+  while (pos < text.length && sampleLines.length < 30) {
+    const nl = text.indexOf('\n', pos)
+    const lineEnd = nl === -1
+      ? text.length
+      : (nl > pos && text.charCodeAt(nl - 1) === 13 ? nl - 1 : nl)
+    const line = text.slice(pos, lineEnd)
+    if (line.trim().length > 0) {
+      sampleLines.push(line)
+    }
+    if (nl === -1) break
+    pos = nl + 1
+  }
   if (sampleLines.length === 0) return ','
 
   let bestDelimiter: CsvDelimiter = ','
@@ -306,6 +329,61 @@ export function applySavedColumnMapping(headers: string[], saved: CsvColumnMappi
   }
 }
 
+export function collectDateSamples(
+  rows: RawCsvRow[],
+  dateColumn: number,
+  startIndex = 0,
+  limit = DATE_SAMPLE_LIMIT,
+): string[] {
+  if (dateColumn < 0 || limit <= 0) return []
+  const samples: string[] = []
+  const begin = Math.max(0, startIndex)
+  for (let i = begin; i < rows.length; i++) {
+    const value = rows[i].cells[dateColumn] ?? ''
+    if (value) {
+      samples.push(value)
+      if (samples.length >= limit) break
+    }
+  }
+  return samples
+}
+
+export function collectNumberSamples(
+  rows: RawCsvRow[],
+  cols: Pick<CsvColumnIndices, 'amount' | 'debit' | 'credit'>,
+  startIndex = 0,
+  limit = NUMBER_SAMPLE_LIMIT,
+): string[] {
+  if (limit <= 0 || (cols.amount < 0 && cols.debit < 0 && cols.credit < 0)) return []
+  const samples: string[] = []
+  const begin = Math.max(0, startIndex)
+  for (let i = begin; i < rows.length; i++) {
+    const cells = rows[i].cells
+    if (cols.amount >= 0) {
+      const value = cells[cols.amount] ?? ''
+      if (value) {
+        samples.push(value)
+        if (samples.length >= limit) break
+      }
+    }
+    if (cols.debit >= 0) {
+      const value = cells[cols.debit] ?? ''
+      if (value) {
+        samples.push(value)
+        if (samples.length >= limit) break
+      }
+    }
+    if (cols.credit >= 0) {
+      const value = cells[cols.credit] ?? ''
+      if (value) {
+        samples.push(value)
+        if (samples.length >= limit) break
+      }
+    }
+  }
+  return samples
+}
+
 export function detectDateFormat(sampleValues: string[]): CsvDateFormat {
   let isoHits = 0
   let dmyHits = 0
@@ -424,7 +502,7 @@ export async function prepareHistoryWithOptions(
   options: CsvImportOptions = {},
 ): Promise<CsvImportResult> {
   const delimiter = options.delimiter ?? detectDelimiter(text)
-  const rawRows = parseCsvRows(text, delimiter)
+  const rawRows = options.rawRows ?? parseCsvRows(text, delimiter)
   const headerRowIndex = options.headerRow ?? detectHeaderRow(rawRows)
 
   if (headerRowIndex < 0 || headerRowIndex >= rawRows.length) {
@@ -432,6 +510,9 @@ export async function prepareHistoryWithOptions(
   }
 
   const header = rawRows[headerRowIndex].cells
+  if (options.expenseTracker && header.join(',') !== 'Date,Description,Category,Amount,Currency') {
+    throw new Error('Il formato del file non corrisponde a Expense Tracker.')
+  }
   const dataRows = rawRows.slice(headerRowIndex + 1)
   const guessed = guessColumnIndices(header)
   const cols: CsvColumnIndices = {
@@ -458,19 +539,18 @@ export async function prepareHistoryWithOptions(
     throw new Error('Mappa la colonna Valuta oppure attiva EUR come valuta predefinita.')
   }
 
-  const dateSamples = dataRows.map(r => r.cells[cols.date] ?? '').filter(Boolean)
-  const amountSamples = dataRows
-    .flatMap(r => [
-      cols.amount >= 0 ? (r.cells[cols.amount] ?? '') : '',
-      cols.debit >= 0 ? (r.cells[cols.debit] ?? '') : '',
-      cols.credit >= 0 ? (r.cells[cols.credit] ?? '') : '',
-    ])
-    .filter(Boolean)
-
-  const dateFormat = options.dateFormat ?? detectDateFormat(dateSamples)
-  const numberFormat = options.numberFormat ?? detectNumberFormat(amountSamples)
+  const dateFormat =
+    options.dateFormat ?? detectDateFormat(collectDateSamples(dataRows, cols.date))
+  const numberFormat =
+    options.numberFormat ?? detectNumberFormat(collectNumberSamples(dataRows, cols))
 
   const known = new Set(existing.map(m => m.id))
+  const validCategoryIds = options.categories
+    ? new Set(options.categories.map(c => c.id))
+    : undefined
+  const activeRules = options.payeeRules ?? []
+  const categoryByName = new Map((options.categories ?? []).map(category => [category.name.trim().toLowerCase(), category]))
+  const newCategories: Category[] = []
   const occurrences = new Map<string, number>()
   const movements: Movement[] = []
   const errors: CsvRowError[] = []
@@ -636,7 +716,8 @@ export async function prepareHistoryWithOptions(
       baseCents = creditCents - Math.abs(debitCents)
     }
 
-    const cents = baseCents - fee
+    const cents = options.expenseTracker ? -Math.abs(baseCents) : baseCents - fee
+    const category = options.expenseTracker ? cells[2]?.trim() : undefined
     if (!Number.isSafeInteger(cents)) {
       addError(
         lineNumber,
@@ -651,7 +732,7 @@ export async function prepareHistoryWithOptions(
     // Preserve exact SHA-256 duplicate detection hash logic
     const typeVal = cols.type >= 0 ? (cells[cols.type] ?? '') : ''
     const extId = cols.externalId >= 0 ? (cells[cols.externalId] ?? '') : ''
-    const fingerprint = JSON.stringify([rawDateCell, label, cents, typeVal])
+    const fingerprint = JSON.stringify([rawDateCell, label, cents, category || typeVal])
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
@@ -662,7 +743,27 @@ export async function prepareHistoryWithOptions(
       continue
     }
     known.add(id)
-    movements.push({ id, account, date, label, cents, kind: cents < 0 ? 'expense' : 'income' })
+    let categoryId = activeRules.length > 0 ? matchPayeeRule(label, activeRules, validCategoryIds) : undefined
+    if (category && category.length <= 60) {
+      const key = category.toLowerCase()
+      let match = categoryByName.get(key)
+      if (!match) {
+        match = { id: crypto.randomUUID(), name: category }
+        categoryByName.set(key, match)
+        newCategories.push(match)
+      }
+      categoryId = match.id
+    }
+    const movement: Movement = {
+      id,
+      account,
+      date,
+      label,
+      cents,
+      kind: cents < 0 ? 'expense' : 'income',
+      ...(categoryId ? { categoryId } : {}),
+    }
+    movements.push(movement)
   }
 
   movements.sort((a, b) => a.date.localeCompare(b.date))
@@ -673,6 +774,7 @@ export async function prepareHistoryWithOptions(
 
   return {
     movements,
+    ...(newCategories.length > 0 ? { newCategories } : {}),
     errors,
     nonEurCount,
     malformedCount,
@@ -695,13 +797,35 @@ export function applyImportBatch(
     fileName: string
     movements: Movement[]
     profile: SavedImportProfile
+    newCategories?: Category[]
+    saveMapping?: boolean
     batchId?: string
     importedAt?: string
   },
 ): Ledger {
   const batchId = params.batchId ?? crypto.randomUUID()
   const importedAt = params.importedAt ?? new Date().toISOString()
-  const taggedMovements = params.movements.map(m => ({ ...m, importBatchId: batchId }))
+  const referenced = new Set(params.movements.map(m => m.categoryId))
+  const categories = [...(ledger.categories ?? [])]
+  const byName = new Map(categories.map(category => [category.name.trim().toLowerCase(), category.id]))
+  const categoryIds = new Map<string, string>()
+  for (const category of params.newCategories ?? []) {
+    if (!referenced.has(category.id)) continue
+    const name = category.name.trim().toLowerCase()
+    const existing = byName.get(name)
+    if (existing) {
+      categoryIds.set(category.id, existing)
+    } else {
+      byName.set(name, category.id)
+      categories.push(category)
+    }
+  }
+
+  const taggedMovements = params.movements.map(m => ({
+    ...m,
+    ...(m.categoryId && categoryIds.has(m.categoryId) ? { categoryId: categoryIds.get(m.categoryId) } : {}),
+    importBatchId: batchId,
+  }))
   const netCents = taggedMovements.reduce((sum, m) => sum + m.cents, 0)
   const batch: ImportBatch = {
     id: batchId,
@@ -714,10 +838,10 @@ export function applyImportBatch(
   return {
     ...ledger,
     movements: [...ledger.movements, ...taggedMovements],
-    importMappings: {
-      ...(ledger.importMappings ?? {}),
-      [params.account]: params.profile,
-    },
+    ...(categories.length > (ledger.categories?.length ?? 0) ? { categories } : {}),
+    ...(params.saveMapping !== false ? {
+      importMappings: { ...(ledger.importMappings ?? {}), [params.account]: params.profile },
+    } : {}),
     importBatches: [batch, ...(ledger.importBatches ?? [])],
   }
 }

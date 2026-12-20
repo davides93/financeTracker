@@ -4,19 +4,14 @@
 .investment-panel h2 { margin: 0 0 8px; }
 .investment-panel h3 { margin: 0 0 10px; font-size: 15px; }
 .investment-panel p { margin: 8px 0 0; }
-.investment-panel form { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; margin: 16px 0; }
-.investment-panel form label { display: grid; gap: 5px; min-width: 0; max-width: 100%; }
-.investment-panel form input, .investment-panel form select { max-width: 100%; min-width: 0; }
 .investment-panel button { overflow-wrap: normal; }
 .investment-panel form .connect { flex: 0 1 auto; }
 .investment-total { display: block; font-size: clamp(24px, 4vw, 36px); font-variant-numeric: tabular-nums; }
 .investment-accounts { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 .manual-account-card { grid-column: 1 / -1; }
 .investment-panel svg { display: block; width: 100%; max-height: 250px; }
-.investment-panel select { font: inherit; padding: 6px; }
 .inline-nav-link { border: 0; padding: 0; background: transparent; color: var(--green); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .inline-nav-link:hover { opacity: 0.8; }
-
 .portfolio-metrics { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .portfolio-metric { display: grid; gap: 4px; }
 .portfolio-metric span { font-size: 12px; color: var(--muted); }
