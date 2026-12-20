@@ -8,15 +8,16 @@ from bisect import bisect_right
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from .calibration import tail_spread_manifest
 from .core import log_returns, read_series
-from .lab import evaluate, load_pipeline, predict, save_json
+from .lab import DEFAULT_BATCH_SIZE, evaluate, load_pipeline, predict_batch, save_json
 from .weights import edited
 
 
 def section(series, args, pipeline, split):
-    results = {}
+    results: dict[str, dict[str, Any]] = {}
     for item in series:
         times, values = item["times"], item["returns"]
         validation_start = max(
@@ -72,13 +73,19 @@ def main():
     parser.add_argument("--validation-end", default="2026-06-30")
     parser.add_argument("--horizon", type=int, default=5)
     parser.add_argument("--context", type=int, default=128)
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=DEFAULT_BATCH_SIZE,
+        help="Maximum number of series per Chronos inference batch",
+    )
     args = parser.parse_args()
     if datetime.fromisoformat(args.train_end) >= datetime.fromisoformat(
         args.validation_end
     ):
         parser.error("Global training cutoff must precede validation cutoff")
-    if args.horizon < 1 or args.context < 28:
-        parser.error("Require positive horizon and context >= 28")
+    if args.horizon < 1 or args.context < 28 or args.batch_size < 1:
+        parser.error("Require positive horizon/batch-size and context >= 28")
     root = Path(args.output)
     root.mkdir(parents=True, exist_ok=False)
     args.min_context, args.period, args.target = 28, 5, "log-return"
@@ -173,10 +180,16 @@ def main():
             pipeline.save_pretrained(
                 root / "edited-checkpoint", safe_serialization=True
             )
-        for item in series:
-            median, quantiles = predict(
-                pipeline, item["returns"][-args.context :], args.horizon, args.context
-            )
+        final_predictions = predict_batch(
+            pipeline,
+            [item["returns"][-args.context :] for item in series],
+            args.horizon,
+            args.context,
+            batch_size=args.batch_size,
+        )
+        for item, (median, quantiles) in zip(series, final_predictions, strict=True):
+            if len(median) != args.horizon:
+                raise ValueError("Model returned the wrong forecast horizon")
             forecasts.append(
                 {
                     "ticker": item["ticker"],
