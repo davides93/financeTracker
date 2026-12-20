@@ -8,6 +8,7 @@ import { VaultGate } from './VaultGate'
 import type { Ledger, unlockVault } from './ledgerVault'
 import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
+import { formatDocumentTitle } from './documentTitle'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 type IconName = 'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'plus' | 'arrow' | 'close' | 'calendar' | 'users' | 'lock' | 'repeat' | 'check' | 'menu'
@@ -36,11 +37,12 @@ const MOBILE_QUERY = '(max-width: 760px)'
 function App() {
   const [activeNav, setActiveNav] = useState('Panoramica')
   const [vault, setVault] = useState<Vault>()
-  const locked = !vault
   const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
   const [saving, setSaving] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
   const [statusError, setStatusError] = useState('')
+  const locked = !vault
+  const isVaultUnlocked = Boolean(vault)
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(MOBILE_QUERY).matches
@@ -165,6 +167,10 @@ function App() {
   }, [vault, handleUndo, handleRedo])
 
   useEffect(() => {
+    document.title = formatDocumentTitle(activeNav, isVaultUnlocked)
+  }, [activeNav, isVaultUnlocked])
+
+  useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
     const mediaQuery = window.matchMedia(MOBILE_QUERY)
     const onChange = (event: MediaQueryListEvent) => {
@@ -273,33 +279,33 @@ function App() {
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{!vault
       ? <VaultGate onUnlock={handleUnlock} />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-            await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
-          }} />
-          {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-            await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
-          }} />}
-          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-            await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
-          }} />}
-        </>
-        : <PrivateLedger
-            page={activeNav}
-            vault={vault}
-            saving={saving}
-            onLock={handleLock}
-            onNavigate={setActiveNav}
-            onCommit={commitLedger}
-            canUndo={history.past.length > 0}
-            canRedo={history.future.length > 0}
-            undoLabel={history.past[history.past.length - 1]?.label}
-            redoLabel={history.future[history.future.length - 1]?.label}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            statusNotice={statusNotice}
-            statusError={statusError}
-            onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
-          />}
+      ? <><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
+          await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
+        }} />
+        {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
+          await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
+        }} />}
+        {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
+          await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
+        }} />}
+      </>
+      : <PrivateLedger
+          page={activeNav}
+          vault={vault}
+          saving={saving}
+          onLock={handleLock}
+          onNavigate={setActiveNav}
+          onCommit={commitLedger}
+          canUndo={history.past.length > 0}
+          canRedo={history.future.length > 0}
+          undoLabel={history.past[history.past.length - 1]?.label}
+          redoLabel={history.future[history.future.length - 1]?.label}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          statusNotice={statusNotice}
+          statusError={statusError}
+          onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
+        />}
     </section>
   </main>
 }

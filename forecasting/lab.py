@@ -6,6 +6,7 @@ import importlib.metadata
 import importlib.util
 import json
 from pathlib import Path
+from typing import Any
 
 from .core import (
     boundaries,
@@ -156,7 +157,7 @@ def main():
             "Require positive horizon/steps and 1 <= period <= min-context <= context"
         )
 
-    metadata = {"arguments": vars(args), "status": "research_only"}
+    metadata: dict[str, Any] = {"arguments": vars(args), "status": "research_only"}
     values = None
     if args.action in {"baseline", "evaluate", "finetune"}:
         if not args.csv:
@@ -195,6 +196,8 @@ def main():
     if args.action == "inspect":
         from .weights import inventory
 
+        if pipeline is None:
+            raise RuntimeError("Pipeline not loaded for inspect action")
         save_json(args.output, {**metadata, "tensors": inventory(pipeline.model)})
     elif args.action == "finetune":
         import torch
@@ -205,6 +208,8 @@ def main():
 
         if train_end < 2 * args.horizon:
             parser.error("Training history must contain at least twice the horizon")
+        if pipeline is None or values is None:
+            raise RuntimeError("Pipeline and series values are required for finetune")
         pipeline.fit(
             [torch.tensor(values[:train_end], dtype=torch.float32)],
             prediction_length=args.horizon,
@@ -221,6 +226,8 @@ def main():
     elif args.action == "export":
         from .weights import edited
 
+        if pipeline is None:
+            raise RuntimeError("Pipeline not loaded for export action")
         manifest = json.loads(Path(args.patch).read_text())
         with edited(pipeline.model, manifest) as change:
             pipeline.save_pretrained(args.output, safe_serialization=True)
@@ -234,6 +241,8 @@ def main():
         if args.patch:
             from .weights import edited
 
+            if pipeline is None:
+                raise RuntimeError("Pipeline not loaded for patched evaluation")
             manifest = json.loads(Path(args.patch).read_text())
             with edited(pipeline.model, manifest) as change:
                 result["edited"] = evaluate(values, args, pipeline, start, end)
