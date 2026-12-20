@@ -1,5 +1,7 @@
 import {
   applySavedColumnMapping,
+  collectDateSamples,
+  collectNumberSamples,
   detectDateFormat,
   detectNumberFormat,
   guessColumnIndices,
@@ -74,7 +76,6 @@ export function resolveRowSettings(params: {
   const { rows, chosenHeaderRow, saved, current, overrides } = params
   const clampedHeader = Math.max(0, Math.min(chosenHeaderRow, Math.max(0, rows.length - 1)))
   const headerCells = rows[clampedHeader]?.cells ?? []
-  const dataRows = rows.slice(clampedHeader + 1)
 
   const preserveManual = Boolean(current && overrides && hasManualOverrides(overrides))
   const useSaved = Boolean(saved) && !preserveManual
@@ -104,16 +105,8 @@ export function resolveRowSettings(params: {
       }
     }
 
-    const dateSamples = dataRows
-      .map(r => (nextColumns.date >= 0 ? (r.cells[nextColumns.date] ?? '') : ''))
-      .filter(Boolean)
-    const amountSamples = dataRows
-      .flatMap(r => [
-        nextColumns.amount >= 0 ? (r.cells[nextColumns.amount] ?? '') : '',
-        nextColumns.debit >= 0 ? (r.cells[nextColumns.debit] ?? '') : '',
-        nextColumns.credit >= 0 ? (r.cells[nextColumns.credit] ?? '') : '',
-      ])
-      .filter(Boolean)
+    const dateSamples = collectDateSamples(rows, nextColumns.date, clampedHeader + 1)
+    const amountSamples = collectNumberSamples(rows, nextColumns, clampedHeader + 1)
 
     nextDateFormat =
       preserveManual && current && overrides?.dateFormat

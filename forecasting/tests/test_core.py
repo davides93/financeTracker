@@ -54,12 +54,13 @@ class EvaluationTests(unittest.TestCase):
     def test_csv_rejects_gap_duplicate_and_nan(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "series.csv"
-            for offsets, values in [
+            cases: list[tuple[list[int], list[int | str]]] = [
                 ([0, 1, 2], [1, 2, 3]),
                 ([0, 1, 3], [1, 2, 3]),
                 ([0, 1, 1], [1, 2, 3]),
                 ([0, 1, 2], [1, 2, "nan"]),
-            ]:
+            ]
+            for offsets, values in cases:
                 with path.open("w", newline="") as stream:
                     writer = csv.writer(stream)
                     writer.writerow(["timestamp", "target"])
