@@ -1,0 +1,139 @@
+:root {
+  --target-size-min: 24px;
+  --target-size-comfortable: 44px;
+  --control-min-height: 38px;
+  --file-button-min-height: 36px;
+  --disclosure-gap: 8px;
+  --control-border: #6f787d;
+  --control-border-strong: #1e6a50;
+  --control-border-hover: #535c61;
+  --control-bg: #ffffff;
+  --control-button-bg: #f3f2ed;
+  --control-button-hover: #e9e7e0;
+  --control-surface-hover: #f5f4ef;
+}
+
+:is(.panel, .investment-panel) form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+:is(.panel, .investment-panel) form:not(:has(.form-submit-slot)) {
+  align-items: end;
+}
+
+:is(.panel, .investment-panel) form > label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+:is(.panel, .investment-panel) .panel-heading label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+:is(.panel, .investment-panel) input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='range'])),
+:is(.panel, .investment-panel) select {
+  font: inherit;
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--control-min-height);
+  padding: 8px 10px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  background: var(--control-bg);
+  color: var(--ink);
+  transition: border-color 0.15s ease;
+}
+
+:is(.panel, .investment-panel) input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='range'])):focus-visible,
+:is(.panel, .investment-panel) select:focus-visible {
+  border-color: var(--control-border-strong);
+}
+
+:is(.panel, .investment-panel) input[type='file'] {
+  min-height: var(--control-min-height);
+  padding: 4px 10px 4px 4px;
+  font-size: 0.875rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+:is(.panel, .investment-panel) input[type='file']::file-selector-button {
+  min-height: var(--file-button-min-height);
+  padding: 6px 14px;
+  margin-right: 12px;
+  font: inherit;
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--control-button-bg);
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+:is(.panel, .investment-panel) input[type='file']::file-selector-button:hover {
+  background: var(--control-button-hover);
+  border-color: var(--control-border-hover);
+}
+
+:is(.panel, .investment-panel) .quiet-button {
+  min-height: var(--control-min-height);
+  padding: 8px 14px;
+}
+
+:is(.panel, .investment-panel) .connect + .quiet-button {
+  margin-top: 8px;
+}
+
+:is(.panel, .investment-panel) details {
+  margin-top: var(--disclosure-gap);
+}
+
+:is(.panel, .investment-panel) summary {
+  min-height: var(--target-size-comfortable);
+  min-width: var(--target-size-comfortable);
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+:is(.panel, .investment-panel) summary:hover {
+  background: var(--control-surface-hover);
+}
+
+:is(.panel, .investment-panel) label:has(> input[type='checkbox']) {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-height: var(--target-size-comfortable);
+  padding: 8px 0;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+:is(.panel, .investment-panel) > label:has(> input[type='checkbox']) {
+  margin: 12px 0;
+}
+
+:is(.panel, .investment-panel) input[type='checkbox'] {
+  width: var(--target-size-min);
+  height: var(--target-size-min);
+  min-width: var(--target-size-min);
+  min-height: var(--target-size-min);
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--green);
+  cursor: pointer;
+}

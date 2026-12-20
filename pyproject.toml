@@ -11,3 +11,9 @@ extend-ignore = ["DTZ"]
 quote-style = "double"
 indent-style = "space"
 line-ending = "auto"
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+ignore_missing_imports = true
+files = ["forecasting", "scripts", "tests"]
