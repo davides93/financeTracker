@@ -17,3 +17,28 @@ if [ -n "$staged_py" ]; then
   git diff --cached --name-only -z --diff-filter=ACMR -- '*.py' | xargs -0 ruff format --check --
   mypy
 fi
+
+staged_frontend="$(git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs')"
+if [ -n "$staged_frontend" ]; then
+  if [ -x ./node_modules/.bin/oxlint ]; then
+    oxlint_bin='./node_modules/.bin/oxlint'
+  elif command -v oxlint >/dev/null 2>&1; then
+    oxlint_bin='oxlint'
+  else
+    echo 'Frontend lint BLOCKED: Install dependencies (npm ci) so oxlint is available before committing frontend changes.' >&2
+    exit 1
+  fi
+  git diff --cached --name-only -z --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs' | xargs -0 "$oxlint_bin" --deny-warnings --
+fi
+
+staged_rs="$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')"
+if [ -n "$staged_rs" ]; then
+  if ! command -v cargo >/dev/null 2>&1 || ! command -v rustfmt >/dev/null 2>&1 || ! cargo fmt --version >/dev/null 2>&1; then
+    echo 'Rust format BLOCKED: Install Cargo and rustfmt (rustup component add rustfmt) before committing Rust changes.' >&2
+    exit 1
+  fi
+  if ! cargo fmt --manifest-path src-tauri/Cargo.toml --check; then
+    echo 'Rust format BLOCKED: Run `cargo fmt --manifest-path src-tauri/Cargo.toml` before committing Rust changes.' >&2
+    exit 1
+  fi
+fi
