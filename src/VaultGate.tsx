@@ -167,7 +167,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
               label="Passphrase"
               id={passphraseId}
               error={vaultErrors.errors.passphrase}
-              hint={!vaultExists ? 'Almeno 12 caratteri' : undefined}
+              hint="Almeno 12 caratteri."
             >
               {props => (
                 <div className="vault-password-wrap">
@@ -180,6 +180,8 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                       setPassphrase(e.target.value)
                       vaultErrors.clearField('passphrase')
                     }}
+                    minLength={12}
+                    required
                     autoComplete={vaultExists ? 'current-password' : 'new-password'}
                     disabled={busy}
                   />
