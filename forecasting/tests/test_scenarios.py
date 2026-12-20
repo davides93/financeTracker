@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from forecasting.directa import parse
 from forecasting.monitor import refresh
@@ -163,7 +164,7 @@ class DirectaTests(unittest.TestCase):
 
     def test_monitor_refresh_and_future_dates(self):
         imported = self.run_parse(self.fixture())
-        config = {
+        config: dict[str, Any] = {
             "start_date": "2026-01-14",
             "years": 5,
             "accounts": {
