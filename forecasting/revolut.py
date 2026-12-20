@@ -11,8 +11,6 @@ from decimal import Decimal
 from pathlib import Path
 from typing import TypedDict
 
-ZERO = Decimal(0)
-
 
 class _LastTrade(TypedDict):
     price: Decimal
