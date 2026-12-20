@@ -69,3 +69,4 @@ __pycache__/
 *.py[cod]
 .cache/
 .ruff_cache/
+dist-demo/
