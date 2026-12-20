@@ -91,3 +91,51 @@ test('buildQuoteTemplate generates starter JSON for open positions only with saf
   const parsed = parseQuotes(JSON.stringify(filled), '2026-11-06')
   assert.equal(parsed.quotes.length, 2)
 })
+test('parseQuotes reports clean JSON syntax and field-specific errors with 1-based index and ticker', () => {
+  const baseQuote = quotes.quotes[0]
+  assert.throws(
+    () => parseQuotes('{invalid json', '2026-11-06'),
+    /sintassi JSON non corretta/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [{ ...baseQuote, broker_ticker: '   ' }] }), '2026-11-06'),
+    /Quotazione #1: ticker broker/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', isin: 'BAD' }] }), '2026-11-06'),
+    /Quotazione #2 \(VWCE\): codice ISIN non valido/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', ticker: '' }] }), '2026-11-06'),
+    /Quotazione #2 \(VWCE\): ticker mancante/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', market: 'MIL' }] }), '2026-11-06'),
+    /Quotazione #2 \(VWCE\): codice di borsa non valido \(atteso codice a 4 caratteri, es\. XMIL\)/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', currency: 'USD' }] }), '2026-11-06'),
+    /Quotazione #2 \(VWCE\): valuta non valida/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', price: 0 }] }), '2026-11-06'),
+    /Quotazione #2 \(VWCE\): prezzo non valido/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', source: 'http://example.com' }] }), '2026-11-06'),
+    /Quotazione #2 \(VWCE\): fonte non valida \(indica un indirizzo HTTPS verificabile\)/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', source: 'https://user:pass@example.com/q' }] }), '2026-11-06'),
+    /Quotazione #2 \(VWCE\): la fonte HTTPS non deve contenere credenziali/,
+  )
+  assert.throws(
+    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote }] }), '2026-11-06'),
+    /Quotazione #2 \(DEMO\): quotazione duplicata per ticker DEMO e valuta EUR/,
+  )
+})
+test('valueRevolut explains corporate events in plain Italian when warnings exist', () => {
+  const value = valueRevolut({ ...snapshot, warnings: [{ kind: 'split' }] }, quotes, '2026-11-06')
+  assert.ok(value.blockers.some(b => /Eventi societari \(come frazionamenti o dividendi\)/.test(b)))
+  assert.ok(value.blockers.every(b => !/corporate action/i.test(b)))
+})

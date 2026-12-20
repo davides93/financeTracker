@@ -1,7 +1,8 @@
 import { nativeStorage } from './vaultStorage'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { PaginatedList } from './PaginatedList'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 
@@ -25,22 +26,11 @@ export function RevolutInvestments({ snapshot, save, embedded = false }: {
   snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>; embedded?: boolean
 }) {
   const [preview, setPreview] = useState<RevolutSnapshot>()
-  const [busy, setBusy] = useState(false)
-  const pending = useRef(false)
-  const [error, setError] = useState('')
+  const { busy, error, clearError, run } = useAsyncGuard('Operazione non riuscita.')
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [movementsOpen, setMovementsOpen] = useState(false)
   const [editingCsv, setEditingCsv] = useState(false)
   const revolutErrors = useFieldErrors()
-  async function run(action: () => Promise<void>) {
-    if (pending.current) return
-    pending.current = true
-    setBusy(true)
-    setError('')
-    try { await action() }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Operazione non riuscita.') }
-    finally { pending.current = false; setBusy(false) }
-  }
   const visible = preview ?? snapshot
   const openPositions = visible ? visible.positions.filter(p => p.open) : []
   const [hasVisible, setHasVisible] = useState(Boolean(visible))
@@ -57,7 +47,7 @@ export function RevolutInvestments({ snapshot, save, embedded = false }: {
 
   return <Wrapper className={wrapperClass}>
     {embedded ? <h4 className="drawer-step-title">1. Estratti Revolut</h4> : <h2>Importa Revolut Investimenti</h2>}
-    {nativeStorage && <p className="drawer-muted-note">Motore Trading non ancora incluso nel pacchetto. Ripristina un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
+    {nativeStorage && <p className="drawer-muted-note">L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
     {visible && <>
       <p className="drawer-step-summary">{preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti · {openPositions.length} posizioni aperte{!embedded && ` · ${visible.realized_pnl_lots} lotti venduti riconciliati`}</p>
       {(!embedded || editingCsv || Boolean(preview)) && <>
@@ -98,7 +88,7 @@ export function RevolutInvestments({ snapshot, save, embedded = false }: {
           nextErrors.pnl = 'La dimensione combinata dei due CSV supera 2 MB.'
         }
         if (Object.keys(nextErrors).length > 0) {
-          setError('')
+          clearError()
           revolutErrors.setErrors(nextErrors)
           return
         }
@@ -109,7 +99,7 @@ export function RevolutInvestments({ snapshot, save, embedded = false }: {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ account: await accountFile.text(), pnl: await pnlFile.text() }),
           })
-          if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e il motore locale.')
+          if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e che il servizio sul computer sia attivo.')
           setPreview(await response.json() as RevolutSnapshot)
         })
       }}>
@@ -149,7 +139,7 @@ export function RevolutInvestments({ snapshot, save, embedded = false }: {
         <div className="form-submit-slot">
           <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
           {embedded && snapshot && editingCsv && !preview && (
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => { setEditingCsv(false); revolutErrors.clearAll(); setError('') }}>Annulla</button>
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => { setEditingCsv(false); revolutErrors.clearAll(); clearError() }}>Annulla</button>
           )}
         </div>
       </form>

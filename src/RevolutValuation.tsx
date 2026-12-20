@@ -5,6 +5,7 @@ import { formatEur } from './formatters'
 import { applyValuation, buildQuoteTemplate, parseQuotes, valueRevolut } from './revolutPricing'
 import type { Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
@@ -14,8 +15,7 @@ export function RevolutValuation({ snapshot, report, saved, save, embedded = fal
 }) {
   const [preview, setPreview] = useState<{ value: Valuation; snapshot: RevolutSnapshot; report: Report }>()
   const [checked, setChecked] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { busy, error, clearError, run } = useAsyncGuard('Salvataggio non riuscito.')
   const valuationErrors = useFieldErrors()
   const stale = preview && (preview.snapshot !== snapshot || preview.report !== report)
   const canValue = Boolean(snapshot && report)
@@ -36,16 +36,16 @@ export function RevolutValuation({ snapshot, report, saved, save, embedded = fal
 
   return <Wrapper className={wrapperClass}>
     {embedded ? <h4 className="drawer-step-title">2. Valorizza posizioni</h4> : <h2>Valorizza le posizioni Revolut</h2>}
-    {!embedded && <p>Import offline di quotazioni JSON in EUR. Ogni prezzo deve avere data, ISIN, ticker, mercato MIC e fonte HTTPS. Nessuna richiesta di mercato automatica. Prezzi di oltre sette giorni e anomalie nello storico bloccano la conferma.</p>}
+    {!embedded && <p>Carica le quotazioni JSON in EUR offline. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; prezzi di oltre sette giorni o anomalie nello storico bloccano la conferma.</p>}
     {!snapshot || !report ? <p className="drawer-muted-note">{!snapshot && !report ? 'Salva prima lo storico Revolut e un rapporto investimenti.' : !snapshot ? 'Completa il passo 1 salvando gli estratti Revolut.' : 'Importa un rapporto investimenti nella sezione sopra per valorizzare Revolut.'}</p> : <>
       <div className="drawer-inline-actions">
         <button type="button" className="quiet-button" disabled={busy} onClick={downloadTemplate}>Scarica modello JSON</button>
       </div>
-      {embedded && <p className="drawer-muted-note">Import offline in EUR senza richieste automatiche: compila ISIN, ticker, MIC, prezzo positivo e fonte HTTPS.</p>}
+      {embedded && <p className="drawer-muted-note">Import offline in EUR senza richieste automatiche: compila codice ISIN, ticker, codice di borsa (es. XMIL), prezzo positivo e fonte HTTPS.</p>}
       <form noValidate onSubmit={event => {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('quotes')
-        setPreview(undefined); setChecked(false); setError('')
+        setPreview(undefined); setChecked(false); clearError()
         if (!(file instanceof File) || !file.size) {
           valuationErrors.setFieldError('quotes', 'Seleziona un file JSON di quotazioni.')
           return
@@ -55,16 +55,14 @@ export function RevolutValuation({ snapshot, report, saved, save, embedded = fal
           return
         }
         valuationErrors.clearErrors()
-        setBusy(true)
-        void (async () => {
+        void run(async () => {
           try {
             const value = valueRevolut(snapshot, parseQuotes(await file.text()))
             setPreview({ value, snapshot, report })
           } catch (e) {
             valuationErrors.setFieldError('quotes', e instanceof Error ? e.message : 'File non valido.')
           }
-          finally { setBusy(false) }
-        })()
+        })
       }}>
         <FormErrorSummary
           errors={valuationErrors.errors}
@@ -100,19 +98,15 @@ export function RevolutValuation({ snapshot, report, saved, save, embedded = fal
       {preview.value.missing.length > 0 && <p>Mancanti: {preview.value.missing.join(', ')}</p>}
       {preview.value.blockers.length > 0 && <ul>{preview.value.blockers.map((b, i) => <li key={i}>{b}</li>)}</ul>}
       {stale && <p role="alert">Storico o rapporto cambiato: genera una nuova anteprima.</p>}
-      <label className="drawer-confirm-checkbox"><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> <span>Ho verificato fonti, ISIN, mercato, quantità, cassa e corporate action. Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</span></label>
+      <label className="drawer-confirm-checkbox"><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> <span>Ho verificato fonti, codice ISIN, codice di borsa, quantità, cassa ed eventi societari (come frazionamenti o dividendi). Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</span></label>
       <div className="drawer-inline-actions">
         <button className="connect" disabled={busy || !checked || !!stale || !!preview.value.blockers.length} onClick={() => {
-          setBusy(true); setError('')
-          void (async () => {
-            try {
-              // Compute only after explicit confirmation; persist report and evidence atomically.
-              const next = applyValuation(preview.report, preview.value)
-              await save(next, { value: preview.value, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
-              setPreview(undefined); setChecked(false)
-            } catch (e) { setError(e instanceof Error ? e.message : 'Salvataggio non riuscito.') }
-            finally { setBusy(false) }
-          })()
+          void run(async () => {
+            // Compute only after explicit confirmation; persist report and evidence atomically.
+            const next = applyValuation(preview.report, preview.value)
+            await save(next, { value: preview.value, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
+            setPreview(undefined); setChecked(false)
+          })
         }}>Conferma valorizzazione e ricalcola scenari</button>
         <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
       </div>

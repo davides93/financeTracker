@@ -22,18 +22,82 @@ export function buildQuoteTemplate(snapshot: RevolutSnapshot, today = new Date()
       })),
   }
 }
+
+function isNonEmptyBoundedString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 500
+}
 export function parseQuotes(text: string, today = new Date().toISOString().slice(0, 10)): QuoteFile {
-  if (text.length > 500000) throw new Error('File quotazioni troppo grande.')
-  const file = JSON.parse(text) as QuoteFile
-  if (!file || !isValidIsoDate(file.as_of) || file.as_of > today || !Array.isArray(file.quotes) || file.quotes.length > 500) throw new Error('Data o elenco quotazioni non valido.')
+  if (text.length > 500000) throw new Error('File quotazioni troppo grande (massimo 500 KB).')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('File quotazioni non valido: sintassi JSON non corretta.')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Struttura del file quotazioni non valida.')
+  }
+  const file = parsed as QuoteFile
+  if (!isValidIsoDate(file.as_of)) {
+    throw new Error('Data delle quotazioni (as_of) non valida (atteso formato AAAA-MM-GG).')
+  }
+  if (file.as_of > today) {
+    throw new Error('La data delle quotazioni non può essere nel futuro.')
+  }
+  if (!Array.isArray(file.quotes)) {
+    throw new Error('Elenco quotazioni mancante o non valido.')
+  }
+  if (file.quotes.length > 500) {
+    throw new Error('Elenco quotazioni troppo lungo (massimo 500 righe).')
+  }
   const keys = new Set<string>()
-  for (const q of file.quotes) {
-    if (!q || ['broker_ticker', 'isin', 'ticker', 'market', 'currency', 'source'].some(k => typeof q[k as keyof Quote] !== 'string' || !String(q[k as keyof Quote]).trim() || String(q[k as keyof Quote]).length > 500) || !/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(q.isin) || !/^[A-Z0-9]{4}$/.test(q.market) || q.currency !== 'EUR' || !Number.isFinite(q.price) || q.price <= 0) throw new Error('Quotazione non valida: servono ISIN, ticker, MIC, prezzo positivo e valuta EUR.')
-    if (!/^https:\/\//.test(q.source)) throw new Error('Indica una fonte HTTPS verificabile per ogni prezzo.')
-    const url = new URL(q.source)
-    if (url.username || url.password) throw new Error('La fonte non deve contenere credenziali.')
+  for (let index = 0; index < file.quotes.length; index++) {
+    const raw = file.quotes[index] as unknown
+    const position = index + 1
+    const rawTicker = raw && typeof raw === 'object' && !Array.isArray(raw) && typeof (raw as Record<string, unknown>).broker_ticker === 'string'
+      ? ((raw as Record<string, unknown>).broker_ticker as string).trim()
+      : ''
+    const label = rawTicker.length > 0 && rawTicker.length <= 100
+      ? `Quotazione #${position} (${rawTicker})`
+      : `Quotazione #${position}`
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error(`${label}: formato non valido.`)
+    }
+    const q = raw as Quote
+    if (!isNonEmptyBoundedString(q.broker_ticker)) {
+      throw new Error(`${label}: ticker broker (broker_ticker) mancante o non valido.`)
+    }
+    if (!isNonEmptyBoundedString(q.isin) || !/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(q.isin)) {
+      throw new Error(`${label}: codice ISIN non valido (attesi 12 caratteri, es. IE00BK5BQT80).`)
+    }
+    if (!isNonEmptyBoundedString(q.ticker)) {
+      throw new Error(`${label}: ticker mancante o non valido.`)
+    }
+    if (!isNonEmptyBoundedString(q.market) || !/^[A-Z0-9]{4}$/.test(q.market)) {
+      throw new Error(`${label}: codice di borsa non valido (atteso codice a 4 caratteri, es. XMIL).`)
+    }
+    if (!isNonEmptyBoundedString(q.currency) || q.currency !== 'EUR') {
+      throw new Error(`${label}: valuta non valida (sono supportate solo quotazioni in EUR).`)
+    }
+    if (typeof q.price !== 'number' || !Number.isFinite(q.price) || q.price <= 0) {
+      throw new Error(`${label}: prezzo non valido (atteso un numero positivo).`)
+    }
+    if (!isNonEmptyBoundedString(q.source) || !/^https:\/\//.test(q.source)) {
+      throw new Error(`${label}: fonte non valida (indica un indirizzo HTTPS verificabile).`)
+    }
+    let url: URL
+    try {
+      url = new URL(q.source)
+    } catch {
+      throw new Error(`${label}: fonte non valida (indica un indirizzo HTTPS verificabile).`)
+    }
+    if (url.username || url.password) {
+      throw new Error(`${label}: la fonte HTTPS non deve contenere credenziali.`)
+    }
     const key = `${q.broker_ticker}:${q.currency}`
-    if (keys.has(key)) throw new Error('Associazione duplicata per ticker e valuta.')
+    if (keys.has(key)) {
+      throw new Error(`${label}: quotazione duplicata per ticker ${q.broker_ticker} e valuta ${q.currency}.`)
+    }
     keys.add(key)
   }
   return file
@@ -42,7 +106,7 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
   const blockers: string[] = []
   if (quotes.as_of < snapshot.last_transaction.slice(0, 10)) blockers.push('Le quotazioni precedono gli ultimi movimenti.')
   if (Date.parse(today) - Date.parse(quotes.as_of) > 7 * day) blockers.push('Quotazioni più vecchie di sette giorni: aggiornare il file.')
-  if (snapshot.warnings.length) blockers.push('Corporate action o variazioni anomale da riconciliare nello storico.')
+  if (snapshot.warnings.length) blockers.push('Eventi societari (come frazionamenti o dividendi) o variazioni anomale da riconciliare nello storico.')
   const missing: string[] = []
   const rows: Valuation['rows'] = []
   const seen = new Set<string>()
