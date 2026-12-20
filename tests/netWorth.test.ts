@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { computeNetWorth, formatIsoDateIt, spaceNetBalanceCents } from '../src/netWorth.ts'
+import { formatIsoDateIt } from '../src/formatters.ts'
+import { computeNetWorth, spaceNetBalanceCents } from '../src/netWorth.ts'
+import { buildAccountMovementTotals } from '../src/privateLedgerDerivations.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 import type { Report } from '../src/portfolioReport.ts'
 
@@ -121,4 +123,59 @@ test('avoids floating-point drift across fractional investment reports and track
     { key: 'directa', label: 'Directa', cents: 100_010, asOf: '2026-12-08' },
     { key: 'revolut', label: 'Revolut', cents: 200_020, asOf: '2026-12-10' },
   ])
+})
+
+test('reuses precomputed accountMovementTotals with exact parity and skips scanning ledger.movements', () => {
+  const ledger: Ledger = {
+    accounts: [
+      { id: 'acc-1', name: 'ING', provider: 'ING', opening: 100_000 },
+      { id: 'acc-2', name: 'Revolut', provider: 'Revolut', opening: 20_000 },
+      { id: 'acc-3', name: 'Vuoto', provider: 'Altro', opening: -5_000 },
+    ],
+    movements: [
+      { id: 'm-1', account: 'acc-1', date: '2026-12-01', label: 'Giroconto', kind: 'transfer', cents: -25_000 },
+      { id: 'm-2', account: 'acc-2', date: '2026-12-01', label: 'Giroconto', kind: 'transfer', cents: 25_000 },
+      { id: 'm-3', account: 'acc-1', date: '2026-12-02', label: 'Spesa', kind: 'expense', cents: -4_550 },
+      { id: 'm-4', account: 'acc-2', date: '2026-12-03', label: 'Rimborso', kind: 'income', cents: 1_550 },
+      { id: 'm-5', account: 'orphan', date: '2026-12-04', label: 'Orfano', kind: 'expense', cents: -9_999 },
+    ],
+    spaces: [{
+      id: 'space-1',
+      name: 'Casa',
+      member: 'Alex',
+      expenses: [{ id: 'exp-1', label: 'Spesa', cents: 10_000, payer: 'me' }],
+    }],
+    portfolio: makeReport({
+      directa: { initial_eur: 5000, as_of: '2026-12-10', monthly_eur: 200 },
+    }),
+  }
+
+  const expected = computeNetWorth(ledger)
+  const precomputedTotals = buildAccountMovementTotals(ledger.movements)
+  const guardedLedger: Ledger = {
+    accounts: ledger.accounts,
+    spaces: ledger.spaces,
+    portfolio: ledger.portfolio,
+    get movements(): Ledger['movements'] {
+      throw new Error('computeNetWorth must not scan ledger.movements when accountMovementTotals is provided')
+    },
+  }
+
+  const actual = computeNetWorth(guardedLedger, precomputedTotals)
+  assert.deepEqual(actual, expected)
+
+  // Empty map on a ledger with no movements matches omitting the parameter and skips scanning.
+  const noMovementLedger: Ledger = {
+    accounts: [{ id: 'acc-1', name: 'ING', provider: 'ING', opening: 42_000 }],
+    movements: [],
+    spaces: [],
+  }
+  const guardedEmptyLedger: Ledger = {
+    accounts: noMovementLedger.accounts,
+    spaces: noMovementLedger.spaces,
+    get movements(): Ledger['movements'] {
+      throw new Error('computeNetWorth must not scan ledger.movements when an empty accountMovementTotals map is provided')
+    },
+  }
+  assert.deepEqual(computeNetWorth(guardedEmptyLedger, new Map()), computeNetWorth(noMovementLedger))
 })

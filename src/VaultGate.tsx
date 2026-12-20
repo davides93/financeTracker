@@ -135,6 +135,9 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                   type={showPassphrase ? 'text' : 'password'}
                   value={passphrase}
                   onChange={e => setPassphrase(e.target.value)}
+                  minLength={12}
+                  required
+                  aria-describedby="vault-passphrase-hint"
                   autoComplete={vaultExists ? 'current-password' : 'new-password'}
                   disabled={busy}
                 />
@@ -149,7 +152,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                   {showPassphrase ? 'Nascondi' : 'Mostra'}
                 </button>
               </div>
-              {!vaultExists && <p className="vault-field-hint">Almeno 12 caratteri</p>}
+              <p id="vault-passphrase-hint" className="vault-field-hint">Almeno 12 caratteri.</p>
             </div>
 
             {!vaultExists && (
@@ -240,6 +243,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                     name="backup"
                     type="file"
                     accept=".json,application/json"
+                    aria-describedby="vault-backup-file-hint"
                     disabled={busy}
                     onChange={e => {
                       setBackupFile(e.target.files?.[0] ?? null)
@@ -260,7 +264,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                     </button>
                   )}
                 </div>
-                <p className="vault-field-hint">
+                <p id="vault-backup-file-hint" className="vault-field-hint">
                   {vaultExists
                     ? 'Inserisci la passphrase della copia cifrata nel campo sopra: il file viene decifrato e verificato prima di sostituire i dati locali.'
                     : 'Inserisci la passphrase della copia cifrata nel campo Passphrase sopra e poi avvia il ripristino.'}

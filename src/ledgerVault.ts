@@ -34,8 +34,35 @@ export type ImportBatch = {
   rowCount: number
   netCents: number
 }
+export type CategoryColorToken = 'forest' | 'sage' | 'amber' | 'terracotta' | 'slate' | 'plum' | 'teal' | 'ochre'
+export type Category = {
+  id: string
+  name: string
+  color?: CategoryColorToken
+}
+export type PayeeRule = {
+  id: string
+  keyword: string
+  categoryId: string
+}
+export type CategoryBudget = {
+  categoryId: string
+  monthlyLimitCents: number
+  rollover: boolean
+  startMonth?: string
+}
 export type Account = { id: string; name: string; provider: string; opening: number }
-export type Movement = { id: string; account: string; date: string; label: string; cents: number; kind: 'income' | 'expense' | 'transfer'; transferGroup?: string; importBatchId?: string }
+export type Movement = {
+  id: string
+  account: string
+  date: string
+  label: string
+  cents: number
+  kind: 'income' | 'expense' | 'transfer'
+  transferGroup?: string
+  importBatchId?: string
+  categoryId?: string
+}
 export type SpaceParticipant = {
   id: string
   name: string
@@ -86,6 +113,9 @@ export type Ledger = {
   revolutValuation?: SavedValuation
   importMappings?: Record<string, SavedImportProfile>
   importBatches?: ImportBatch[]
+  categories?: Category[]
+  payeeRules?: PayeeRule[]
+  budgets?: CategoryBudget[]
 }
 
 export type VaultErrorCode =
