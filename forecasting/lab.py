@@ -43,18 +43,42 @@ def load_pipeline(args):
     return pipeline
 
 
-def predict(pipeline, history, horizon, context):
+DEFAULT_BATCH_SIZE = 32
+
+
+def predict_batch(pipeline, histories, horizon, context, batch_size=DEFAULT_BATCH_SIZE):
+    if (
+        isinstance(batch_size, bool)
+        or not isinstance(batch_size, int)
+        or batch_size < 1
+    ):
+        raise ValueError("batch_size must be a positive integer")
+    items = list(histories)
+    if not items:
+        return []
     import torch
 
+    predictions = []
     with torch.inference_mode():
-        quantiles, _ = pipeline.predict_quantiles(
-            [torch.tensor(history, dtype=torch.float32)],
-            prediction_length=horizon,
-            quantile_levels=[0.1, 0.5, 0.9],
-            context_length=context,
-        )
-    rows = quantiles[0][0].cpu().tolist()
-    return [row[1] for row in rows], rows
+        for start in range(0, len(items), batch_size):
+            chunk = items[start : start + batch_size]
+            tensors = [torch.tensor(history, dtype=torch.float32) for history in chunk]
+            quantiles, _ = pipeline.predict_quantiles(
+                tensors,
+                prediction_length=horizon,
+                quantile_levels=[0.1, 0.5, 0.9],
+                context_length=context,
+            )
+            if len(quantiles) != len(chunk):
+                raise ValueError("Model returned the wrong forecast batch size")
+            for series_quantiles in quantiles:
+                rows = series_quantiles[0].cpu().tolist()
+                predictions.append(([row[1] for row in rows], rows))
+    return predictions
+
+
+def predict(pipeline, history, horizon, context):
+    return predict_batch(pipeline, [history], horizon, context, batch_size=1)[0]
 
 
 def evaluate(values, args, pipeline, start, end):
@@ -67,9 +91,8 @@ def evaluate(values, args, pipeline, start, end):
         [],
     )
     mean_returns, horizon_actual, horizon_predicted = [], [], []
-    for origin, history, target in windows(
-        values, start, end, args.horizon, args.context
-    ):
+    window_items = list(windows(values, start, end, args.horizon, args.context))
+    for origin, history, target in window_items:
         origins.append(origin)
         actual.extend(target)
         naive.extend([history[-1]] * args.horizon)
@@ -77,8 +100,18 @@ def evaluate(values, args, pipeline, start, end):
         if args.target == "log-return":
             mean_returns.extend([sum(history) / len(history)] * args.horizon)
             horizon_actual.append(sum(target))
-        if pipeline is not None:
-            median, qs = predict(pipeline, history, args.horizon, args.context)
+    if pipeline is not None:
+        batch_size = getattr(args, "batch_size", None)
+        if batch_size is None:
+            batch_size = DEFAULT_BATCH_SIZE
+        forecasts = predict_batch(
+            pipeline,
+            [history for _, history, _ in window_items],
+            args.horizon,
+            args.context,
+            batch_size=batch_size,
+        )
+        for (_, _, target), (median, qs) in zip(window_items, forecasts, strict=True):
             if len(median) != len(target):
                 raise ValueError("Model returned the wrong forecast horizon")
             predicted.extend(median)
@@ -139,6 +172,12 @@ def main():
     parser.add_argument("--split", choices=["validation", "test"], default="validation")
     parser.add_argument("--patch", help="JSON manifest with explicit scalar edits")
     parser.add_argument("--steps", type=int, default=200)
+    parser.add_argument(
+        "--batch-size",
+        type=int,
+        default=DEFAULT_BATCH_SIZE,
+        help="Maximum number of windows per Chronos inference batch",
+    )
     args = parser.parse_args()
     if Path(args.output).exists():
         parser.error("Output already exists; use a new experiment name")
@@ -151,10 +190,11 @@ def main():
     if (
         args.horizon < 1
         or args.steps < 1
+        or args.batch_size < 1
         or not 1 <= args.period <= args.min_context <= args.context
     ):
         parser.error(
-            "Require positive horizon/steps and 1 <= period <= min-context <= context"
+            "Require positive horizon/steps/batch-size and 1 <= period <= min-context <= context"
         )
 
     metadata: dict[str, Any] = {"arguments": vars(args), "status": "research_only"}
