@@ -188,7 +188,7 @@ def _record_entry(blobs, name, mode_bits, blob):
 
 
 def _collect_staged_blobs():
-    blobs = {}
+    blobs: dict[str, bool] = {}
     rows = git("ls-files", "--stage", "-z")
     for row in rows.split(b"\0"):
         if not row:
@@ -200,7 +200,7 @@ def _collect_staged_blobs():
 
 
 def _collect_push_blobs(tips):
-    blobs = {}
+    blobs: dict[str, bool] = {}
     raw = git(
         "log",
         "--raw",

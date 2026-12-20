@@ -8,6 +8,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any
 
 from .core import max_abs_log_return, read_series, write_price_series_csv
 
@@ -149,7 +150,7 @@ def main():
         folder = root / f"{index:03d}-{position['ticker']}"
         folder.mkdir()
         tasks.append((index, position, folder))
-    results = [None] * len(positions)
+    results: list[dict[str, Any] | None] = [None] * len(positions)
     with ThreadPoolExecutor(max_workers=min(args.workers, len(tasks))) as executor:
         futures = [
             (
@@ -173,7 +174,7 @@ def main():
             allow_nan=False,
         )
         stream.write("\n")
-    if any(result["status"] == "failed" for result in results):
+    if any(result is not None and result["status"] == "failed" for result in results):
         raise SystemExit(
             "Some downloads failed; inspect manifest.json before using any data"
         )
