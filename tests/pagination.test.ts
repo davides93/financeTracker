@@ -96,7 +96,7 @@ function countListItems(html: string): number {
 }
 
 function countTableBodyRows(html: string): number {
-  const tbodyMatch = html.match(/<tbody>([\s\S]*?)<\/tbody>/)
+  const tbodyMatch = html.match(/<table class="csv-table movements-table">[\s\S]*?<tbody>([\s\S]*?)<\/tbody>/)
   if (!tbodyMatch) return 0
   return (tbodyMatch[1].match(/<tr[\s>]/g) ?? []).length
 }
