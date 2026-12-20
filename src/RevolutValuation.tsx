@@ -5,6 +5,7 @@ import { formatCurrency, formatEur } from './formatters'
 import { applyValuation, parsePositiveNumber, parseQuotes, validateQuote, valueRevolut } from './revolutPricing'
 import type { MissingPosition, Quote, QuoteFile, Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 
 export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
@@ -73,8 +74,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
   const [checked, setChecked] = useState(false)
   const [ackStaleQuotes, setAckStaleQuotes] = useState(false)
   const [ackSnapshotWarnings, setAckSnapshotWarnings] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const { busy, error, clearError, run } = useAsyncGuard('Salvataggio non riuscito.')
   const valuationErrors = useFieldErrors()
 
   const [prevSnapshot, setPrevSnapshot] = useState(snapshot)
@@ -152,13 +152,13 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
 
   return <article className="panel investment-panel">
     <h2>Valorizza le posizioni Revolut</h2>
-    <p>Import offline di quotazioni JSON multi-valuta con tassi <code>fx_rates</code> verso EUR opzionali. Ogni prezzo richiede data, ISIN, ticker, mercato MIC e fonte HTTPS. Puoi completare inline eventuali prezzi o cambi mancanti e confermare esplicitamente quotazioni datate o anomalie dello storico.</p>
+    <p>Carica le quotazioni JSON multi-valuta offline con tassi <code>fx_rates</code> verso EUR opzionali. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; puoi completare inline eventuali prezzi o cambi mancanti e confermare esplicitamente quotazioni datate o eventi societari nello storico.</p>
     {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form noValidate onSubmit={event => {
       event.preventDefault()
       const file = new FormData(event.currentTarget).get('quotes')
       setPreview(undefined)
       resetOverrides()
-      setError('')
+      clearError()
       if (!(file instanceof File) || !file.size) {
         valuationErrors.setFieldError('quotes', 'Seleziona un file JSON di quotazioni.')
         return
@@ -168,8 +168,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
         return
       }
       valuationErrors.clearErrors()
-      setBusy(true)
-      void (async () => {
+      void run(async () => {
         try {
           const baseQuotes = parseQuotes(await file.text())
           const baseValue = valueRevolut(snapshot, baseQuotes)
@@ -177,8 +176,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
         } catch (e) {
           valuationErrors.setFieldError('quotes', e instanceof Error ? e.message : 'File non valido.')
         }
-        finally { setBusy(false) }
-      })()
+      })
     }}>
       <FormErrorSummary
         errors={valuationErrors.errors}
@@ -340,7 +338,6 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
       {computedValue.missing.length > 0 && <p>Mancanti: {computedValue.missing.join(', ')}</p>}
       {computedValue.blockers.length > 0 && <ul>{computedValue.blockers.map((b, i) => <li key={i}>{b}</li>)}</ul>}
       {stale && <p role="alert">Storico o rapporto cambiato: genera una nuova anteprima.</p>}
-
       <div className="valuation-acknowledgments">
         {computedValue.stale_quotes && (
           <label className="valuation-ack-label">
@@ -361,31 +358,27 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
               disabled={busy}
               onChange={e => setAckSnapshotWarnings(e.target.checked)}
             />
-            <span>Lo storico Revolut contiene {preview.snapshot.warnings.length} {preview.snapshot.warnings.length === 1 ? 'anomalia' : 'anomalie'} di prezzo / corporate action. Confermo di averle verificate.</span>
+            <span>Lo storico Revolut contiene {preview.snapshot.warnings.length} {preview.snapshot.warnings.length === 1 ? 'anomalia' : 'anomalie'} di prezzo o eventi societari (come frazionamenti o dividendi). Confermo di averli verificati.</span>
           </label>
         )}
         <label className="valuation-ack-label">
           <input type="checkbox" checked={checked} disabled={busy} onChange={e => setChecked(e.target.checked)} />
-          <span>Ho verificato fonti, ISIN, mercato, quantità, cassa, tassi di cambio e corporate action. Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</span>
+          <span>Ho verificato fonti, codice ISIN, codice di borsa, quantità, cassa, tassi di cambio ed eventi societari (come frazionamenti o dividendi). Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</span>
         </label>
       </div>
 
       <div className="valuation-actions">
         <button className="connect" disabled={confirmDisabled} onClick={() => {
-          setBusy(true); setError('')
-          void (async () => {
-            try {
-              // Compute only after explicit confirmation; persist report and evidence atomically.
-              const next = applyValuation(preview.report, computedValue, {
-                stale_quotes: ackStaleQuotes,
-                snapshot_warnings: ackSnapshotWarnings,
-              })
-              await save(next, { value: computedValue, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
-              setPreview(undefined)
-              resetOverrides()
-            } catch (e) { setError(e instanceof Error ? e.message : 'Salvataggio non riuscito.') }
-            finally { setBusy(false) }
-          })()
+          void run(async () => {
+            // Compute only after explicit confirmation; persist report and evidence atomically.
+            const next = applyValuation(preview.report, computedValue, {
+              stale_quotes: ackStaleQuotes,
+              snapshot_warnings: ackSnapshotWarnings,
+            })
+            await save(next, { value: computedValue, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
+            setPreview(undefined)
+            resetOverrides()
+          })
         }}>Conferma valorizzazione e ricalcola scenari</button>
         <button className="quiet-button" disabled={busy} onClick={() => { setPreview(undefined); resetOverrides() }}>Scarta valorizzazione</button>
       </div>

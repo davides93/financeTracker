@@ -9,8 +9,12 @@ from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import TypedDict
 
-ZERO = Decimal(0)
+
+class _LastTrade(TypedDict):
+    price: Decimal
+    date: str
 
 
 def amount(text, currency):
@@ -29,7 +33,8 @@ def read_pnl(path):
 
 
 def read_pnl_stream(stream):
-    identities, sales = {}, []
+    identities: dict[str, dict[str, str]] = {}
+    sales: list[dict[str, str]] = []
     header = None
     for row in csv.reader(stream):
         if not row:
@@ -74,12 +79,12 @@ def reconstruct_rows(transactions, identities, lots):
     if not transactions:
         raise ValueError("Empty account statement")
     transactions.sort(key=lambda row: datetime.fromisoformat(row["Date"]))
-    quantities, cash, totals = (
-        defaultdict(Decimal),
-        defaultdict(Decimal),
-        defaultdict(Decimal),
-    )
-    last_trade, warnings, sales = {}, [], defaultdict(Decimal)
+    quantities: defaultdict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    cash: defaultdict[str, Decimal] = defaultdict(Decimal)
+    totals: defaultdict[tuple[str, str], Decimal] = defaultdict(Decimal)
+    last_trade: dict[tuple[str, str], _LastTrade] = {}
+    warnings: list[dict[str, str]] = []
+    sales: defaultdict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     for row in transactions:
         kind, ticker, currency = row["Type"], row["Ticker"], row["Currency"]
         value = amount(row["Total Amount"], currency)
@@ -124,8 +129,8 @@ def reconstruct_rows(transactions, identities, lots):
             cash[currency] += value
         else:
             raise ValueError(f"Unsupported transaction type: {kind}")
-    pnl_sales = defaultdict(Decimal)
-    pnl_total = defaultdict(Decimal)
+    pnl_sales: defaultdict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
+    pnl_total: defaultdict[str, Decimal] = defaultdict(Decimal)
     for lot in lots:
         pnl_sales[(lot["Symbol"], lot["Date sold"], lot["Currency"])] += Decimal(
             lot["Quantity"]
