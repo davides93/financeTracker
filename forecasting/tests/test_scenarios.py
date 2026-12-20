@@ -65,7 +65,7 @@ class ScenarioTests(unittest.TestCase):
                 project(self.config(), {"directa": rate, "revolut": 0})
 
     def test_shared_timeline_exact_parity(self):
-        config = {
+        config: dict[str, Any] = {
             "start_date": "2028-01-31",
             "years": 5,
             "inflation_assumption": 0.025,
@@ -223,7 +223,7 @@ class DirectaTests(unittest.TestCase):
 
     def test_monitor_refresh_calls_schedule_once_per_account_across_scenarios(self):
         imported = self.run_parse(self.fixture())
-        config = {
+        config: dict[str, Any] = {
             "start_date": "2026-01-14",
             "years": 5,
             "accounts": {
