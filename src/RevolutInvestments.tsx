@@ -2,6 +2,7 @@ import { nativeStorage } from './vaultStorage'
 import { useRef, useState } from 'react'
 import { PaginatedList } from './PaginatedList'
 import { FormErrorSummary, FormField } from './FormField'
+import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 import { useFocusHandoff } from './useFocusHandoff'
@@ -26,11 +27,9 @@ export function RevolutInvestments({ snapshot, save }: {
   snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>
 }) {
   const [preview, setPreview] = useState<RevolutSnapshot>()
-  const [busy, setBusy] = useState(false)
-  const pending = useRef(false)
+  const { busy, error, clearError, run } = useAsyncGuard('Operazione non riuscita.')
   const headingRef = useRef<HTMLHeadingElement>(null)
   const analyzeButtonRef = useRef<HTMLButtonElement>(null)
-  const [error, setError] = useState('')
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [movementsOpen, setMovementsOpen] = useState(false)
   const revolutErrors = useFieldErrors()
@@ -39,15 +38,6 @@ export function RevolutInvestments({ snapshot, save }: {
     fallbackRef: headingRef,
     ready: !preview && !busy,
   })
-  async function run(action: () => Promise<void>) {
-    if (pending.current) return
-    pending.current = true
-    setBusy(true)
-    setError('')
-    try { await action() }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Operazione non riuscita.') }
-    finally { pending.current = false; setBusy(false) }
-  }
   const visible = preview ?? snapshot
   const [hasVisible, setHasVisible] = useState(Boolean(visible))
   if (hasVisible !== Boolean(visible)) {
@@ -58,7 +48,7 @@ export function RevolutInvestments({ snapshot, save }: {
     }
   }
   return <article className="panel investment-panel">
-    <h2 ref={headingRef} tabIndex={-1}>Importa Revolut Investimenti</h2>{nativeStorage && <p>Motore Trading non ancora incluso nel pacchetto. Ripristina un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
+    <h2 ref={headingRef} tabIndex={-1}>Importa Revolut Investimenti</h2>{nativeStorage && <p>L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
     <p>Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo. Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale a zero.</p>
     <form noValidate onSubmit={event => {
       event.preventDefault()
@@ -78,7 +68,7 @@ export function RevolutInvestments({ snapshot, save }: {
         nextErrors.pnl = 'La dimensione combinata dei due CSV supera 2 MB.'
       }
       if (Object.keys(nextErrors).length > 0) {
-        setError('')
+        clearError()
         revolutErrors.setErrors(nextErrors)
         return
       }
@@ -89,7 +79,7 @@ export function RevolutInvestments({ snapshot, save }: {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ account: await accountFile.text(), pnl: await pnlFile.text() }),
         })
-        if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e il motore locale.')
+        if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e che il servizio sul computer sia attivo.')
         setPreview(await response.json() as RevolutSnapshot)
       })
     }}>

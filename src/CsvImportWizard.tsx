@@ -1,7 +1,10 @@
 import { useMemo, useRef, useState } from 'react'
+import { formatCents } from './formatters'
 import { useFocusHandoff } from './useFocusHandoff'
 import {
   applySavedColumnMapping,
+  collectDateSamples,
+  collectNumberSamples,
   detectDateFormat,
   detectDelimiter,
   detectHeaderRow,
@@ -11,21 +14,21 @@ import {
   parseCsvRows,
   prepareHistoryWithOptions,
 } from './historyImport'
-import type { CsvColumnIndices, CsvImportResult, RawCsvRow } from './historyImport'
+import type { CsvColumnIndices, CsvImportResult, CsvRowError, RawCsvRow } from './historyImport'
 import type {
   Account,
+  Category,
   CsvDateFormat,
   CsvDelimiter,
   CsvNumberFormat,
   Movement,
+  PayeeRule,
   SavedImportProfile,
 } from './ledgerVault'
+import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
 
 const MAX_CSV_BYTES = 5_000_000
 const PAGE_SIZE = 20
-
-const money = (cents: number) =>
-  new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(cents / 100)
 
 const DELIMITER_LABELS: Record<CsvDelimiter, string> = {
   ',': 'Virgola (,)',
@@ -50,24 +53,104 @@ type Props = {
   accounts: Account[]
   existingMovements: Movement[]
   savedMappings?: Record<string, SavedImportProfile>
+  categories?: Category[]
+  payeeRules?: PayeeRule[]
   busy: boolean
   onConfirmImport: (params: {
     account: string
     fileName: string
     movements: Movement[]
     profile: SavedImportProfile
+    newCategories?: Category[]
+    saveMapping?: boolean
   }) => Promise<void>
+}
+
+export function CsvDiagnostics({
+  errors,
+  resetKey,
+  open,
+  onToggle,
+}: {
+  errors: readonly CsvRowError[]
+  resetKey: unknown
+  open: boolean
+  onToggle: (open: boolean) => void
+}) {
+  const { visibleCount, showMore } = useIncrementalPagination(resetKey, DEFAULT_PAGE_SIZE)
+  const page = open ? paginateItems(errors, visibleCount) : null
+
+  return (
+    <details
+      className="csv-diagnostics"
+      open={open}
+      onToggle={e => onToggle(e.currentTarget.open)}
+    >
+      <summary>
+        Mostra diagnostica righe saltate ({errors.length})
+      </summary>
+      {open && page && (
+        <div className="csv-preview-list">
+          <p className="csv-helper">
+            Mostrate {page.shown} di {page.total} righe con errori
+          </p>
+          <div className="csv-table-scroll">
+            <table className="csv-table">
+              <thead>
+                <tr>
+                  <th>Riga</th>
+                  <th>Colonna</th>
+                  <th>Tipo</th>
+                  <th>Valore</th>
+                  <th>Motivo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {page.items.map((err, i) => (
+                  <tr key={`${err.rowNumber}-${err.column}-${i}`}>
+                    <td>Riga {err.rowNumber}</td>
+                    <td><strong>{err.column}</strong></td>
+                    <td>
+                      <span className={err.kind === 'non_eur' ? 'csv-badge-warn' : 'csv-badge-err'}>
+                        {err.kind === 'non_eur' ? 'Non EUR' : 'Non valida'}
+                      </span>
+                    </td>
+                    <td><code>{err.rawValue || '—'}</code></td>
+                    <td>{err.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {page.hasMore && (
+            <div className="csv-pagination">
+              <button
+                type="button"
+                className="quiet-button"
+                onClick={() => showMore(page.total)}
+              >
+                Mostra altri
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </details>
+  )
 }
 
 export function CsvImportWizard({
   accounts,
   existingMovements,
   savedMappings,
+  categories = [],
+  payeeRules = [],
   busy,
   onConfirmImport,
 }: Props) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [account, setAccount] = useState<string>(accounts[0]?.id ?? '')
+  const [expenseTracker, setExpenseTracker] = useState(false)
   const [fileName, setFileName] = useState('')
   const [rawText, setRawText] = useState('')
   const [delimiter, setDelimiter] = useState<CsvDelimiter>(',')
@@ -83,6 +166,8 @@ export function CsvImportWizard({
   const [wizardError, setWizardError] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState<CsvImportResult>()
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [categoryOverrides, setCategoryOverrides] = useState<Record<string, string>>({})
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -112,7 +197,6 @@ export function CsvImportWizard({
     const clampedHeader = Math.max(0, Math.min(chosenHeaderRow, Math.max(0, rows.length - 1)))
     setHeaderRow(clampedHeader)
     const headerCells = rows[clampedHeader]?.cells ?? []
-    const dataRows = rows.slice(clampedHeader + 1)
 
     if (saved) {
       const mapped = applySavedColumnMapping(headerCells, saved.columns)
@@ -125,14 +209,8 @@ export function CsvImportWizard({
     } else {
       const guessed = guessColumnIndices(headerCells)
       setColumns(guessed)
-      const dateSamples = dataRows.map(r => (guessed.date >= 0 ? (r.cells[guessed.date] ?? '') : '')).filter(Boolean)
-      const amountSamples = dataRows
-        .flatMap(r => [
-          guessed.amount >= 0 ? (r.cells[guessed.amount] ?? '') : '',
-          guessed.debit >= 0 ? (r.cells[guessed.debit] ?? '') : '',
-          guessed.credit >= 0 ? (r.cells[guessed.credit] ?? '') : '',
-        ])
-        .filter(Boolean)
+      const dateSamples = collectDateSamples(rows, guessed.date, clampedHeader + 1)
+      const amountSamples = collectNumberSamples(rows, guessed, clampedHeader + 1)
       setDateFormat(detectDateFormat(dateSamples))
       setNumberFormat(detectNumberFormat(amountSamples))
       setDefaultCurrency('EUR')
@@ -144,6 +222,7 @@ export function CsvImportWizard({
   async function handleFileChange(file: File | undefined) {
     setWizardError('')
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     if (!file) return
     if (!file.size || file.size > MAX_CSV_BYTES) {
       setWizardError('Seleziona un file CSV non vuoto fino a 5 MB.')
@@ -152,7 +231,9 @@ export function CsvImportWizard({
     try {
       const text = await file.text()
       const detected = detectDelimiter(text)
-      const saved = savedMappings?.[selectedAccountId]
+      const isExpenseFile = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] === 'Date,Description,Category,Amount,Currency'
+      setExpenseTracker(isExpenseFile && file.name.toLowerCase() === 'expenses.csv')
+      const saved = isExpenseFile ? undefined : savedMappings?.[selectedAccountId]
       const activeDelimiter = saved?.delimiter ?? detected
       const rows = parseCsvRows(text, activeDelimiter)
       if (rows.length < 2) {
@@ -179,18 +260,24 @@ export function CsvImportWizard({
   function handleAccountChange(nextAccountId: string) {
     setAccount(nextAccountId)
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     setWizardError('')
     if (!rawText) return
     try {
       const saved = savedMappings?.[nextAccountId]
       const activeDelimiter = saved?.delimiter ?? detectedDelimiter
-      const rows = parseCsvRows(rawText, activeDelimiter)
+      const rows =
+        activeDelimiter === delimiter && rawRows.length > 0
+          ? rawRows
+          : parseCsvRows(rawText, activeDelimiter)
       const chosenHeader =
         saved && saved.headerRow >= 0 && saved.headerRow < rows.length - 1
           ? saved.headerRow
           : detectHeaderRow(rows)
-      setDelimiter(activeDelimiter)
-      setRawRows(rows)
+      if (rows !== rawRows) {
+        setDelimiter(activeDelimiter)
+        setRawRows(rows)
+      }
       initializeFromRows(rows, chosenHeader, saved)
     } catch (err) {
       setWizardError(err instanceof Error ? err.message : 'Errore nella rilettura del CSV.')
@@ -201,6 +288,7 @@ export function CsvImportWizard({
     setDelimiter(nextDelimiter)
     setWizardError('')
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     if (!rawText) return
     try {
       const rows = parseCsvRows(rawText, nextDelimiter)
@@ -215,6 +303,7 @@ export function CsvImportWizard({
   function handleHeaderRowChange(nextHeaderRow: number) {
     setWizardError('')
     setPreview(undefined)
+    setDiagnosticsOpen(false)
     initializeFromRows(rawRows, nextHeaderRow, savedMappings?.[selectedAccountId])
   }
 
@@ -243,10 +332,16 @@ export function CsvImportWizard({
         headerRow,
         dateFormat,
         numberFormat,
+        expenseTracker,
         defaultCurrency,
         columns,
+        rawRows,
+        payeeRules,
+        categories,
       })
       setPreview(result)
+      setDiagnosticsOpen(false)
+      setCategoryOverrides({})
       setSearchQuery('')
       setPage(1)
       setStep(3)
@@ -266,20 +361,56 @@ export function CsvImportWizard({
     setHeaderRow(0)
     setColumns(EMPTY_INDICES)
     setPreview(undefined)
+    setDiagnosticsOpen(false)
+    setCategoryOverrides({})
     setWizardError('')
     setAppliedSavedProfile(false)
     setSearchQuery('')
     setPage(1)
   }
 
-  const filteredMovements = useMemo(() => {
+  const previewCategories = useMemo(
+    () => [...categories, ...(preview?.newCategories ?? [])],
+    [categories, preview],
+  )
+
+  const resolvedPreviewMovements = useMemo(() => {
     if (!preview) return []
+    const validIds = new Set(previewCategories.map(c => c.id))
+    return preview.movements.map(m => {
+      if (Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)) {
+        const chosen = categoryOverrides[m.id]
+        if (chosen && validIds.has(chosen)) return { ...m, categoryId: chosen }
+        const copy: Movement = { ...m }
+        delete copy.categoryId
+        return copy
+      }
+      if (m.categoryId && !validIds.has(m.categoryId)) {
+        const copy: Movement = { ...m }
+        delete copy.categoryId
+        return copy
+      }
+      return m
+    })
+  }, [preview, categoryOverrides, previewCategories])
+
+  const autoMatchedCount = useMemo(
+    () => (preview ? preview.movements.filter(m => Boolean(m.categoryId)).length : 0),
+    [preview],
+  )
+
+  const categorizedCount = useMemo(
+    () => resolvedPreviewMovements.filter(m => Boolean(m.categoryId)).length,
+    [resolvedPreviewMovements],
+  )
+
+  const filteredMovements = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return preview.movements
-    return preview.movements.filter(
+    if (!q) return resolvedPreviewMovements
+    return resolvedPreviewMovements.filter(
       m => m.label.toLowerCase().includes(q) || m.date.includes(q),
     )
-  }, [preview, searchQuery])
+  }, [resolvedPreviewMovements, searchQuery])
 
   const totalPages = Math.max(1, Math.ceil(filteredMovements.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
@@ -305,7 +436,9 @@ export function CsvImportWizard({
     await onConfirmImport({
       account: selectedAccountId,
       fileName: fileName || 'estratto.csv',
-      movements: preview.movements,
+      movements: resolvedPreviewMovements,
+      newCategories: preview.newCategories,
+      saveMapping: !expenseTracker,
       profile,
     })
     resetWizard()
@@ -354,17 +487,32 @@ export function CsvImportWizard({
 
       <ol className="csv-steps" aria-label="Passaggi importazione CSV">
         <li className={step === 1 ? 'active' : step > 1 ? 'done' : ''}>
-          <button type="button" disabled={busy} onClick={() => setStep(1)}>
+          <button
+            type="button"
+            disabled={busy}
+            aria-current={step === 1 ? 'step' : undefined}
+            onClick={() => setStep(1)}
+          >
             <span>1</span> Impostazione file
           </button>
         </li>
         <li className={step === 2 ? 'active' : step > 2 ? 'done' : ''}>
-          <button type="button" disabled={busy || rawRows.length < 2} onClick={() => setStep(2)}>
+          <button
+            type="button"
+            disabled={busy || rawRows.length < 2}
+            aria-current={step === 2 ? 'step' : undefined}
+            onClick={() => setStep(2)}
+          >
             <span>2</span> Mappatura colonne
           </button>
         </li>
         <li className={step === 3 ? 'active' : ''}>
-          <button type="button" disabled={busy || !preview} onClick={() => preview && setStep(3)}>
+          <button
+            type="button"
+            disabled={busy || !preview}
+            aria-current={step === 3 ? 'step' : undefined}
+            onClick={() => preview && setStep(3)}
+          >
             <span>3</span> Anteprima e conferma
           </button>
         </li>
@@ -438,31 +586,41 @@ export function CsvImportWizard({
 
               <div className="csv-raw-preview">
                 <p className="csv-helper">
-                  File caricato: <strong>{fileName}</strong> ({rawRows.length} righe non vuote). Clicca una riga per impostarla come intestazione:
+                  File caricato: <strong>{fileName}</strong> ({rawRows.length} righe non vuote). Seleziona una riga per impostarla come intestazione:
                 </p>
                 <div className="csv-table-scroll">
                   <table className="csv-table">
                     <thead>
                       <tr>
-                        <th>Riga</th>
-                        <th>Stato</th>
-                        <th>Contenuto (prime colonne)</th>
+                        <th scope="col">Riga</th>
+                        <th scope="col">Stato</th>
+                        <th scope="col">Contenuto (prime colonne)</th>
                       </tr>
                     </thead>
                     <tbody>
                       {rawRows.slice(0, 15).map((r, idx) => {
                         const isHeader = idx === headerRow
                         const isPreamble = idx < headerRow
+                        const statusLabel = isHeader ? 'Intestazione' : isPreamble ? 'Preambolo ignorato' : 'Dati'
+                        const rowActionLabel = isHeader
+                          ? `${statusLabel} — riga ${r.lineNumber} selezionata come intestazione`
+                          : `${statusLabel} — imposta riga ${r.lineNumber} come intestazione`
                         return (
                           <tr
                             key={idx}
                             className={isHeader ? 'csv-row-header' : isPreamble ? 'csv-row-preamble' : ''}
-                            onClick={() => handleHeaderRowChange(idx)}
-                            style={{ cursor: 'pointer' }}
                           >
                             <td>{r.lineNumber}</td>
                             <td>
-                              {isHeader ? 'Intestazione' : isPreamble ? 'Preambolo ignorato' : 'Dati'}
+                              <button
+                                type="button"
+                                className="csv-row-select"
+                                aria-pressed={isHeader}
+                                aria-label={rowActionLabel}
+                                onClick={() => handleHeaderRowChange(idx)}
+                              >
+                                {statusLabel}
+                              </button>
                             </td>
                             <td>{r.cells.slice(0, 6).join(' · ')}</td>
                           </tr>
@@ -542,6 +700,10 @@ export function CsvImportWizard({
           </div>
 
           <div className="csv-checkboxes">
+            {headers.join(',') === 'Date,Description,Category,Amount,Currency' && <label className="csv-checkbox">
+              <input type="checkbox" checked={expenseTracker} onChange={e => setExpenseTracker(e.target.checked)} />
+              <span>Expense Tracker · importa gli importi come uscite e conserva le categorie</span>
+            </label>}
             <label className="csv-checkbox">
               <input
                 type="checkbox"
@@ -605,10 +767,22 @@ export function CsvImportWizard({
             <div className="csv-stat">
               <span>Variazione netta</span>
               <strong className={preview.netCents < 0 ? 'negative' : 'positive'}>
-                {money(preview.netCents)}
+                {formatCents(preview.netCents)}
               </strong>
             </div>
+            {previewCategories.length > 0 && (
+              <div className="csv-stat">
+                <span>Categorizzati</span>
+                <strong>{categorizedCount} / {preview.movements.length}</strong>
+              </div>
+            )}
           </div>
+          {autoMatchedCount > 0 && (
+            <p className="csv-info-banner">
+              {expenseTracker ? 'Il CSV ha classificato ' : 'Le regole automatiche hanno classificato '}
+              <strong>{autoMatchedCount}</strong> {autoMatchedCount === 1 ? 'movimento' : 'movimenti'}. Puoi modificare la categoria di qualsiasi riga prima di confermare.
+            </p>
+          )}
 
           <p className="csv-helper">
             Conto di destinazione: <strong>{selectedAccountName}</strong>
@@ -638,39 +812,12 @@ export function CsvImportWizard({
                   Importazione bloccata: correggi la mappatura/formati oppure attiva l’opzione per saltare le righe non-EUR e non valide.
                 </p>
               )}
-              <details className="csv-diagnostics">
-                <summary>
-                  Mostra diagnostica righe saltate ({preview.errors.length})
-                </summary>
-                <div className="csv-table-scroll">
-                  <table className="csv-table">
-                    <thead>
-                      <tr>
-                        <th>Riga</th>
-                        <th>Colonna</th>
-                        <th>Tipo</th>
-                        <th>Valore</th>
-                        <th>Motivo</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {preview.errors.map((err, i) => (
-                        <tr key={`${err.rowNumber}-${err.column}-${i}`}>
-                          <td>Riga {err.rowNumber}</td>
-                          <td><strong>{err.column}</strong></td>
-                          <td>
-                            <span className={err.kind === 'non_eur' ? 'csv-badge-warn' : 'csv-badge-err'}>
-                              {err.kind === 'non_eur' ? 'Non EUR' : 'Non valida'}
-                            </span>
-                          </td>
-                          <td><code>{err.rawValue || '—'}</code></td>
-                          <td>{err.reason}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
+              <CsvDiagnostics
+                errors={preview.errors}
+                resetKey={preview}
+                open={diagnosticsOpen}
+                onToggle={setDiagnosticsOpen}
+              />
             </div>
           )}
 
@@ -719,23 +866,48 @@ export function CsvImportWizard({
                       <th>Data</th>
                       <th>Descrizione</th>
                       <th>Tipo</th>
+                      {previewCategories.length > 0 && <th>Categoria</th>}
                       <th className="num">Importo</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {paginatedMovements.map(m => (
-                      <tr key={m.id}>
-                        <td>{m.date}</td>
-                        <td>{m.label}</td>
-                        <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
-                        <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
-                          {money(m.cents)}
-                        </td>
-                      </tr>
-                    ))}
+                    {paginatedMovements.map(m => {
+                      const original = preview.movements.find(item => item.id === m.id)
+                      const isOverridden = Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)
+                      const isRuleMatched = Boolean(!isOverridden && original?.categoryId && original.categoryId === m.categoryId)
+                      return (
+                        <tr key={m.id}>
+                          <td>{m.date}</td>
+                          <td>{m.label}</td>
+                          <td>{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
+                          {previewCategories.length > 0 && (
+                            <td>
+                              <div className="csv-category-cell">
+                                <select
+                                  aria-label={`Categoria per ${m.label} del ${m.date}`}
+                                  value={m.categoryId ?? ''}
+                                  onChange={e =>
+                                    setCategoryOverrides(prev => ({ ...prev, [m.id]: e.target.value }))
+                                  }
+                                >
+                                  <option value="">Senza categoria</option>
+                                  {previewCategories.map(cat => (
+                                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                                  ))}
+                                </select>
+                                {isRuleMatched && <span className="rule-auto-badge">{expenseTracker ? "Dal CSV" : "Regola"}</span>}
+                              </div>
+                            </td>
+                          )}
+                          <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
+                            {formatCents(m.cents)}
+                          </td>
+                        </tr>
+                      )
+                    })}
                     {paginatedMovements.length === 0 && (
                       <tr>
-                        <td colSpan={4}>Nessun movimento corrisponde al filtro inserito.</td>
+                        <td colSpan={previewCategories.length > 0 ? 5 : 4}>Nessun movimento corrisponde al filtro inserito.</td>
                       </tr>
                     )}
                   </tbody>
