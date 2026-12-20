@@ -162,6 +162,7 @@ export function addMovement(
     amount: number
     kind: Movement['kind']
     targetAccount?: string
+    categoryId?: string
   },
   ids?: { primary?: string; paired?: string; transferGroup?: string },
 ): Ledger {
@@ -204,6 +205,7 @@ export function addMovement(
     label,
     kind: input.kind,
     cents: input.kind === 'income' ? input.amount : -input.amount,
+    ...(input.categoryId ? { categoryId: input.categoryId } : {}),
   }
   return { ...ledger, movements: [...ledger.movements, movement] }
 }
