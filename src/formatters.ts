@@ -18,3 +18,18 @@ export function isValidIsoDate(value: unknown): value is string {
   const parsed = new Date(value)
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value
 }
+
+export function formatIsoDateIt(iso: string): string {
+  return iso.split('-').reverse().join('/')
+}
+
+export function formatPac(plan: { monthly_eur?: number; weekly_eur?: number }): string {
+  const parts: string[] = []
+  if (typeof plan.monthly_eur === 'number' && Number.isFinite(plan.monthly_eur) && plan.monthly_eur > 0) {
+    parts.push(`${formatEur(plan.monthly_eur)} al mese`)
+  }
+  if (typeof plan.weekly_eur === 'number' && Number.isFinite(plan.weekly_eur) && plan.weekly_eur > 0) {
+    parts.push(`${formatEur(plan.weekly_eur)} alla settimana`)
+  }
+  return parts.length > 0 ? `PAC: ${parts.join(' + ')}` : 'Nessun piano di accumulo attivo'
+}
