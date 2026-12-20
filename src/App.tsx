@@ -248,7 +248,8 @@ function App() {
     </nav>
   )
 
-  return <main className="app-shell">
+  return <div className="app-shell">
+    <a href="#main-content" className="skip-link">Salta al contenuto principale</a>
     <aside className="sidebar">
       {isMobile ? (
         <>
@@ -289,7 +290,7 @@ function App() {
         </>
       )}
     </aside>
-    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}{!vault
+    <main id="main-content" className="workspace" ref={workspaceRef} tabIndex={-1}>{demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}{!vault
       ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate onUnlock={handleUnlock} />
       : activeNav === 'Previsioni'
         ? <ForecastStudio ledger={vault.ledger} save={saveLedgerUpdate} />
@@ -321,8 +322,8 @@ function App() {
               statusError={statusError}
               onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
             />}
-    </section>
-  </main>
+    </main>
+  </div>
 }
 
 export default App
