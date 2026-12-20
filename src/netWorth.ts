@@ -31,10 +31,6 @@ export type NetWorthSummary = {
   allocation: NetWorthAllocation
 }
 
-export function formatIsoDateIt(iso: string): string {
-  return iso.split('-').reverse().join('/')
-}
-
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {
   const account = ledger.accounts.find(a => a.id === accountId)
   if (!account) return 0

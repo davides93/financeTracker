@@ -246,3 +246,66 @@ test('computeNetWorth with precomputed accountMovementTotals outperforms fallbac
     `Expected computeNetWorth with precomputed totals (${precomputedMs.toFixed(2)} ms over ${iterations} runs) to be at least 50% faster than fallback scan (${fallbackMs.toFixed(2)} ms)`,
   )
 })
+
+test('derivePeriodMovements filters by query (label, date, resolved account name), accountId, and kind', () => {
+  const accounts = [
+    { id: 'a1', name: 'Conto ING', provider: 'ING', opening: 100_000 },
+    { id: 'a2', name: 'Revolut', provider: 'Revolut', opening: 50_000 },
+  ]
+  const accountNames = buildAccountNames(accounts)
+  const movements: Movement[] = [
+    { id: 'm1', account: 'a1', date: '2026-01-19', label: 'Abbonamento Trasporti', cents: -3_900, kind: 'expense' },
+    { id: 'm2', account: 'a2', date: '2026-01-17', label: 'Cena Trattoria Roma', cents: -5_000, kind: 'expense' },
+    { id: 'm3', account: 'a1', date: '2026-01-16', label: 'Stipendio Gennaio', cents: 245_000, kind: 'income' },
+    { id: 'm4', account: 'a2', date: '2026-01-15', label: 'Giroconto risparmio', cents: 10_000, kind: 'transfer' },
+    { id: 'm5', account: 'unknown', date: '2026-01-10', label: 'Altro movimento', cents: -1_500, kind: 'expense' },
+  ]
+
+  // Query by label (case-insensitive, trimmed)
+  const byLabel = derivePeriodMovements(movements, '', '', { query: '  trattoria ', accountNames })
+  assert.deepEqual(byLabel.sortedPeriod.map(m => m.id), ['m2'])
+  assert.equal(byLabel.periodExpenses, 5_000)
+
+  // Query by date substring
+  const byDate = derivePeriodMovements(movements, '', '', { query: '2026-01-16', accountNames })
+  assert.deepEqual(byDate.sortedPeriod.map(m => m.id), ['m3'])
+  assert.equal(byDate.periodExpenses, 0)
+
+  // Query by resolved account name (case-insensitive)
+  const byAccountName = derivePeriodMovements(movements, '', '', { query: 'revolut', accountNames })
+  assert.deepEqual(byAccountName.sortedPeriod.map(m => m.id), ['m2', 'm4'])
+  assert.equal(byAccountName.periodExpenses, 5_000)
+
+  // Query matching fallback account name 'Conto' for unknown account id
+  const byFallbackAccount = derivePeriodMovements(movements, '', '', { query: 'conto', accountNames })
+  assert.deepEqual(byFallbackAccount.sortedPeriod.map(m => m.id), ['m1', 'm3', 'm4', 'm5'])
+
+  // Filter by accountId
+  const byAccountId = derivePeriodMovements(movements, '', '', { accountId: 'a1', accountNames })
+  assert.deepEqual(byAccountId.sortedPeriod.map(m => m.id), ['m1', 'm3'])
+  assert.equal(byAccountId.periodExpenses, 3_900)
+
+  // Filter by kind
+  const byKind = derivePeriodMovements(movements, '', '', { kind: 'transfer', accountNames })
+  assert.deepEqual(byKind.sortedPeriod.map(m => m.id), ['m4'])
+  assert.equal(byKind.periodExpenses, 0)
+
+  // Combined filters: date range + accountId + kind + query
+  const combined = derivePeriodMovements(movements, '2026-01-16', '2026-01-19', {
+    query: 'ing',
+    accountId: 'a1',
+    kind: 'expense',
+    accountNames,
+  })
+  assert.deepEqual(combined.sortedPeriod.map(m => m.id), ['m1'])
+  assert.equal(combined.periodExpenses, 3_900)
+
+  // Zero-match filter state
+  const empty = derivePeriodMovements(movements, '2026-01-01', '2026-01-31', {
+    query: 'nessuna-corrispondenza',
+    accountNames,
+  })
+  assert.deepEqual(empty.sortedPeriod, [])
+  assert.equal(empty.period.length, 0)
+  assert.equal(empty.periodExpenses, 0)
+})
