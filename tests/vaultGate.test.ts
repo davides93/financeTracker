@@ -27,35 +27,42 @@ function contrastRatio(fgHex: string, bgHex: string): number {
   return (lighter + 0.05) / (darker + 0.05)
 }
 
-test('VaultGate associates passphrase input with visible 12-character hint via aria-describedby in all states', () => {
+test('VaultGate associates passphrase input with visible 12-character hint via FormField aria-describedby in all states', () => {
   const source = readFileSync(new URL('../src/VaultGate.tsx', import.meta.url), 'utf8')
+  const formFieldSource = readFileSync(new URL('../src/FormField.tsx', import.meta.url), 'utf8')
 
-  assert.match(source, /<label htmlFor="vault-passphrase">Passphrase<\/label>/)
+  const passphraseFieldMatch = source.match(/<FormField[\s\S]*?label="Passphrase"[\s\S]*?<\/FormField>/)
+  assert.ok(passphraseFieldMatch, 'Expected Passphrase FormField block')
+  const passphraseField = passphraseFieldMatch[0]
 
-  const inputMatch = source.match(/<input[\s\S]*?id="vault-passphrase"[\s\S]*?\/>/)
-  assert.ok(inputMatch, 'Expected input with id="vault-passphrase"')
+  assert.match(
+    passphraseField,
+    /hint="Almeno 12 caratteri\."/,
+    'Passphrase length hint must render unconditionally in both new-vault and existing-vault states',
+  )
+  assert.doesNotMatch(
+    passphraseField,
+    /hint=\{!vaultExists/,
+    'Passphrase length hint must not be gated by !vaultExists',
+  )
+
+  const inputMatch = passphraseField.match(/<input[\s\S]*?\/>/)
+  assert.ok(inputMatch, 'Expected passphrase <input> inside FormField')
   const inputTag = inputMatch[0]
+  assert.match(inputTag, /\{\.\.\.props\}/)
   assert.match(inputTag, /name="password"/)
   assert.match(inputTag, /minLength=\{12\}/)
   assert.match(inputTag, /\brequired\b/)
-  assert.match(inputTag, /aria-describedby="vault-passphrase-hint"/)
 
-  assert.match(
-    source,
-    /<p id="vault-passphrase-hint" className="vault-field-hint">Almeno 12 caratteri\.<\/p>/,
-    'Expected visible hint element with id="vault-passphrase-hint"',
-  )
-  assert.doesNotMatch(
-    source,
-    /!vaultExists\s*&&\s*<p[^>]*id="vault-passphrase-hint"/,
-    'Passphrase length hint must render in both new-vault and existing-vault states',
-  )
+  assert.match(formFieldSource, /<label htmlFor=\{controlId\}>\{label\}<\/label>/)
+  assert.match(formFieldSource, /'aria-describedby': describedBy/)
+  assert.match(formFieldSource, /<p id=\{hintId\} className="form-field-hint">\s*\{hint\}\s*<\/p>/)
 })
 
 test('VaultGate passphrase hint color meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) on card and page backgrounds', () => {
-  const css = readFileSync(new URL('../src/PrivateLedger.css', import.meta.url), 'utf8')
-  const hintRule = css.match(/\.vault-field-hint\s*\{[^}]*color:\s*(#[0-9a-fA-F]{6})/)
-  assert.ok(hintRule, 'Expected .vault-field-hint rule with 6-digit hex color')
+  const css = readFileSync(new URL('../src/FormField.css', import.meta.url), 'utf8')
+  const hintRule = css.match(/\.form-field-hint\s*\{[^}]*color:\s*(#[0-9a-fA-F]{6})/)
+  assert.ok(hintRule, 'Expected .form-field-hint rule with 6-digit hex color')
 
   const hintColor = hintRule[1]
   const onCardWhite = contrastRatio(hintColor, '#ffffff')
