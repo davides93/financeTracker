@@ -19,9 +19,9 @@ env:
 
 jobs:
   verify:
-    name: Verify tag and run checks
+    name: Verify tag and versions
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
@@ -43,29 +43,31 @@ jobs:
           fi
           app_version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
           pkg_version="$(node -p "require('./package.json').version")"
+          cargo_version="$(python3 -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('src-tauri/Cargo.toml').read_text(encoding='utf-8'))['package']['version'])")"
           core="${version%%-*}"
-          if [ "$core" != "$app_version" ] || [ "$core" != "$pkg_version" ]; then
-            echo "::error::Tag $tag does not match tauri.conf.json ($app_version) and package.json ($pkg_version)."
+          if [ "$core" != "$app_version" ] || [ "$core" != "$pkg_version" ] || [ "$core" != "$cargo_version" ]; then
+            echo "::error::Tag $tag does not match tauri.conf.json ($app_version), package.json ($pkg_version), and src-tauri/Cargo.toml ($cargo_version)."
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           case "$version" in *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;; *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;; esac
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '26'
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: npm run build
+
+  ci:
+    name: CI checks
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
 
   github-release:
     name: GitHub Release (web bundle)
-    needs: verify
+    needs: [verify, ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -82,6 +84,10 @@ jobs:
           name="orizzonte-web-${GITHUB_REF_NAME}.tar.gz"
           tar -czf "$name" -C dist .
           sha256sum "$name" > "$name.sha256"
+      - name: Attest web bundle provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: orizzonte-web-${{ github.ref_name }}.tar.gz
       - name: Create release and upload assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,12 +101,14 @@ jobs:
 
   container:
     name: Container image on GHCR
-    needs: verify
+    needs: [verify, ci]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -133,7 +141,8 @@ jobs:
           done
           docker logs smoke
           exit 1
-      - name: Push image
+      - id: push
+        name: Push image
         env:
           VERSION: ${{ needs.verify.outputs.version }}
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
@@ -141,18 +150,33 @@ jobs:
         run: |
           repo="$(echo "$IMAGE" | tr '[:upper:]' '[:lower:]')"
           docker push "$repo:${VERSION}"
+          digest="$(docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$repo:${VERSION}" | awk -F'@' -v r="$repo" '$1 == r { print $2; exit }')"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to capture pushed image digest for $repo:${VERSION}."
+            exit 1
+          fi
+          echo "name=$repo" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           if [ "$PRERELEASE" = "false" ]; then
             docker tag "$repo:${VERSION}" "$repo:latest"
             docker push "$repo:latest"
           fi
+      - name: Attest container image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
   desktop:
     name: Desktop installer (${{ matrix.label }})
-    needs: [verify, github-release]
+    needs: [verify, ci, github-release]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -177,11 +201,25 @@ jobs:
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev patchelf build-essential pkg-config libssl-dev
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - id: rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            src-tauri/target
+            !src-tauri/target/release/bundle
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-release-${{ steps.rust.outputs.cachekey }}-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-release-
       - run: npm ci
       - name: Build installers (unsigned)
         run: npm run tauri -- build
-      - name: Upload installers to the release
+      - id: upload
+        name: Upload installers to the release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -192,5 +230,26 @@ jobs:
             echo "::error::No installers produced."
             exit 1
           fi
-          for f in "${files[@]}"; do sha256sum "$f" > "$f.sha256"; done
+          sha256_file() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum -- "$1"
+            elif command -v shasum >/dev/null 2>&1; then
+              shasum -a 256 -- "$1"
+            else
+              echo "::error::Neither sha256sum nor shasum is available." >&2
+              return 1
+            fi
+          }
+          for f in "${files[@]}"; do
+            (cd -- "$(dirname -- "$f")" && sha256_file "$(basename -- "$f")") > "$f.sha256" || exit 1
+          done
           gh release upload "$GITHUB_REF_NAME" "${files[@]}" "${files[@]/%/.sha256}" --clobber
+          {
+            echo "files<<ATTEST_FILES_EOF"
+            printf '%s\n' "${files[@]}"
+            echo "ATTEST_FILES_EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Attest desktop installer provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.upload.outputs.files }}

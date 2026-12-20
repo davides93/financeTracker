@@ -151,6 +151,9 @@ export function VaultGateView({
                       type={state.showPassphrase ? 'text' : 'password'}
                       value={state.passphrase}
                       onChange={e => onPassphraseChange(e.target.value)}
+                      minLength={12}
+                      required
+                      aria-describedby="vault-passphrase-hint"
                       autoComplete={state.vaultExists ? 'current-password' : 'new-password'}
                       disabled={busy}
                     />
@@ -165,7 +168,7 @@ export function VaultGateView({
                       {state.showPassphrase ? 'Nascondi' : 'Mostra'}
                     </button>
                   </div>
-                  {!state.vaultExists && <p className="vault-field-hint">Almeno 12 caratteri</p>}
+                  <p id="vault-passphrase-hint" className="vault-field-hint">Almeno 12 caratteri.</p>
                 </div>
 
                 {!state.vaultExists && (
@@ -226,6 +229,7 @@ export function VaultGateView({
                     name="backup"
                     type="file"
                     accept=".json,application/json"
+                    aria-describedby="vault-backup-file-hint"
                     disabled={busy}
                     onChange={e => onBackupFileChange(e.target.files?.[0] ?? null)}
                   />
@@ -240,6 +244,9 @@ export function VaultGateView({
                     </button>
                   )}
                 </div>
+                <p id="vault-backup-file-hint" className="vault-field-hint">
+                  Seleziona un file .json esportato dal Profilo di Orizzonte.
+                </p>
               </div>
 
               <div className="vault-field">
