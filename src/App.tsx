@@ -205,7 +205,7 @@ function App() {
   }
 
   const brandButton = (
-    <button type="button" className="brand" disabled={locked} onClick={() => selectNav('Panoramica')} aria-label="Vai alla panoramica">
+    <button type="button" className="brand" disabled={locked} onClick={() => selectNav('Panoramica')} aria-label="Orizzonte, vai alla panoramica">
       <span className="brand-mark" />Orizzonte
     </button>
   )
