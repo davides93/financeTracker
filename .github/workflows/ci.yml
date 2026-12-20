@@ -44,6 +44,9 @@ jobs:
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
       - name: Test local privacy guards
         run: python3 -m unittest discover -s tests -p 'test_privacy.py' -v
+      - name: Run privacy checks on Git history
+        shell: bash
+        run: printf 'HEAD %s HEAD 0000000000000000000000000000000000000000\n' "$(git rev-parse HEAD)" | python3 scripts/check-privacy.py push
       - name: Scan Git history for secrets
         run: gitleaks git . --log-opts="HEAD" --redact --no-banner
 
