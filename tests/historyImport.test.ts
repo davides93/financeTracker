@@ -3,17 +3,22 @@ import assert from 'node:assert/strict'
 import {
   applyImportBatch,
   applySavedColumnMapping,
+  collectDateSamples,
+  collectNumberSamples,
+  DATE_SAMPLE_LIMIT,
   detectDateFormat,
   detectDelimiter,
   detectHeaderRow,
   detectNumberFormat,
   indicesToColumnMapping,
+  NUMBER_SAMPLE_LIMIT,
   parseCsvRows,
   parseFormattedDate,
   parseFormattedMoney,
   prepareHistoryWithOptions,
   rollbackImportBatch,
 } from '../src/historyImport.ts'
+import type { RawCsvRow } from '../src/historyImport.ts'
 import type { Ledger, SavedImportProfile } from '../src/ledgerVault.ts'
 
 test('imports bank CSV with 5 preamble lines, custom headers, semicolon delimiter, and 1.234,56 amounts', async () => {
@@ -217,4 +222,158 @@ test('date and money parsers validate formats strictly', () => {
   assert.equal(detectDateFormat(['01/25/2026', '01/26/2026']), 'MM/DD/YYYY')
   assert.equal(detectNumberFormat(['1.234,56', '-45,20']), '1.234,56')
   assert.equal(detectNumberFormat(['1,234.56', '-45.20']), '1,234.56')
+})
+
+test('detectDelimiter scans incrementally across BOM, CRLF, preamble, and stops after 30 non-empty lines', () => {
+  assert.equal(detectDelimiter(''), ',')
+  assert.equal(detectDelimiter('\uFEFF   \r\n\n  '), ',')
+  assert.equal(
+    detectDelimiter('\uFEFFEstratto\r\n\r\nData;Descrizione;Importo\r\n01/01/2026;Test;10,00\r\n'),
+    ';',
+  )
+  assert.equal(
+    detectDelimiter('Date\tDescription\tAmount\r\n2026-01-01\tCoffee\t-3.50'),
+    '\t',
+  )
+  assert.equal(
+    detectDelimiter('Date,Description,Amount\n2026-01-01,"Note;with;semicolons",-3.50'),
+    ',',
+  )
+
+  // First 30 non-empty lines use ';', followed by 200 lines using ',' — must inspect only the first 30.
+  const lines: string[] = ['', '   ']
+  for (let i = 0; i < 30; i++) lines.push(`01/01/2026;Voce ${i};10,00`)
+  for (let i = 0; i < 200; i++) lines.push(`2026-01-01,Item ${i},10.00,EUR,extra`)
+  assert.equal(detectDelimiter(lines.join('\r\n')), ';')
+})
+
+test('collectDateSamples and collectNumberSamples cap samples and stop scanning immediately once full', () => {
+  const baseRows: RawCsvRow[] = Array.from({ length: 200 }, (_, i) => ({
+    lineNumber: i + 1,
+    cells: [
+      i % 2 === 0 ? `2026-01-${String((i % 28) + 1).padStart(2, '0')}` : '',
+      `Row ${i}`,
+      i % 3 === 0 ? `${i},50` : '',
+      i % 3 === 1 ? `${i},25` : '',
+      i % 3 === 2 ? `${i},75` : '',
+    ],
+  }))
+
+  let maxDateIndexAccessed = -1
+  const trackedDateRows = new Proxy(baseRows, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+        const idx = Number(prop)
+        if (idx > maxDateIndexAccessed) maxDateIndexAccessed = idx
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+
+  const dateSamples = collectDateSamples(trackedDateRows, 0, 2)
+  assert.equal(dateSamples.length, DATE_SAMPLE_LIMIT)
+  assert.equal(dateSamples[0], baseRows[2].cells[0])
+  // Starting at index 2, every even index is non-empty -> 30th sample is at index 2 + 29 * 2 = 60
+  assert.equal(maxDateIndexAccessed, 60)
+
+  let maxAmountIndexAccessed = -1
+  const trackedAmountRows = new Proxy(baseRows, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+        const idx = Number(prop)
+        if (idx > maxAmountIndexAccessed) maxAmountIndexAccessed = idx
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+
+  const amountSamples = collectNumberSamples(
+    trackedAmountRows,
+    { amount: 2, debit: 3, credit: 4 },
+    1,
+  )
+  assert.equal(amountSamples.length, NUMBER_SAMPLE_LIMIT)
+  assert.equal(amountSamples[0], '1,25')
+  assert.equal(amountSamples[1], '2,75')
+  assert.equal(amountSamples[2], '3,50')
+  // Exactly 1 non-empty value per row starting at index 1 -> 40th sample is at index 40
+  assert.equal(maxAmountIndexAccessed, 40)
+
+  assert.deepEqual(collectDateSamples(baseRows, -1), [])
+  assert.deepEqual(collectNumberSamples(baseRows, { amount: -1, debit: -1, credit: -1 }), [])
+})
+
+test('prepareHistoryWithOptions reuses pre-parsed rawRows without re-parsing text and produces identical output', async () => {
+  const csv = [
+    'Estratto Bancario',
+    'Data;Descrizione;Importo;Valuta',
+    '05/01/2026;Stipendio;2.450,75;EUR',
+    '10/01/2026;Hotel USD;-350,00;USD',
+    '15/01/2026;Spesa;-84,30;EUR',
+  ].join('\n')
+
+  const delimiter = detectDelimiter(csv)
+  const parsedRows = parseCsvRows(csv, delimiter)
+
+  const fromText = await prepareHistoryWithOptions(csv, 'acc-reuse', [], {
+    delimiter,
+    headerRow: 1,
+    dateFormat: 'DD/MM/YYYY',
+    numberFormat: '1.234,56',
+  })
+
+  // Pass intentionally unparseable text (unclosed quote) to prove parseCsvRows is not called when rawRows is supplied
+  const fromRows = await prepareHistoryWithOptions('"unclosed quote', 'acc-reuse', [], {
+    delimiter,
+    headerRow: 1,
+    dateFormat: 'DD/MM/YYYY',
+    numberFormat: '1.234,56',
+    rawRows: parsedRows,
+  })
+
+  assert.deepEqual(fromRows, fromText)
+})
+
+test('prepareHistoryWithOptions skips format sample collection when explicit formats are provided', async () => {
+  const header: RawCsvRow = { lineNumber: 1, cells: ['Data', 'Descrizione', 'Importo'] }
+  const makeTrackedRows = () => {
+    let dateReads = 0
+    let amountReads = 0
+    const rows: RawCsvRow[] = [
+      header,
+      ...[
+        ['2026-01-05', 'Stipendio', '2450.75'],
+        ['2026-01-10', 'Affitto', '-1150.00'],
+      ].map((cells, i) => ({
+        lineNumber: i + 2,
+        cells: new Proxy(cells, {
+          get(target, prop, receiver) {
+            if (prop === '0') dateReads++
+            if (prop === '2') amountReads++
+            return Reflect.get(target, prop, receiver)
+          },
+        }),
+      })),
+    ]
+    return { rows, counts: () => ({ dateReads, amountReads }) }
+  }
+
+  const auto = makeTrackedRows()
+  await prepareHistoryWithOptions('', 'acc-auto', [], {
+    delimiter: ',',
+    headerRow: 0,
+    rawRows: auto.rows,
+  })
+
+  const explicit = makeTrackedRows()
+  await prepareHistoryWithOptions('', 'acc-explicit', [], {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+    rawRows: explicit.rows,
+  })
+
+  assert.equal(auto.counts().dateReads, explicit.counts().dateReads + 2)
+  assert.equal(auto.counts().amountReads, explicit.counts().amountReads + 2)
 })
