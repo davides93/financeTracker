@@ -107,9 +107,7 @@ jobs:
           cache: pip
           cache-dependency-path: forecasting/requirements-ci.txt
       - name: Install CPU-only test dependencies
-        run: |
-          python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install -r forecasting/requirements-ci.txt
+        run: python -m pip install -r forecasting/requirements-ci.txt
       - run: python -m unittest discover -s forecasting/tests -v
 
   rust-tauri:
