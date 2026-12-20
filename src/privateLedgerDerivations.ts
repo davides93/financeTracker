@@ -7,6 +7,8 @@ import {
   getDefaultBudgetMonth,
   UNCATEGORIZED_FILTER,
 } from './categoriesBudgets.ts'
+import type { DueScheduleItem } from './recurringSchedules.ts'
+import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -24,24 +26,51 @@ export function buildAccountMovementTotals(movements: readonly Movement[] = []):
   return totals
 }
 
+export type MovementFilters = {
+  query?: string
+  accountId?: string
+  kind?: Movement['kind'] | ''
+  accountNames?: ReadonlyMap<string, string>
+  categoryId?: string
+  validCategoryIds?: ReadonlySet<string>
+}
+
 export function derivePeriodMovements(
   movements: readonly Movement[] = [],
   from: string,
   through: string,
-  categoryFilter = '',
-  validCategoryIds?: ReadonlySet<string>,
+  filters?: MovementFilters,
 ): { period: Movement[]; periodExpenses: number; sortedPeriod: Movement[] } {
+  const normalizedQuery = filters?.query?.trim().toLowerCase() ?? ''
+  const accountId = filters?.accountId ?? ''
+  const kind = filters?.kind ?? ''
+  const accountNames = filters?.accountNames
+  const categoryId = filters?.categoryId ?? ''
+  const validCategoryIds = filters?.validCategoryIds
   const period: Movement[] = []
   let periodExpenses = 0
   for (const movement of movements) {
-    if ((from && movement.date < from) || (through && movement.date > through)) continue
-    if (categoryFilter) {
-      if (categoryFilter === UNCATEGORIZED_FILTER) {
+    if (from && movement.date < from) continue
+    if (through && movement.date > through) continue
+    if (accountId && movement.account !== accountId) continue
+    if (kind && movement.kind !== kind) continue
+    if (categoryId) {
+      if (categoryId === UNCATEGORIZED_FILTER) {
         const hasValidCategory = Boolean(
           movement.categoryId && (!validCategoryIds || validCategoryIds.has(movement.categoryId)),
         )
         if (hasValidCategory) continue
-      } else if (movement.categoryId !== categoryFilter) {
+      } else if (movement.categoryId !== categoryId) {
+        continue
+      }
+    }
+    if (normalizedQuery) {
+      const resolvedAccount = accountNames?.get(movement.account) ?? 'Conto'
+      if (
+        !movement.label.toLowerCase().includes(normalizedQuery)
+        && !movement.date.toLowerCase().includes(normalizedQuery)
+        && !resolvedAccount.toLowerCase().includes(normalizedQuery)
+      ) {
         continue
       }
     }
@@ -65,6 +94,7 @@ export function buildPrivateLedgerCopilotContext({
   money,
   netWorth,
   budgetMonth,
+  dueSchedules,
 }: {
   page: string
   ledger: Ledger
@@ -78,6 +108,7 @@ export function buildPrivateLedgerCopilotContext({
   money: (cents: number) => string
   netWorth?: NetWorthSummary
   budgetMonth?: string
+  dueSchedules?: readonly DueScheduleItem[]
 }): string {
   const categories = ledger.categories ?? []
   const budgets = ledger.budgets ?? []
@@ -92,9 +123,25 @@ export function buildPrivateLedgerCopilotContext({
   const periodCategorySpending = hasCategoriesOrBudgets
     ? computePeriodCategorySpending(sortedPeriod, categories)
     : undefined
+  const spaceNames = new Map(ledger.spaces.map(s => [s.id, s.name]))
+  const formattedDueSchedules = dueSchedules && dueSchedules.length > 0
+    ? dueSchedules.slice(0, 12).map(({ schedule, status }) => ({
+        descrizione: schedule.label,
+        scadenza: schedule.nextDueDate,
+        stato: status === 'overdue' ? 'scaduta' : status === 'today' ? 'oggi' : 'in arrivo',
+        frequenza: formatFrequencyLabel(schedule.frequency),
+        importo: money(scheduleSignedCents(schedule)),
+        ambito: schedule.scope === 'personal'
+          ? accountName(schedule.account)
+          : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
+      }))
+    : undefined
 
   return JSON.stringify(page === 'Condivisi'
-    ? { spazi: ledger.spaces }
+    ? {
+      spazi: ledger.spaces,
+      ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
+    }
     : {
       ...(page === 'Panoramica' && netWorth && {
         patrimonioNetto: {
@@ -148,6 +195,7 @@ export function buildPrivateLedgerCopilotContext({
             ...(categoryName ? { categoria: categoryName } : {}),
           }
         }),
+        ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
       }),
     })
 }

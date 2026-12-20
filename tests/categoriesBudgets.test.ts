@@ -307,11 +307,11 @@ test('derivePeriodMovements filters by category and uncategorized, and Copilot c
   }
 
   const validIds = new Set(['cat-food'])
-  const onlyFood = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', 'cat-food', validIds)
+  const onlyFood = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', { categoryId: 'cat-food', validCategoryIds: validIds })
   assert.equal(onlyFood.period.length, 1)
   assert.equal(onlyFood.periodExpenses, 7_500)
 
-  const onlyUncat = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', UNCATEGORIZED_FILTER, validIds)
+  const onlyUncat = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', { categoryId: UNCATEGORIZED_FILTER, validCategoryIds: validIds })
   assert.equal(onlyUncat.period.length, 2) // Farmacia + Stipendio
   assert.equal(onlyUncat.periodExpenses, 2_000)
 
