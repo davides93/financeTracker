@@ -11,12 +11,19 @@ const encoder = new TextEncoder()
 const store = new Map<string, string>()
 let storageReads: string[] = []
 let failWrites = false
+let onStorageRead: (() => void) | null = null
 
 Object.defineProperty(globalThis, 'localStorage', {
   value: {
     getItem(key: string) {
       storageReads.push(key)
-      return store.has(key) ? store.get(key)! : null
+      const value = store.has(key) ? store.get(key)! : null
+      if (onStorageRead) {
+        const hook = onStorageRead
+        onStorageRead = null
+        hook()
+      }
+      return value
     },
     setItem(key: string, value: string) {
       if (failWrites) throw new DOMException('QuotaExceededError', 'QuotaExceededError')
@@ -43,6 +50,7 @@ await initializeStorage()
 
 beforeEach(async () => {
   failWrites = false
+  onStorageRead = null
   store.clear()
   storageReads = []
   await initializeStorage()
@@ -249,7 +257,7 @@ test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exac
   storageReads = []
   await vault.save(updatedLedger)
 
-  // Verify CAS checked storage (both in ledgerVault and writeStorage) against the legacy v1 value.
+  // Verify writeStorage performed the CAS read against the legacy v1 value.
   assert.ok(storageReads.includes(STORAGE_KEY))
   const upgradedRaw = store.get(STORAGE_KEY)!
   assert.notEqual(upgradedRaw, legacyV1)
@@ -376,4 +384,21 @@ test('rejects stale-writer CAS conflicts without overwriting storage, including 
     /Archivio modificato/,
   )
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
+})
+
+test('rejects stale-writer CAS conflict on resetVault without mutating storage', async () => {
+  await unlockVault(PASSPHRASE)
+  const originalRaw = store.get(STORAGE_KEY)!
+  const concurrentWrite = '{"v":2,"concurrent":"reset-conflict"}'
+
+  onStorageRead = () => {
+    store.set(STORAGE_KEY, concurrentWrite)
+  }
+
+  await assert.rejects(
+    () => resetVault(),
+    (err: unknown) => err instanceof VaultError && err.code === 'storage-failure' && /Archivio modificato/.test(err.message),
+  )
+  assert.equal(store.get(STORAGE_KEY), concurrentWrite)
+  assert.notEqual(store.get(STORAGE_KEY), originalRaw)
 })
