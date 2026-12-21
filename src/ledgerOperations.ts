@@ -2,7 +2,7 @@ import type { Account, Ledger, Movement, SharedExpense, Space } from './ledgerVa
 
 export const MAX_HISTORY = 30
 
-export type HistorySnapshot = {
+type HistorySnapshot = {
   ledger: Ledger
   label: string
 }
@@ -49,19 +49,6 @@ export function formatCentsInput(cents: number): string {
   const units = Math.floor(abs / 100)
   const remainder = abs % 100
   return remainder === 0 ? `${sign}${units}` : `${sign}${units}.${String(remainder).padStart(2, '0')}`
-}
-
-export function accountBalance(ledger: Ledger, accountId: string): number {
-  const account = ledger.accounts.find(a => a.id === accountId)
-  if (!account) return 0
-  return account.opening + ledger.movements.filter(m => m.account === accountId).reduce((sum, m) => sum + m.cents, 0)
-}
-
-export function sharedSpaceNet(space: Space): number {
-  return space.expenses.reduce(
-    (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
-    0,
-  )
 }
 
 export function findTransferPair(movements: Movement[], movement: Movement): Movement | undefined {
@@ -421,46 +408,6 @@ export function bulkUpdateMovements(
   }
 
   return { ...ledger, movements: updated }
-}
-
-export function tagImportBatch(movements: Movement[], batchId: string = crypto.randomUUID()): Movement[] {
-  return movements.map(m => ({ ...m, importBatchId: batchId }))
-}
-
-export type ImportBatchSummary = {
-  batchId: string
-  count: number
-  account: string
-  fromDate: string
-  toDate: string
-  totalCents: number
-}
-
-export function listImportBatches(movements: Movement[]): ImportBatchSummary[] {
-  const map = new Map<string, Movement[]>()
-  for (const m of movements) {
-    if (!m.importBatchId) continue
-    const list = map.get(m.importBatchId) ?? []
-    list.push(m)
-    map.set(m.importBatchId, list)
-  }
-  return [...map.entries()].map(([batchId, list]) => {
-    const dates = list.map(m => m.date).sort()
-    return {
-      batchId,
-      count: list.length,
-      account: list[0].account,
-      fromDate: dates[0],
-      toDate: dates[dates.length - 1],
-      totalCents: list.reduce((sum, m) => sum + m.cents, 0),
-    }
-  })
-}
-
-export function deleteImportBatch(ledger: Ledger, batchId: string): Ledger {
-  const remaining = ledger.movements.filter(m => m.importBatchId !== batchId)
-  if (remaining.length === ledger.movements.length) throw new Error('Importazione non trovata.')
-  return { ...ledger, movements: cleanupOrphanTransfers(remaining) }
 }
 
 export function addSpace(ledger: Ledger, input: { name: string; member: string }, id: string = crypto.randomUUID()): Ledger {
