@@ -13,11 +13,13 @@ export function FormField({
   label,
   id,
   error,
+  className,
   children,
 }: {
   label: string
   id?: string
   error?: string
+  className?: string
   children: (props: FormFieldControlProps) => ReactNode
 }) {
   const generatedId = useId()
@@ -28,7 +30,7 @@ export function FormField({
     : { id: controlId }
 
   return (
-    <div className={error ? 'form-field form-field-invalid' : 'form-field'}>
+    <div className={`form-field${error ? ' form-field-invalid' : ''}${className ? ` ${className}` : ''}`}>
       <label htmlFor={controlId}>{label}</label>
       {children(controlProps)}
       {error && (

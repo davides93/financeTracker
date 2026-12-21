@@ -59,6 +59,13 @@ import type { UpcomingWindowDays } from './recurringSchedules'
 import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
+import {
+  buildTagSuggestions,
+  collectLedgerTags,
+  getTagColorVariant,
+  MAX_MOVEMENT_NOTES_LENGTH,
+  splitNotesAndTags,
+} from './transactionTags'
 import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
 
@@ -104,6 +111,7 @@ const movementFieldLabels: Record<string, string> = {
   date: 'Data',
   label: 'Descrizione',
   amount: 'Importo in EUR',
+  notes: 'Note (facoltative)',
 }
 
 const spaceFieldLabels: Record<string, string> = {
@@ -294,16 +302,19 @@ export function PrivateLedger({
   const [recWeekendShift, setRecWeekendShift] = useState<WeekendShift>('none')
 
   const [searchQuery, setSearchQuery] = useState('')
+  const [selectedTags, setSelectedTags] = useState<string[]>([])
   const [categoryFilter, setCategoryFilter] = useState('')
   const [selectedBudgetMonth, setSelectedBudgetMonth] = useState('')
   const [accountFilter, setAccountFilter] = useState('')
   const [kindFilter, setKindFilter] = useState<Movement['kind'] | ''>('')
+  const [createNotes, setCreateNotes] = useState('')
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null)
   const [reassignTargetId, setReassignTargetId] = useState<string>('')
 
   const [editingMovementId, setEditingMovementId] = useState<string | null>(null)
   const [editMovementKind, setEditMovementKind] = useState<Movement['kind']>('expense')
+  const [editNotes, setEditNotes] = useState('')
   const [selectedMovementIds, setSelectedMovementIds] = useState<string[]>([])
   const [bulkAccount, setBulkAccount] = useState('')
   const [bulkDate, setBulkDate] = useState('')
@@ -331,13 +342,17 @@ export function PrivateLedger({
 
   function resetFilters() {
     setSearchQuery('')
+    setSelectedTags([])
     setAccountFilter('')
     setKindFilter('')
     setFrom('')
     setThrough('')
     setCategoryFilter('')
   }
-  const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || categoryFilter || from || through)
+
+  function toggleTagFilter(tag: string) {
+    setSelectedTags(prev => (prev.includes(tag) ? prev.filter(item => item !== tag) : [...prev, tag]))
+  }
 
   function handleLock() {
     clearError()
@@ -345,6 +360,8 @@ export function PrivateLedger({
     accountErrors.clearAll()
     movementErrors.clearAll()
     spaceErrors.clearAll()
+    setCreateNotes('')
+    setEditNotes('')
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -361,6 +378,22 @@ export function PrivateLedger({
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
+  const allTags = useMemo(() => collectLedgerTags(ledger.movements), [ledger.movements])
+  const effectiveSelectedTags = useMemo(
+    () => selectedTags.filter(tag => allTags.includes(tag)),
+    [selectedTags, allTags],
+  )
+  const createNoteSuggestions = useMemo(
+    () => buildTagSuggestions(createNotes, allTags),
+    [createNotes, allTags],
+  )
+  const editNoteSuggestions = useMemo(
+    () => buildTagSuggestions(editNotes, allTags),
+    [editNotes, allTags],
+  )
+  const hasActiveFilters = Boolean(
+    searchQuery || accountFilter || kindFilter || categoryFilter || from || through || effectiveSelectedTags.length > 0,
+  )
   const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
   const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
@@ -391,14 +424,18 @@ export function PrivateLedger({
       accountNames,
       categoryId: effectiveCategoryFilter,
       validCategoryIds,
+      tags: effectiveSelectedTags,
     }),
-    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds],
+    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds, effectiveSelectedTags],
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}`, DEFAULT_PAGE_SIZE)
+  const { visibleCount, showMore } = useIncrementalPagination(
+    `${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}|${effectiveSelectedTags.join(',')}`,
+    DEFAULT_PAGE_SIZE,
+  )
   const movementPage = paginateItems(sortedPeriod, visibleCount)
 
   const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
@@ -867,7 +904,7 @@ export function PrivateLedger({
             <span>Cerca</span>
             <input
               type="search"
-              placeholder="Cerca descrizione..."
+              placeholder="Cerca descrizione o note..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
             />
@@ -918,6 +955,33 @@ export function PrivateLedger({
             </button>
           )}
         </div>
+        {allTags.length > 0 && (
+          <div className="tag-filter-bar" role="group" aria-label="Filtra movimenti per tag">
+            <span className="tag-filter-label">Tag:</span>
+            <button
+              type="button"
+              className={effectiveSelectedTags.length === 0 ? 'tag-filter-chip tag-filter-chip-active' : 'tag-filter-chip'}
+              aria-pressed={effectiveSelectedTags.length === 0}
+              onClick={() => setSelectedTags([])}
+            >
+              Tutti i tag
+            </button>
+            {allTags.map(tag => {
+              const active = effectiveSelectedTags.includes(tag)
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  className={active ? 'tag-filter-chip tag-filter-chip-active' : 'tag-filter-chip'}
+                  aria-pressed={active}
+                  onClick={() => toggleTagFilter(tag)}
+                >
+                  {tag}
+                </button>
+              )
+            })}
+          </div>
+        )}
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget
@@ -929,6 +993,7 @@ export function PrivateLedger({
           const date = field(d, 'date')
           const target = field(d, 'target')
           const rawCategoryId = field(d, 'categoryId')
+          const notes = field(d, 'notes')
           const categoryId = kind !== 'transfer' && rawCategoryId && validCategoryIds.has(rawCategoryId) ? rawCategoryId : undefined
           const nextErrors: FieldErrors = {}
           if (kind === 'transfer' && (!target || target === account)) {
@@ -938,6 +1003,9 @@ export function PrivateLedger({
           if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
           if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
           else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+          if (notes.length > MAX_MOVEMENT_NOTES_LENGTH) {
+            nextErrors.notes = `Le note possono contenere al massimo ${MAX_MOVEMENT_NOTES_LENGTH} caratteri.`
+          }
           if (Object.keys(nextErrors).length > 0) {
             clearError()
             movementErrors.setErrors(nextErrors)
@@ -963,6 +1031,7 @@ export function PrivateLedger({
               current => addRecurringSchedule(current, schedule),
               () => {
                 movementErrors.clearAll()
+                setCreateNotes('')
                 setMovementRecurring(false)
               },
             )
@@ -979,8 +1048,12 @@ export function PrivateLedger({
               kind,
               targetAccount: target || undefined,
               categoryId: categoryId || undefined,
+              notes: notes || undefined,
             }),
-            () => movementErrors.clearAll(),
+            () => {
+              movementErrors.clearAll()
+              setCreateNotes('')
+            },
           )
         }}>
           <FormErrorSummary
@@ -1060,6 +1133,36 @@ export function PrivateLedger({
                 inputMode="decimal"
                 onChange={() => movementErrors.clearField('amount')}
               />
+            )}
+          </FormField>
+          <FormField
+            label="Note (facoltative)"
+            id={movementErrors.fieldId('notes')}
+            error={movementErrors.errors.notes}
+            className="movement-notes-field"
+          >
+            {props => (
+              <>
+                <input
+                  {...props}
+                  name="notes"
+                  value={createNotes}
+                  maxLength={MAX_MOVEMENT_NOTES_LENGTH}
+                  placeholder="Es. Prenotazione hotel #viaggio-roma #rimborso"
+                  list={createNoteSuggestions.length > 0 ? 'create-movement-tag-suggestions' : undefined}
+                  onChange={e => {
+                    setCreateNotes(e.target.value)
+                    movementErrors.clearField('notes')
+                  }}
+                />
+                {createNoteSuggestions.length > 0 && (
+                  <datalist id="create-movement-tag-suggestions">
+                    {createNoteSuggestions.map(suggestion => (
+                      <option key={suggestion} value={suggestion} />
+                    ))}
+                  </datalist>
+                )}
+              </>
             )}
           </FormField>
           <div className="form-submit-slot">
@@ -1147,8 +1250,12 @@ export function PrivateLedger({
                     amount: parseCents(field(d, 'amount')),
                     kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
                     targetAccount: field(d, 'target') || undefined,
+                    notes: field(d, 'notes'),
                   }),
-                  () => setEditingMovementId(null),
+                  () => {
+                    setEditingMovementId(null)
+                    setEditNotes('')
+                  },
                 )}>
                   <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
                   <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
@@ -1177,67 +1284,121 @@ export function PrivateLedger({
                     </label>}
                   </>}
                   <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
+                  <label className="inline-notes-field">
+                    Note (facoltative)
+                    <input
+                      name="notes"
+                      value={editNotes}
+                      maxLength={MAX_MOVEMENT_NOTES_LENGTH}
+                      placeholder="Es. Prenotazione hotel #viaggio-roma #rimborso"
+                      list={editNoteSuggestions.length > 0 ? 'edit-movement-tag-suggestions' : undefined}
+                      onChange={e => setEditNotes(e.target.value)}
+                    />
+                    {editNoteSuggestions.length > 0 && (
+                      <datalist id="edit-movement-tag-suggestions">
+                        {editNoteSuggestions.map(suggestion => (
+                          <option key={suggestion} value={suggestion} />
+                        ))}
+                      </datalist>
+                    )}
+                  </label>
                   <div className="inline-actions">
                     <button className="connect" disabled={busy}>Salva</button>
-                    <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
-                  </div>
-                </form> : <>
-                  <div className="ledger-row-main">
-                    <input
-                      type="checkbox"
-                      aria-label={`Seleziona ${m.label}`}
-                      checked={isSelected}
-                      onChange={() => toggleMovementSelection(m.id)}
-                    />
-                    <span className="ledger-row-text">
-                      {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
-                      {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
-                      {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
-                      {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
-                        <select
-                          className="movement-category-select"
-                          aria-label={`Categoria per ${m.label} del ${m.date}`}
-                          disabled={busy}
-                          value={m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : ''}
-                          onChange={e => {
-                            const nextCategoryId = e.target.value || undefined
-                            void updateLedgerDirect(
-                              current => assignMovementCategory(current, m.id, nextCategoryId),
-                              'Categoria del movimento aggiornata.',
-                            )
-                          }}
-                        >
-                          <option value="">Senza categoria</option>
-                          {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-                        </select>
-                      ) : m.categoryId && categoryMap.get(m.categoryId) ? <CategoryBadge category={categoryMap.get(m.categoryId)!} /> : null)}
-                    </span>
-                  </div>
-                  <div className="inline-actions">
                     <button
                       type="button"
                       className="quiet-button"
                       disabled={busy}
-                      onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
-                    >Modifica</button>
-                    {pair && m.transferGroup && <button
-                      type="button"
-                      className="quiet-button"
-                      disabled={busy}
-                      onClick={() => mutate('Trasferimento scollegato.', current => unlinkTransfer(current, m.transferGroup!))}
-                    >Scollega</button>}
-                    <button
-                      type="button"
-                      className="quiet-button danger-button"
-                      disabled={busy}
-                      onClick={() => mutate(
-                        pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
-                        current => deleteMovement(current, m.id),
-                        () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
-                      )}
-                    >Elimina</button>
+                      onClick={() => {
+                        setEditingMovementId(null)
+                        setEditNotes('')
+                      }}
+                    >Annulla</button>
                   </div>
-                </>}
+                </form> : (() => {
+                  const noteDisplay = splitNotesAndTags(m.notes)
+                  return <>
+                    <div className="ledger-row-main">
+                      <input
+                        type="checkbox"
+                        aria-label={`Seleziona ${m.label}`}
+                        checked={isSelected}
+                        onChange={() => toggleMovementSelection(m.id)}
+                      />
+                      <div className="ledger-row-content">
+                        <span className="ledger-row-text">
+                          {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
+                          {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
+                          {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
+                          {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
+                            <select
+                              className="movement-category-select"
+                              aria-label={`Categoria per ${m.label} del ${m.date}`}
+                              disabled={busy}
+                              value={m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : ''}
+                              onChange={e => {
+                                const nextCategoryId = e.target.value || undefined
+                                void updateLedgerDirect(
+                                  current => assignMovementCategory(current, m.id, nextCategoryId),
+                                  'Categoria del movimento aggiornata.',
+                                )
+                              }}
+                            >
+                              <option value="">Senza categoria</option>
+                              {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                            </select>
+                          ) : m.categoryId && categoryMap.get(m.categoryId) ? <CategoryBadge category={categoryMap.get(m.categoryId)!} /> : null)}
+                        </span>
+                        {(noteDisplay.text || noteDisplay.tags.length > 0) && (
+                          <div className="ledger-row-notes">
+                            {noteDisplay.text && <span className="ledger-note-text">{noteDisplay.text}</span>}
+                            {noteDisplay.tags.map(tag => {
+                              const active = effectiveSelectedTags.includes(tag)
+                              return (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  className={`ledger-tag-chip ledger-tag-chip-${getTagColorVariant(tag)}${active ? ' ledger-tag-chip-active' : ''}`}
+                                  aria-pressed={active}
+                                  onClick={() => toggleTagFilter(tag)}
+                                >
+                                  {tag}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="inline-actions">
+                      <button
+                        type="button"
+                        className="quiet-button"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingMovementId(m.id)
+                          setEditMovementKind(m.kind)
+                          setEditNotes(m.notes ?? '')
+                        }}
+                      >Modifica</button>
+                      {pair && m.transferGroup && <button
+                        type="button"
+                        className="quiet-button"
+                        disabled={busy}
+                        onClick={() => mutate('Trasferimento scollegato.', current => unlinkTransfer(current, m.transferGroup!))}
+                      >Scollega</button>}
+                      <button
+                        type="button"
+                        className="quiet-button danger-button"
+                        disabled={busy}
+                        onClick={() => mutate(
+                          pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
+                          current => deleteMovement(current, m.id),
+                          () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
+                        )}
+                      >Elimina</button>
+                    </div>
+                  </>
+                })()}
               </li>
             })}
           </ul>

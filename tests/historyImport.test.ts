@@ -377,3 +377,38 @@ test('prepareHistoryWithOptions skips format sample collection when explicit for
   assert.equal(auto.counts().dateReads, explicit.counts().dateReads + 2)
   assert.equal(auto.counts().amountReads, explicit.counts().amountReads + 2)
 })
+
+test('maps Description and Memo columns separately into label and notes, persists notes mapping, and skips duplicates on re-import', async () => {
+  const csv = [
+    'Date,Description,Memo,Amount,Currency',
+    '2026-12-01,Trenitalia,Biglietto trasferta #viaggio-roma #rimborso,-48.50,EUR',
+    '2026-12-02,Hotel Roma,Prenotazione hotel #viaggio-roma,-120.00,EUR',
+    '2026-12-03,Supermercato,,-32.10,EUR',
+  ].join('\n')
+
+  const first = await prepareHistoryWithOptions(csv, 'acc-memo', [])
+  assert.equal(first.errors.length, 0)
+  assert.equal(first.movements.length, 3)
+  assert.equal(first.movements[0].label, 'Trenitalia')
+  assert.equal(first.movements[0].notes, 'Biglietto trasferta #viaggio-roma #rimborso')
+  assert.equal(first.movements[1].label, 'Hotel Roma')
+  assert.equal(first.movements[1].notes, 'Prenotazione hotel #viaggio-roma')
+  assert.equal(first.movements[2].label, 'Supermercato')
+  assert.equal('notes' in first.movements[2], false)
+
+  // Re-importing the exact same CSV skips all 3 rows as duplicates (SHA-256 fingerprint preserved)
+  const second = await prepareHistoryWithOptions(csv, 'acc-memo', first.movements)
+  assert.equal(second.movements.length, 0)
+  assert.equal(second.duplicates, 3)
+
+  // SavedImportProfile persists and re-applies notes mapping across reordered headers
+  const headers = ['Date', 'Description', 'Memo', 'Amount', 'Currency']
+  const savedMapping = indicesToColumnMapping(headers, {
+    date: 0, label: 1, notes: 2, amount: 3, debit: -1, credit: -1,
+    currency: 4, fee: -1, state: -1, type: -1, externalId: -1,
+  })
+  assert.equal(savedMapping.notes, 'Memo')
+  const reordered = applySavedColumnMapping(['Currency', 'Memo', 'Amount', 'Date', 'Description'], savedMapping)
+  assert.equal(reordered.label, 4)
+  assert.equal(reordered.notes, 1)
+})

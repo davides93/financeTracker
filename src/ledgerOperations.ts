@@ -1,4 +1,5 @@
-import type { Account, Ledger, Movement, SharedExpense, Space } from './ledgerVault'
+import type { Account, Ledger, Movement, SharedExpense, Space } from './ledgerVault.ts'
+import { normalizeMovementNotes } from './transactionTags.ts'
 
 export const MAX_HISTORY = 30
 
@@ -163,6 +164,7 @@ export function addMovement(
     kind: Movement['kind']
     targetAccount?: string
     categoryId?: string
+    notes?: string
   },
   ids?: { primary?: string; paired?: string; transferGroup?: string },
 ): Ledger {
@@ -170,6 +172,7 @@ export function addMovement(
   if (!label || input.amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
   if (!validDate(input.date)) throw new Error('Inserisci una data valida.')
   if (!ledger.accounts.some(a => a.id === input.account)) throw new Error('Conto non valido.')
+  const notes = normalizeMovementNotes(input.notes)
   const primaryId = ids?.primary ?? crypto.randomUUID()
   if (input.kind === 'transfer') {
     const target = input.targetAccount ?? ''
@@ -185,6 +188,7 @@ export function addMovement(
       label,
       kind: 'transfer',
       cents: -input.amount,
+      ...(notes ? { notes } : {}),
       transferGroup,
     }
     const incoming: Movement = {
@@ -194,6 +198,7 @@ export function addMovement(
       label,
       kind: 'transfer',
       cents: input.amount,
+      ...(notes ? { notes } : {}),
       transferGroup,
     }
     return { ...ledger, movements: [...ledger.movements, outgoing, incoming] }
@@ -206,8 +211,16 @@ export function addMovement(
     kind: input.kind,
     cents: input.kind === 'income' ? input.amount : -input.amount,
     ...(input.categoryId ? { categoryId: input.categoryId } : {}),
+    ...(notes ? { notes } : {}),
   }
   return { ...ledger, movements: [...ledger.movements, movement] }
+}
+
+function withResolvedNotes(movement: Movement, inputNotes: string | undefined, normalizedNotes: string | undefined): Movement {
+  if (inputNotes === undefined) return movement
+  if (normalizedNotes) return { ...movement, notes: normalizedNotes }
+  const { notes: _removed, ...rest } = movement
+  return rest
 }
 
 export function updateMovement(
@@ -220,6 +233,7 @@ export function updateMovement(
     amount: number
     kind: Movement['kind']
     targetAccount?: string
+    notes?: string
   },
   ids?: { paired?: string; transferGroup?: string },
 ): Ledger {
@@ -229,6 +243,7 @@ export function updateMovement(
   if (!label || input.amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
   if (!validDate(input.date)) throw new Error('Inserisci una data valida.')
   if (!ledger.accounts.some(a => a.id === input.account)) throw new Error('Conto non valido.')
+  const normalizedNotes = normalizeMovementNotes(input.notes)
 
   const pair = findTransferPair(ledger.movements, existing)
   if (pair && existing.transferGroup) {
@@ -243,10 +258,10 @@ export function updateMovement(
       ...ledger,
       movements: ledger.movements.map(m => {
         if (m.id === outLegId) {
-          return { ...m, account: source, date: input.date, label, kind: 'transfer', cents: -input.amount }
+          return withResolvedNotes({ ...m, account: source, date: input.date, label, kind: 'transfer', cents: -input.amount }, input.notes, normalizedNotes)
         }
         if (m.id === inLegId) {
-          return { ...m, account: target, date: input.date, label, kind: 'transfer', cents: input.amount }
+          return withResolvedNotes({ ...m, account: target, date: input.date, label, kind: 'transfer', cents: input.amount }, input.notes, normalizedNotes)
         }
         return m
       }),
@@ -261,15 +276,20 @@ export function updateMovement(
       }
       const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
       const pairedId = ids?.paired ?? crypto.randomUUID()
-      const updatedOutgoing: Movement = {
-        ...existing,
-        account: input.account,
-        date: input.date,
-        label,
-        kind: 'transfer',
-        cents: -input.amount,
-        transferGroup,
-      }
+      const updatedOutgoing: Movement = withResolvedNotes(
+        {
+          ...existing,
+          account: input.account,
+          date: input.date,
+          label,
+          kind: 'transfer',
+          cents: -input.amount,
+          transferGroup,
+        },
+        input.notes,
+        normalizedNotes,
+      )
+      const effectivePairedNotes = input.notes !== undefined ? normalizedNotes : existing.notes
       const pairedIncoming: Movement = {
         id: pairedId,
         account: target,
@@ -277,6 +297,7 @@ export function updateMovement(
         label,
         kind: 'transfer',
         cents: input.amount,
+        ...(effectivePairedNotes ? { notes: effectivePairedNotes } : {}),
         transferGroup,
       }
       return {
@@ -289,7 +310,11 @@ export function updateMovement(
       ...ledger,
       movements: ledger.movements.map(m =>
         m.id === movementId
-          ? { ...m, account: input.account, date: input.date, label, kind: 'transfer', cents: existing.cents < 0 ? -input.amount : input.amount }
+          ? withResolvedNotes(
+            { ...m, account: input.account, date: input.date, label, kind: 'transfer', cents: existing.cents < 0 ? -input.amount : input.amount },
+            input.notes,
+            normalizedNotes,
+          )
           : m,
       ),
     }
@@ -299,7 +324,11 @@ export function updateMovement(
     ...ledger,
     movements: ledger.movements.map(m =>
       m.id === movementId
-        ? { ...m, account: input.account, date: input.date, label, kind: input.kind, cents: input.kind === 'income' ? input.amount : -input.amount }
+        ? withResolvedNotes(
+          { ...m, account: input.account, date: input.date, label, kind: input.kind, cents: input.kind === 'income' ? input.amount : -input.amount },
+          input.notes,
+          normalizedNotes,
+        )
         : m,
     ),
   }

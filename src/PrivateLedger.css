@@ -534,3 +534,124 @@
   font-weight: 600;
   color: var(--ink);
 }
+
+.tag-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+}
+.tag-filter-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #5a605d;
+  margin-right: 2px;
+}
+.tag-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid #d8d6ce;
+  background: #f5f4ef;
+  color: #36403a;
+  font: 500 12px/1.25 inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.tag-filter-chip:hover {
+  background: #eae8e0;
+  border-color: #bfc5be;
+}
+.tag-filter-chip-active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+.tag-filter-chip-active:hover {
+  background: #17553d;
+  border-color: #17553d;
+}
+
+.private-ledger .movement-notes-field {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+.private-ledger .inline-notes-field {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.ledger-row-content {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.ledger-row-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #55605a;
+}
+.ledger-note-text {
+  line-height: 1.35;
+}
+.ledger-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font: 500 11.5px/1.25 inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.ledger-tag-chip-emerald {
+  background: #e9f6ef;
+  border-color: #bfe4cf;
+  color: #16593f;
+}
+.ledger-tag-chip-emerald:hover { background: #d6efe1; }
+.ledger-tag-chip-amber {
+  background: #fdf4e3;
+  border-color: #f0d7a8;
+  color: #7c4a09;
+}
+.ledger-tag-chip-amber:hover { background: #faead0; }
+.ledger-tag-chip-indigo {
+  background: #eef0fd;
+  border-color: #cbd1f6;
+  color: #323c8c;
+}
+.ledger-tag-chip-indigo:hover { background: #dfe3fa; }
+.ledger-tag-chip-sky {
+  background: #eaf5fc;
+  border-color: #bdddf2;
+  color: #175375;
+}
+.ledger-tag-chip-sky:hover { background: #d7ecfa; }
+.ledger-tag-chip-plum {
+  background: #f5eefb;
+  border-color: #dec9f2;
+  color: #5e2c82;
+}
+.ledger-tag-chip-plum:hover { background: #ebdff7; }
+.ledger-tag-chip-active {
+  background: var(--green);
+  border-color: var(--green);
+  color: #ffffff;
+}
+.ledger-tag-chip-active:hover {
+  background: #17553d;
+  border-color: #17553d;
+}
+
+.csv-preview-notes {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #55605a;
+}

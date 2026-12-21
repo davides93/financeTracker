@@ -278,3 +278,70 @@ test('backward compatibility with legacy vaults lacking optional metadata fields
   assert.equal(formatCentsInput(1234), '12.34')
   assert.equal(formatCentsInput(1200), '12')
 })
+
+test('addMovement and updateMovement trim notes, enforce 500-char limit, omit empty notes, and support undo/redo', () => {
+  let ledger = addAccount(empty, { name: 'ING', provider: 'ING', opening: 1000_00 }, 'a1')
+  ledger = addAccount(ledger, { name: 'Revolut', provider: 'Revolut', opening: 0 }, 'a2')
+
+  // Empty/whitespace notes are omitted from stored object
+  const withoutNotes = addMovement(
+    ledger,
+    { account: 'a1', date: '2026-12-01', label: 'Caffè', amount: 2_50, kind: 'expense', notes: '   ' },
+    { primary: 'm-empty' },
+  )
+  assert.equal('notes' in withoutNotes.movements[0], false)
+
+  // Trimmed notes are stored and undo/redo restores snapshots cleanly
+  let history = emptyHistory()
+  const withNotes = addMovement(
+    withoutNotes,
+    { account: 'a1', date: '2026-12-02', label: 'Treno', amount: 48_50, kind: 'expense', notes: '  Biglietto treno #viaggio-roma #rimborso  ' },
+    { primary: 'm-notes' },
+  )
+  history = pushHistory(history, withoutNotes, 'Movimento registrato.')
+  assert.equal(withNotes.movements[1].notes, 'Biglietto treno #viaggio-roma #rimborso')
+
+  // Over 500-char notes are rejected
+  assert.throws(
+    () => addMovement(withNotes, { account: 'a1', date: '2026-12-02', label: 'Troppo lungo', amount: 10_00, kind: 'expense', notes: 'x'.repeat(501) }),
+    /500/,
+  )
+
+  // Updating notes edits the stored note; passing empty string removes the property
+  const editedNotes = updateMovement(withNotes, 'm-notes', {
+    account: 'a1',
+    date: '2026-12-02',
+    label: 'Treno AV',
+    amount: 48_50,
+    kind: 'expense',
+    notes: '  Aggiornata #lavoro  ',
+  })
+  assert.equal(editedNotes.movements[1].notes, 'Aggiornata #lavoro')
+
+  const clearedNotes = updateMovement(editedNotes, 'm-notes', {
+    account: 'a1',
+    date: '2026-12-02',
+    label: 'Treno AV',
+    amount: 48_50,
+    kind: 'expense',
+    notes: '   ',
+  })
+  assert.equal('notes' in clearedNotes.movements[1], false)
+
+  // Undo/redo restores movement with notes
+  const undone = popUndo(history, withNotes)
+  assert.ok(undone)
+  assert.equal(undone.target.ledger.movements.length, 1)
+  const redone = popRedo(undone.history, undone.target.ledger)
+  assert.ok(redone)
+  assert.equal(redone.target.ledger.movements[1].notes, 'Biglietto treno #viaggio-roma #rimborso')
+
+  // Linked transfer syncs notes across both legs
+  const withTransfer = addMovement(
+    ledger,
+    { account: 'a1', date: '2026-12-03', label: 'Giroconto', amount: 100_00, kind: 'transfer', targetAccount: 'a2', notes: 'Fondo #viaggio-roma' },
+    { primary: 't1', paired: 't2', transferGroup: 'tg-notes' },
+  )
+  assert.equal(withTransfer.movements[0].notes, 'Fondo #viaggio-roma')
+  assert.equal(withTransfer.movements[1].notes, 'Fondo #viaggio-roma')
+})

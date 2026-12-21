@@ -9,6 +9,7 @@ import {
 } from './categoriesBudgets.ts'
 import type { DueScheduleItem } from './recurringSchedules.ts'
 import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
+import { extractTags, normalizeTag } from './transactionTags.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -33,6 +34,7 @@ export type MovementFilters = {
   accountNames?: ReadonlyMap<string, string>
   categoryId?: string
   validCategoryIds?: ReadonlySet<string>
+  tags?: readonly string[]
 }
 
 export function derivePeriodMovements(
@@ -47,6 +49,9 @@ export function derivePeriodMovements(
   const accountNames = filters?.accountNames
   const categoryId = filters?.categoryId ?? ''
   const validCategoryIds = filters?.validCategoryIds
+  const normalizedTags = filters?.tags && filters.tags.length > 0
+    ? filters.tags.map(normalizeTag).filter((t): t is string => t !== null)
+    : []
   const period: Movement[] = []
   let periodExpenses = 0
   for (const movement of movements) {
@@ -64,12 +69,18 @@ export function derivePeriodMovements(
         continue
       }
     }
+    if (normalizedTags.length > 0) {
+      if (!movement.notes) continue
+      const movementTags = extractTags(movement.notes)
+      if (!normalizedTags.every(tag => movementTags.includes(tag))) continue
+    }
     if (normalizedQuery) {
       const resolvedAccount = accountNames?.get(movement.account) ?? 'Conto'
       if (
         !movement.label.toLowerCase().includes(normalizedQuery)
         && !movement.date.toLowerCase().includes(normalizedQuery)
         && !resolvedAccount.toLowerCase().includes(normalizedQuery)
+        && !(movement.notes?.toLowerCase().includes(normalizedQuery) ?? false)
       ) {
         continue
       }
@@ -186,6 +197,7 @@ export function buildPrivateLedgerCopilotContext({
         }),
         movimentiRecenti: sortedPeriod.slice(0, 12).map(m => {
           const categoryName = m.categoryId ? categoryMap?.get(m.categoryId)?.name : undefined
+          const tags = extractTags(m.notes)
           return {
             data: m.date,
             descrizione: m.label,
@@ -193,6 +205,8 @@ export function buildPrivateLedgerCopilotContext({
             importo: money(m.cents),
             tipo: m.kind,
             ...(categoryName ? { categoria: categoryName } : {}),
+            ...(m.notes ? { note: m.notes } : {}),
+            ...(tags.length > 0 ? { tag: tags } : {}),
           }
         }),
         ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),

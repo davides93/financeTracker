@@ -11,6 +11,7 @@ import type {
   SavedImportProfile,
 } from './ledgerVault'
 import { matchPayeeRule } from './categoriesBudgets.ts'
+import { MAX_MOVEMENT_NOTES_LENGTH } from './transactionTags.ts'
 
 export type RawCsvRow = {
   lineNumber: number
@@ -28,6 +29,7 @@ export type CsvColumnIndices = {
   state: number
   type: number
   externalId: number
+  notes: number
 }
 
 export type CsvRowError = {
@@ -76,7 +78,7 @@ const HEADER_SYNONYMS: Record<keyof CsvColumnMapping, string[]> = {
   ],
   label: [
     'descrizione', 'description', 'causale', 'dettagli', 'details', 'merchant',
-    'beneficiario', 'descrizione operazione', 'memo', 'payee', 'narrative', 'motivo',
+    'beneficiario', 'descrizione operazione', 'payee', 'narrative', 'motivo',
   ],
   amount: [
     'importo', 'amount', 'importo eur', 'importo (eur)', 'valore', 'totale', 'amount (eur)',
@@ -92,6 +94,7 @@ const HEADER_SYNONYMS: Record<keyof CsvColumnMapping, string[]> = {
   state: ['state', 'stato', 'status'],
   type: ['type', 'tipo', 'tipologia', 'categoria'],
   externalId: ['id', 'transaction id', 'id transazione', 'riferimento', 'reference', 'cro', 'trn'],
+  notes: ['memo', 'note', 'notes', 'commento', 'annotazioni'],
 }
 
 export function stripBom(text: string): string {
@@ -273,21 +276,42 @@ export function guessColumnIndices(headers: string[]): CsvColumnIndices {
     return -1
   }
 
+  const date = findMatch('date')
+  let label = findMatch('label')
+  const amount = findMatch('amount')
+  const debit = findMatch('debit')
+  const credit = findMatch('credit')
+  const currency = findMatch('currency')
+  const fee = findMatch('fee')
+  const state = findMatch('state')
+  const type = findMatch('type')
+  const externalId = findMatch('externalId')
+  let notes = findMatch('notes')
+
+  if (label < 0 && notes >= 0) {
+    label = notes
+    notes = -1
+  }
+
   return {
-    date: findMatch('date'),
-    label: findMatch('label'),
-    amount: findMatch('amount'),
-    debit: findMatch('debit'),
-    credit: findMatch('credit'),
-    currency: findMatch('currency'),
-    fee: findMatch('fee'),
-    state: findMatch('state'),
-    type: findMatch('type'),
-    externalId: findMatch('externalId'),
+    date,
+    label,
+    amount,
+    debit,
+    credit,
+    currency,
+    fee,
+    state,
+    type,
+    externalId,
+    notes,
   }
 }
 
-export function indicesToColumnMapping(headers: string[], indices: CsvColumnIndices): CsvColumnMapping {
+export function indicesToColumnMapping(
+  headers: string[],
+  indices: Omit<CsvColumnIndices, 'notes'> & { notes?: number },
+): CsvColumnMapping {
   const nameAt = (idx: number) => (idx >= 0 && idx < headers.length ? headers[idx] : undefined)
   return {
     date: nameAt(indices.date) ?? '',
@@ -300,6 +324,7 @@ export function indicesToColumnMapping(headers: string[], indices: CsvColumnIndi
     state: nameAt(indices.state),
     type: nameAt(indices.type),
     externalId: nameAt(indices.externalId),
+    notes: nameAt(indices.notes ?? -1),
   }
 }
 
@@ -326,6 +351,7 @@ export function applySavedColumnMapping(headers: string[], saved: CsvColumnMappi
     state: resolve(saved.state, guessed.state),
     type: resolve(saved.type, guessed.type),
     externalId: resolve(saved.externalId, guessed.externalId),
+    notes: resolve(saved.notes, guessed.notes),
   }
 }
 
@@ -526,6 +552,7 @@ export async function prepareHistoryWithOptions(
     state: options.columns?.state ?? guessed.state,
     type: options.columns?.type ?? guessed.type,
     externalId: options.columns?.externalId ?? guessed.externalId,
+    notes: options.columns?.notes ?? guessed.notes,
   }
 
   const hasAmount = cols.amount >= 0
@@ -754,6 +781,8 @@ export async function prepareHistoryWithOptions(
       }
       categoryId = match.id
     }
+    const rawNotes = cols.notes >= 0 ? (cells[cols.notes] ?? '').trim() : ''
+    const notes = rawNotes ? rawNotes.slice(0, MAX_MOVEMENT_NOTES_LENGTH).trim() : undefined
     const movement: Movement = {
       id,
       account,
@@ -762,6 +791,7 @@ export async function prepareHistoryWithOptions(
       cents,
       kind: cents < 0 ? 'expense' : 'income',
       ...(categoryId ? { categoryId } : {}),
+      ...(notes ? { notes } : {}),
     }
     movements.push(movement)
   }
