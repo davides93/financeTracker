@@ -1,4 +1,5 @@
-import type { Ledger, Space } from './ledgerVault'
+import { accountCurrency, DEFAULT_CURRENCY, normalizeCurrency } from './formatters.ts'
+import type { FxRateToEur, Ledger, Space } from './ledgerVault'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -18,6 +19,13 @@ export type NetWorthAllocation = {
   sharedPct: number
 }
 
+export type UnpricedAccountSummary = {
+  accountId: string
+  accountName: string
+  currency: string
+  balanceCents: number
+}
+
 export type NetWorthSummary = {
   bankCashCents: number
   investmentsCents: number
@@ -29,6 +37,29 @@ export type NetWorthSummary = {
   investmentAccounts: InvestmentAccountSummary[]
   latestInvestmentAsOf: string | null
   allocation: NetWorthAllocation
+  unpricedCurrencies: string[]
+  unpricedAccounts: UnpricedAccountSummary[]
+  convertedAccountCount: number
+}
+
+export function convertCentsToEur(
+  cents: number,
+  currency: string,
+  fxRatesToEur?: Record<string, FxRateToEur>,
+): { eurCents: number; rate: number; updatedAt: string } | null {
+  const code = normalizeCurrency(currency)
+  if (code === DEFAULT_CURRENCY) {
+    return { eurCents: cents, rate: 1, updatedAt: '' }
+  }
+  const entry = fxRatesToEur?.[code]
+  if (!entry || typeof entry.rate !== 'number' || !Number.isFinite(entry.rate) || entry.rate <= 0) {
+    return null
+  }
+  return {
+    eurCents: Math.round(cents * entry.rate),
+    rate: entry.rate,
+    updatedAt: entry.updatedAt,
+  }
 }
 
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {
@@ -61,10 +92,34 @@ export function computeNetWorth(
     movementsByAccount = totals
   }
 
-  const bankCashCents = ledger.accounts.reduce(
-    (sum, account) => sum + account.opening + (movementsByAccount.get(account.id) ?? 0),
-    0,
-  )
+  let bankCashCents = 0
+  let convertedAccountCount = 0
+  const unpricedAccounts: UnpricedAccountSummary[] = []
+  const unpricedCurrencySet = new Set<string>()
+
+  for (const account of ledger.accounts) {
+    const rawBalanceCents = account.opening + (movementsByAccount.get(account.id) ?? 0)
+    const currency = accountCurrency(account)
+    if (currency === DEFAULT_CURRENCY) {
+      bankCashCents += rawBalanceCents
+      continue
+    }
+    const converted = convertCentsToEur(rawBalanceCents, currency, ledger.fxRatesToEur)
+    if (converted) {
+      bankCashCents += converted.eurCents
+      convertedAccountCount++
+    } else {
+      unpricedCurrencySet.add(currency)
+      unpricedAccounts.push({
+        accountId: account.id,
+        accountName: account.name,
+        currency,
+        balanceCents: rawBalanceCents,
+      })
+    }
+  }
+
+  const unpricedCurrencies = [...unpricedCurrencySet].sort()
 
   const investmentAccounts: InvestmentAccountSummary[] = Object.entries(ledger.portfolio?.config.accounts ?? {}).map(
     ([key, account]) => ({
@@ -110,5 +165,8 @@ export function computeNetWorth(
     investmentAccounts,
     latestInvestmentAsOf,
     allocation,
+    unpricedCurrencies,
+    unpricedAccounts,
+    convertedAccountCount,
   }
 }

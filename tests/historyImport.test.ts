@@ -377,3 +377,47 @@ test('prepareHistoryWithOptions skips format sample collection when explicit for
   assert.equal(auto.counts().dateReads, explicit.counts().dateReads + 2)
   assert.equal(auto.counts().amountReads, explicit.counts().amountReads + 2)
 })
+
+test('imports USD CSV into a USD account without non_eur errors and flags GBP rows with expected currency message', async () => {
+  const usdCsv = [
+    'Date,Description,Amount,Currency',
+    '2026-04-01,Client Invoice,1250.00,USD',
+    '2026-04-02,Cloud Hosting,-$49.99,USD',
+  ].join('\n')
+
+  const usdResult = await prepareHistoryWithOptions(usdCsv, 'acc-usd', [], {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+    expectedCurrency: 'USD',
+  })
+
+  assert.equal(usdResult.errors.length, 0)
+  assert.equal(usdResult.nonEurCount, 0)
+  assert.equal(usdResult.movements.length, 2)
+  assert.equal(usdResult.movements[0].cents, 125_000)
+  assert.equal(usdResult.movements[1].cents, -4_999)
+  assert.equal(usdResult.netCents, 120_001)
+
+  const gbpCsv = [
+    'Date,Description,Amount,Currency',
+    '2026-04-03,London Tube,-6.50,GBP',
+    '2026-04-04,US Coffee,-4.25,USD',
+  ].join('\n')
+
+  const mismatchResult = await prepareHistoryWithOptions(gbpCsv, 'acc-usd', [], {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+    expectedCurrency: 'USD',
+  })
+
+  assert.equal(mismatchResult.movements.length, 1)
+  assert.equal(mismatchResult.errors.length, 1)
+  assert.equal(mismatchResult.nonEurCount, 1)
+  assert.equal(mismatchResult.errors[0].kind, 'non_eur')
+  assert.match(mismatchResult.errors[0].reason, /GBP/)
+  assert.match(mismatchResult.errors[0].reason, /USD/)
+})

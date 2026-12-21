@@ -534,3 +534,107 @@
   font-weight: 600;
   color: var(--ink);
 }
+
+.account-eur-equivalent {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.account-fx-missing {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #85580a;
+}
+
+.fx-rates-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 16px 20px;
+}
+
+.fx-rates-panel h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.fx-rates-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 0;
+}
+
+.fx-rate-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fx-rate-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.fx-rate-input {
+  width: 96px;
+  font: inherit;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 9px;
+  border: 1px solid #cbd4d9;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #192329;
+}
+
+.fx-rate-updated {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.fx-rate-error {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #9c3426;
+}
+
+.net-worth-fx-warning {
+  margin-top: 16px;
+  padding: 10px 13px;
+  border-radius: 9px;
+  border: 1px solid #e7cfa0;
+  background: #fdf7ea;
+  color: #6b4608;
+  font-size: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.net-worth-fx-warning p {
+  margin: 0;
+}
+
+.csv-account-field {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+}

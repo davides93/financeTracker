@@ -11,6 +11,7 @@ import type {
   SavedImportProfile,
 } from './ledgerVault'
 import { matchPayeeRule } from './categoriesBudgets.ts'
+import { normalizeCurrency } from './formatters.ts'
 
 export type RawCsvRow = {
   lineNumber: number
@@ -44,7 +45,8 @@ export type CsvImportOptions = {
   headerRow?: number
   dateFormat?: CsvDateFormat
   numberFormat?: CsvNumberFormat
-  defaultCurrency?: 'EUR' | ''
+  expectedCurrency?: string
+  defaultCurrency?: string
   columns?: Partial<CsvColumnIndices>
   rawRows?: RawCsvRow[]
   payeeRules?: PayeeRule[]
@@ -417,7 +419,7 @@ export function detectNumberFormat(sampleValues: string[]): CsvNumberFormat {
   let usScore = 0
 
   for (const raw of sampleValues.slice(0, 40)) {
-    const cleaned = raw.replace(/[€\s]/g, '')
+    const cleaned = raw.replace(/[€$£¥\s]/g, '')
     if (!cleaned) continue
     if (/^[+-]?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(cleaned)) euScore += 4
     else if (/^[+-]?\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(cleaned)) usScore += 4
@@ -470,7 +472,7 @@ export function parseFormattedDate(raw: string, format: CsvDateFormat): string |
 }
 
 export function parseFormattedMoney(raw: string, format: CsvNumberFormat): number {
-  const cleaned = raw.replace(/[€\s]/g, '')
+  const cleaned = raw.replace(/[€$£¥\s]/g, '')
   if (!cleaned) return NaN
 
   let normalized: string
@@ -530,13 +532,17 @@ export async function prepareHistoryWithOptions(
 
   const hasAmount = cols.amount >= 0
   const hasDebitOrCredit = cols.debit >= 0 || cols.credit >= 0
-  const defaultCurrency = options.defaultCurrency ?? 'EUR'
+  const targetCurrency = normalizeCurrency(options.expectedCurrency)
+  const defaultCurrency =
+    options.defaultCurrency !== undefined
+      ? options.defaultCurrency.trim().toUpperCase()
+      : targetCurrency
 
   if (cols.date < 0 || cols.label < 0 || (!hasAmount && !hasDebitOrCredit)) {
     throw new Error('Mappa almeno le colonne Data, Descrizione e Importo (oppure Addebito/Accredito).')
   }
-  if (cols.currency < 0 && defaultCurrency !== 'EUR') {
-    throw new Error('Mappa la colonna Valuta oppure attiva EUR come valuta predefinita.')
+  if (cols.currency < 0 && defaultCurrency !== targetCurrency) {
+    throw new Error(`Mappa la colonna Valuta oppure attiva ${targetCurrency} come valuta predefinita.`)
   }
 
   const dateFormat =
@@ -605,11 +611,11 @@ export async function prepareHistoryWithOptions(
         )
         continue
       }
-      if (effectiveCurrency !== 'EUR') {
+      if (effectiveCurrency !== targetCurrency) {
         addError(
           lineNumber,
           headerLabel(header, cols.currency, 'Valuta'),
-          `Valuta "${effectiveCurrency}" non supportata (solo EUR).`,
+          `Valuta "${effectiveCurrency}" non corrisponde al conto (attesa ${targetCurrency}).`,
           'non_eur',
           cells[cols.currency],
         )
