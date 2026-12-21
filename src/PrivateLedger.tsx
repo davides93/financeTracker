@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react'
+import type { SubmitEvent } from 'react'
 import { useMemo, useState } from 'react'
 import {
   assignMovementCategory,
@@ -471,7 +471,7 @@ export function PrivateLedger({
   }
 
   function submitInline(
-    event: FormEvent<HTMLFormElement>,
+    event: SubmitEvent<HTMLFormElement>,
     label: string,
     update: (data: FormData, current: Ledger) => Ledger,
     onSuccess?: () => void,
