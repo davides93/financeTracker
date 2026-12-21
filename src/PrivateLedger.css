@@ -161,7 +161,10 @@
 
 .card-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.inline-edit-form { width: 100%; margin: 4px 0; padding: 10px; border-radius: 8px; background: #f5f7f4; border: 1px solid var(--line); align-items: end; }
+.inline-edit-form { width: 100%; margin: 4px 0; padding: 14px; border-radius: 10px; background: #f5f7f4; border: 1px solid var(--line); align-items: start; }
+.inline-edit-form .operational-alert { flex: 1 0 100%; width: 100%; }
+.inline-edit-form .inline-edit-note { flex: 1 0 100%; margin: 0; font-size: 12.5px; color: #4a504d; line-height: 1.4; }
+.inline-edit-form .inline-actions .connect + .quiet-button { margin-top: 0; }
 .danger-button { color: #9c3428; border-color: #e2b8b2; }
 .danger-button:hover:not(:disabled) { background: #fbecea; }
 .quiet-button:disabled { opacity: 0.45; cursor: not-allowed; }

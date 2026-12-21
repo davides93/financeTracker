@@ -232,6 +232,27 @@ export function updateMovement(
 
   const pair = findTransferPair(ledger.movements, existing)
   if (pair && existing.transferGroup) {
+    if (input.kind !== 'transfer') {
+      return {
+        ...ledger,
+        movements: ledger.movements.map(m => {
+          if (m.id === movementId) {
+            return {
+              ...stripTransferGroup(m),
+              account: input.account,
+              date: input.date,
+              label,
+              kind: input.kind,
+              cents: input.kind === 'income' ? input.amount : -input.amount,
+            }
+          }
+          if (m.transferGroup === existing.transferGroup) {
+            return stripTransferGroup(m)
+          }
+          return m
+        }),
+      }
+    }
     const target = input.targetAccount ?? (existing.cents < 0 ? pair.account : existing.account)
     const source = input.account
     if (!target || target === source || !ledger.accounts.some(a => a.id === target)) {
@@ -254,7 +275,7 @@ export function updateMovement(
   }
 
   if (input.kind === 'transfer') {
-    const target = input.targetAccount ?? ''
+    const target = (input.targetAccount ?? '').trim()
     if (target) {
       if (target === input.account || !ledger.accounts.some(a => a.id === target)) {
         throw new Error('Scegli un conto di destinazione diverso.')
@@ -283,6 +304,9 @@ export function updateMovement(
         ...ledger,
         movements: [...ledger.movements.map(m => (m.id === movementId ? updatedOutgoing : m)), pairedIncoming],
       }
+    }
+    if (existing.kind !== 'transfer') {
+      throw new Error('Scegli un conto di destinazione diverso.')
     }
     // Legacy unlinked transfer edited without specifying a destination preserves its original sign
     return {

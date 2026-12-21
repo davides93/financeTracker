@@ -74,13 +74,13 @@
   padding: 4px 10px 4px 4px;
 }
 
-.form-field-invalid input,
-.form-field-invalid select {
+.form-field.form-field-invalid input,
+.form-field.form-field-invalid select {
   border: 1.5px solid #b91c1c;
 }
 
-.form-field-invalid input:focus,
-.form-field-invalid select:focus {
+.form-field.form-field-invalid input:focus,
+.form-field.form-field-invalid select:focus {
   outline: 2px solid #b91c1c;
   outline-offset: 1px;
 }

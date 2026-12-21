@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Ledger } from '../src/ledgerVault.ts'
+import { derivePeriodMovements } from '../src/privateLedgerDerivations.ts'
 import {
   MAX_HISTORY,
   accountBalance,
@@ -277,4 +278,180 @@ test('backward compatibility with legacy vaults lacking optional metadata fields
   assert.equal(parseCents('12,34'), 1234)
   assert.equal(formatCentsInput(1234), '12.34')
   assert.equal(formatCentsInput(1200), '12')
+})
+
+test('updateMovement rejects converting non-transfer movements to transfer without a valid destination', () => {
+  let ledger = addAccount(empty, { name: 'ING', provider: 'ING', opening: 500_00 }, 'a1')
+  ledger = addAccount(ledger, { name: 'Revolut', provider: 'Revolut', opening: 100_00 }, 'a2')
+  ledger = addMovement(ledger, { account: 'a1', date: '2026-12-15', label: 'Spesa supermercato', amount: 125_00, kind: 'expense' }, { primary: 'exp-1' })
+  ledger = addMovement(ledger, { account: 'a1', date: '2026-12-16', label: 'Rimborso', amount: 50_00, kind: 'income' }, { primary: 'inc-1' })
+
+  const baselineExpenses = derivePeriodMovements(ledger.movements, '', '').periodExpenses
+  assert.equal(baselineExpenses, 125_00)
+
+  // Expense -> transfer with empty, whitespace, same-account, or unknown destination
+  for (const badTarget of [undefined, '', '   ', 'a1', 'missing-account']) {
+    assert.throws(
+      () => updateMovement(ledger, 'exp-1', {
+        account: 'a1',
+        date: '2026-12-15',
+        label: 'Spesa supermercato',
+        amount: 125_00,
+        kind: 'transfer',
+        targetAccount: badTarget,
+      }),
+      { message: 'Scegli un conto di destinazione diverso.' },
+    )
+  }
+
+  // Income -> transfer without destination is also rejected
+  assert.throws(
+    () => updateMovement(ledger, 'inc-1', {
+      account: 'a1',
+      date: '2026-12-16',
+      label: 'Rimborso',
+      amount: 50_00,
+      kind: 'transfer',
+    }),
+    { message: 'Scegli un conto di destinazione diverso.' },
+  )
+
+  // Period expenses remain untouched
+  assert.equal(derivePeriodMovements(ledger.movements, '', '').periodExpenses, 125_00)
+
+  // Providing a valid different destination creates a linked transfer pair
+  const converted = updateMovement(
+    ledger,
+    'exp-1',
+    {
+      account: 'a1',
+      date: '2026-12-15',
+      label: 'Giroconto',
+      amount: 125_00,
+      kind: 'transfer',
+      targetAccount: 'a2',
+    },
+    { paired: 'exp-1-in', transferGroup: 'tg-conv' },
+  )
+  assert.equal(converted.movements.length, 3)
+  const outLeg = converted.movements.find(m => m.id === 'exp-1')
+  const inLeg = converted.movements.find(m => m.id === 'exp-1-in')
+  assert.equal(outLeg?.kind, 'transfer')
+  assert.equal(outLeg?.transferGroup, 'tg-conv')
+  assert.equal(outLeg?.cents, -125_00)
+  assert.equal(inLeg?.kind, 'transfer')
+  assert.equal(inLeg?.transferGroup, 'tg-conv')
+  assert.equal(inLeg?.account, 'a2')
+  assert.equal(inLeg?.cents, 125_00)
+})
+
+test('updateMovement preserves legacy unlinked transfer edits for both signs and validates non-empty targets', () => {
+  const legacy: Ledger = {
+    accounts: [
+      { id: 'a1', name: 'Conto A', provider: 'ING', opening: 1000_00 },
+      { id: 'a2', name: 'Conto B', provider: 'Revolut', opening: 200_00 },
+    ],
+    movements: [
+      { id: 'leg-out', account: 'a1', date: '2026-01-10', label: 'Legacy out', cents: -50_00, kind: 'transfer' },
+      { id: 'leg-in', account: 'a1', date: '2026-01-11', label: 'Legacy in', cents: 80_00, kind: 'transfer' },
+    ],
+    spaces: [],
+  }
+
+  const editedOut = updateMovement(legacy, 'leg-out', {
+    account: 'a1',
+    date: '2026-01-12',
+    label: 'Legacy out updated',
+    amount: 65_00,
+    kind: 'transfer',
+    targetAccount: '',
+  })
+  assert.equal(editedOut.movements.find(m => m.id === 'leg-out')?.cents, -65_00)
+  assert.equal(editedOut.movements.find(m => m.id === 'leg-out')?.transferGroup, undefined)
+
+  const editedIn = updateMovement(legacy, 'leg-in', {
+    account: 'a1',
+    date: '2026-01-13',
+    label: 'Legacy in updated',
+    amount: 95_00,
+    kind: 'transfer',
+  })
+  assert.equal(editedIn.movements.find(m => m.id === 'leg-in')?.cents, 95_00)
+  assert.equal(editedIn.movements.find(m => m.id === 'leg-in')?.transferGroup, undefined)
+
+  // Invalid non-empty target is still rejected
+  assert.throws(
+    () => updateMovement(legacy, 'leg-out', {
+      account: 'a1',
+      date: '2026-01-12',
+      label: 'Legacy out',
+      amount: 65_00,
+      kind: 'transfer',
+      targetAccount: 'a1',
+    }),
+    { message: 'Scegli un conto di destinazione diverso.' },
+  )
+})
+
+test('updateMovement converts a linked transfer directly to expense or income atomically', () => {
+  let ledger = addAccount(empty, { name: 'ING', provider: 'ING', opening: 500_00 }, 'a1')
+  ledger = addAccount(ledger, { name: 'Revolut', provider: 'Revolut', opening: 100_00 }, 'a2')
+  ledger = addMovement(
+    ledger,
+    { account: 'a1', date: '2026-12-10', label: 'Giroconto', amount: 120_00, kind: 'transfer', targetAccount: 'a2' },
+    { primary: 't-out', paired: 't-in', transferGroup: 'tg-1' },
+  )
+
+  // Convert outgoing leg directly to expense
+  let history = emptyHistory()
+  const asExpense = updateMovement(ledger, 't-out', {
+    account: 'a1',
+    date: '2026-12-11',
+    label: 'Spesa riclassificata',
+    amount: 90_00,
+    kind: 'expense',
+  })
+  history = pushHistory(history, ledger, 'Trasferimento scollegato e movimento aggiornato.')
+
+  const editedOut = asExpense.movements.find(m => m.id === 't-out')
+  const counterpartIn = asExpense.movements.find(m => m.id === 't-in')
+  assert.equal(editedOut?.kind, 'expense')
+  assert.equal(editedOut?.cents, -90_00)
+  assert.equal(editedOut?.label, 'Spesa riclassificata')
+  assert.equal(editedOut?.date, '2026-12-11')
+  assert.equal(editedOut?.transferGroup, undefined)
+
+  assert.equal(counterpartIn?.kind, 'income')
+  assert.equal(counterpartIn?.cents, 120_00)
+  assert.equal(counterpartIn?.account, 'a2')
+  assert.equal(counterpartIn?.label, 'Giroconto')
+  assert.equal(counterpartIn?.transferGroup, undefined)
+  assert.equal(derivePeriodMovements(asExpense.movements, '', '').periodExpenses, 90_00)
+
+  // Single-step undo restores linked transfer pair atomically
+  const undone = popUndo(history, asExpense)
+  assert.ok(undone)
+  assert.equal(undone.target.ledger.movements.find(m => m.id === 't-out')?.transferGroup, 'tg-1')
+  assert.equal(undone.target.ledger.movements.find(m => m.id === 't-in')?.transferGroup, 'tg-1')
+  assert.equal(derivePeriodMovements(undone.target.ledger.movements, '', '').periodExpenses, 0)
+
+  // Convert incoming leg directly to income
+  const asIncome = updateMovement(ledger, 't-in', {
+    account: 'a2',
+    date: '2026-12-12',
+    label: 'Bonifico ricevuto',
+    amount: 150_00,
+    kind: 'income',
+  })
+  const editedIn = asIncome.movements.find(m => m.id === 't-in')
+  const counterpartOut = asIncome.movements.find(m => m.id === 't-out')
+  assert.equal(editedIn?.kind, 'income')
+  assert.equal(editedIn?.cents, 150_00)
+  assert.equal(editedIn?.account, 'a2')
+  assert.equal(editedIn?.transferGroup, undefined)
+
+  assert.equal(counterpartOut?.kind, 'expense')
+  assert.equal(counterpartOut?.cents, -120_00)
+  assert.equal(counterpartOut?.account, 'a1')
+  assert.equal(counterpartOut?.transferGroup, undefined)
 })
