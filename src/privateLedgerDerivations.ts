@@ -18,7 +18,9 @@ export function buildAccountNames(accounts: readonly Account[] = []): Map<string
   return names
 }
 
-export function buildAccountMovementTotals(movements: readonly Movement[] = []): Map<string, number> {
+export function buildAccountMovementTotals(
+  movements: readonly Movement[] = [],
+): Map<string, number> {
   const totals = new Map<string, number>()
   for (const movement of movements) {
     totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
@@ -67,9 +69,9 @@ export function derivePeriodMovements(
     if (normalizedQuery) {
       const resolvedAccount = accountNames?.get(movement.account) ?? 'Conto'
       if (
-        !movement.label.toLowerCase().includes(normalizedQuery)
-        && !movement.date.toLowerCase().includes(normalizedQuery)
-        && !resolvedAccount.toLowerCase().includes(normalizedQuery)
+        !movement.label.toLowerCase().includes(normalizedQuery) &&
+        !movement.date.toLowerCase().includes(normalizedQuery) &&
+        !resolvedAccount.toLowerCase().includes(normalizedQuery)
       ) {
         continue
       }
@@ -115,7 +117,7 @@ export function buildPrivateLedgerCopilotContext({
   const hasCategoriesOrBudgets = categories.length > 0 || budgets.length > 0
   const categoryMap = hasCategoriesOrBudgets ? buildCategoryMap(categories) : undefined
   const activeMonth = hasCategoriesOrBudgets
-    ? (budgetMonth || getDefaultBudgetMonth(ledger.movements, from, through))
+    ? budgetMonth || getDefaultBudgetMonth(ledger.movements, from, through)
     : ''
   const monthlyBreakdown = hasCategoriesOrBudgets
     ? computeMonthlyCategoryBreakdown(ledger, activeMonth)
@@ -123,79 +125,97 @@ export function buildPrivateLedgerCopilotContext({
   const periodCategorySpending = hasCategoriesOrBudgets
     ? computePeriodCategorySpending(sortedPeriod, categories)
     : undefined
-  const spaceNames = new Map(ledger.spaces.map(s => [s.id, s.name]))
-  const formattedDueSchedules = dueSchedules && dueSchedules.length > 0
-    ? dueSchedules.slice(0, 12).map(({ schedule, status }) => ({
-        descrizione: schedule.label,
-        scadenza: schedule.nextDueDate,
-        stato: status === 'overdue' ? 'scaduta' : status === 'today' ? 'oggi' : 'in arrivo',
-        frequenza: formatFrequencyLabel(schedule.frequency),
-        importo: money(scheduleSignedCents(schedule)),
-        ambito: schedule.scope === 'personal'
-          ? accountName(schedule.account)
-          : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
-      }))
-    : undefined
+  const spaceNames = new Map(ledger.spaces.map((s) => [s.id, s.name]))
+  const formattedDueSchedules =
+    dueSchedules && dueSchedules.length > 0
+      ? dueSchedules.slice(0, 12).map(({ schedule, status }) => ({
+          descrizione: schedule.label,
+          scadenza: schedule.nextDueDate,
+          stato: status === 'overdue' ? 'scaduta' : status === 'today' ? 'oggi' : 'in arrivo',
+          frequenza: formatFrequencyLabel(schedule.frequency),
+          importo: money(scheduleSignedCents(schedule)),
+          ambito:
+            schedule.scope === 'personal'
+              ? accountName(schedule.account)
+              : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
+        }))
+      : undefined
 
-  return JSON.stringify(page === 'Condivisi'
-    ? {
-      spazi: ledger.spaces,
-      ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
-    }
-    : {
-      ...(page === 'Panoramica' && netWorth && {
-        patrimonioNetto: {
-          totale: money(netWorth.totalNetWorthCents),
-          liquiditaConti: money(netWorth.bankCashCents),
-          investimenti: money(netWorth.investmentsCents),
-          spaziCondivisi: netWorth.sharedNetCents > 0 ? `+${money(netWorth.sharedNetCents)}` : money(netWorth.sharedNetCents),
-          contiInvestimento: netWorth.investmentAccounts.map(a => ({
-            nome: a.label,
-            valore: money(a.cents),
-            al: a.asOf,
+  return JSON.stringify(
+    page === 'Condivisi'
+      ? {
+          spazi: ledger.spaces,
+          ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
+        }
+      : {
+          ...(page === 'Panoramica' &&
+            netWorth && {
+              patrimonioNetto: {
+                totale: money(netWorth.totalNetWorthCents),
+                liquiditaConti: money(netWorth.bankCashCents),
+                investimenti: money(netWorth.investmentsCents),
+                spaziCondivisi:
+                  netWorth.sharedNetCents > 0
+                    ? `+${money(netWorth.sharedNetCents)}`
+                    : money(netWorth.sharedNetCents),
+                contiInvestimento: netWorth.investmentAccounts.map((a) => ({
+                  nome: a.label,
+                  valore: money(a.cents),
+                  al: a.asOf,
+                })),
+                numeroSpaziCondivisi: netWorth.sharedSpaceCount,
+              },
+            }),
+          conti: ledger.accounts.map((a) => ({
+            nome: a.name,
+            saldo: money(balance(a.id, a.opening)),
           })),
-          numeroSpaziCondivisi: netWorth.sharedSpaceCount,
+          ...(page !== 'Conti' && {
+            periodo: {
+              dal: from || null,
+              al: through || null,
+              numeroMovimenti: periodCount,
+              uscite: money(periodExpenses),
+            },
+            ...(hasCategoriesOrBudgets &&
+              periodCategorySpending && {
+                categoriePeriodo: periodCategorySpending.map((entry) => ({
+                  categoria: entry.name,
+                  speso: money(entry.spentCents),
+                })),
+              }),
+            ...(hasCategoriesOrBudgets &&
+              monthlyBreakdown && {
+                budgetMensile: {
+                  mese: monthlyBreakdown.month,
+                  totaleBudget: money(monthlyBreakdown.totalBudgetedCents),
+                  totaleRiporto: money(monthlyBreakdown.totalRolloverCents),
+                  totaleSpeso: money(monthlyBreakdown.totalSpentCents),
+                  totaleResiduo: money(monthlyBreakdown.totalRemainingCents),
+                  senzaCategoria: money(monthlyBreakdown.uncategorizedSpentCents),
+                  categorie: monthlyBreakdown.rows.map((row) => ({
+                    nome: row.category.name,
+                    budget: row.hasBudget ? money(row.budgetedCents) : null,
+                    riporto: row.rolloverEnabled ? money(row.rolloverCents) : null,
+                    speso: money(row.spentCents),
+                    residuo: row.hasBudget ? money(row.remainingCents) : null,
+                    rollover: row.rolloverEnabled,
+                  })),
+                },
+              }),
+            movimentiRecenti: sortedPeriod.slice(0, 12).map((m) => {
+              const categoryName = m.categoryId ? categoryMap?.get(m.categoryId)?.name : undefined
+              return {
+                data: m.date,
+                descrizione: m.label,
+                conto: accountName(m.account),
+                importo: money(m.cents),
+                tipo: m.kind,
+                ...(categoryName ? { categoria: categoryName } : {}),
+              }
+            }),
+            ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
+          }),
         },
-      }),
-      conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
-      ...(page !== 'Conti' && {
-        periodo: { dal: from || null, al: through || null, numeroMovimenti: periodCount, uscite: money(periodExpenses) },
-        ...(hasCategoriesOrBudgets && periodCategorySpending && {
-          categoriePeriodo: periodCategorySpending.map(entry => ({
-            categoria: entry.name,
-            speso: money(entry.spentCents),
-          })),
-        }),
-        ...(hasCategoriesOrBudgets && monthlyBreakdown && {
-          budgetMensile: {
-            mese: monthlyBreakdown.month,
-            totaleBudget: money(monthlyBreakdown.totalBudgetedCents),
-            totaleRiporto: money(monthlyBreakdown.totalRolloverCents),
-            totaleSpeso: money(monthlyBreakdown.totalSpentCents),
-            totaleResiduo: money(monthlyBreakdown.totalRemainingCents),
-            senzaCategoria: money(monthlyBreakdown.uncategorizedSpentCents),
-            categorie: monthlyBreakdown.rows.map(row => ({
-              nome: row.category.name,
-              budget: row.hasBudget ? money(row.budgetedCents) : null,
-              riporto: row.rolloverEnabled ? money(row.rolloverCents) : null,
-              speso: money(row.spentCents),
-              residuo: row.hasBudget ? money(row.remainingCents) : null,
-              rollover: row.rolloverEnabled,
-            })),
-          },
-        }),
-        movimentiRecenti: sortedPeriod.slice(0, 12).map(m => {
-          const categoryName = m.categoryId ? categoryMap?.get(m.categoryId)?.name : undefined
-          return {
-            data: m.date,
-            descrizione: m.label,
-            conto: accountName(m.account),
-            importo: money(m.cents),
-            tipo: m.kind,
-            ...(categoryName ? { categoria: categoryName } : {}),
-          }
-        }),
-        ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
-      }),
-    })
+  )
 }

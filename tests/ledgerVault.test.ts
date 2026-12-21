@@ -1,7 +1,14 @@
 import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeStorage } from '../src/vaultStorage.ts'
-import { emptyLedger, encryptedBackup, hasVault, resetVault, unlockVault, VaultError } from '../src/ledgerVault.ts'
+import {
+  emptyLedger,
+  encryptedBackup,
+  hasVault,
+  resetVault,
+  unlockVault,
+  VaultError,
+} from '../src/ledgerVault.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 
 const STORAGE_KEY = 'orizzonte.private-ledger.v1' // Public localStorage identifier, not a credential. gitleaks:allow
@@ -59,7 +66,9 @@ beforeEach(async () => {
 async function createLegacyV1Envelope(password: string, ledger: Ledger): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
+  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, [
+    'deriveKey',
+  ])
   const key = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' },
     material,
@@ -67,7 +76,11 @@ async function createLegacyV1Envelope(password: string, ledger: Ledger): Promise
     false,
     ['encrypt', 'decrypt'],
   )
-  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(ledger)))
+  const data = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    encoder.encode(JSON.stringify(ledger)),
+  )
   return JSON.stringify({ salt: [...salt], iv: [...iv], data: [...new Uint8Array(data)] })
 }
 
@@ -93,10 +106,13 @@ test('creates, saves, and unlocks a vault with the right passphrase, and throws 
 
 test('throws typed invalid-json and invalid-schema errors without overwriting existing vault', async () => {
   const created = await unlockVault('passphrase-originale-123')
-  await created.save({
-    ...created.ledger,
-    accounts: [{ id: 'a1', name: 'Originale', provider: 'ING', opening: 5000 }],
-  }, created.ledger)
+  await created.save(
+    {
+      ...created.ledger,
+      accounts: [{ id: 'a1', name: 'Originale', provider: 'ING', opening: 5000 }],
+    },
+    created.ledger,
+  )
   const originalRaw = encryptedBackup()
   assert.ok(originalRaw)
 
@@ -107,7 +123,10 @@ test('throws typed invalid-json and invalid-schema errors without overwriting ex
   assert.equal(encryptedBackup(), originalRaw)
 
   await assert.rejects(
-    () => unlockVault('passphrase-originale-123', JSON.stringify({ hello: 'world' }), { replace: true }),
+    () =>
+      unlockVault('passphrase-originale-123', JSON.stringify({ hello: 'world' }), {
+        replace: true,
+      }),
     (err: unknown) => err instanceof VaultError && err.code === 'invalid-json',
   )
   assert.equal(encryptedBackup(), originalRaw)
@@ -115,17 +134,30 @@ test('throws typed invalid-json and invalid-schema errors without overwriting ex
   // Create a valid encrypted envelope whose decrypted payload has an invalid ledger schema
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const material = await crypto.subtle.importKey('raw', encoder.encode('passphrase-backup-1234'), 'PBKDF2', false, ['deriveKey'])
+  const material = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode('passphrase-backup-1234'),
+    'PBKDF2',
+    false,
+    ['deriveKey'],
+  )
   const key = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' },
-    material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
   )
   const encryptedBadSchema = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv },
     key,
     encoder.encode(JSON.stringify({ accounts: 'not-an-array' })),
   )
-  const badSchemaBackup = JSON.stringify({ salt: [...salt], iv: [...iv], data: [...new Uint8Array(encryptedBadSchema)] })
+  const badSchemaBackup = JSON.stringify({
+    salt: [...salt],
+    iv: [...iv],
+    data: [...new Uint8Array(encryptedBadSchema)],
+  })
 
   await assert.rejects(
     () => unlockVault('passphrase-backup-1234', badSchemaBackup, { replace: true }),
@@ -137,10 +169,13 @@ test('throws typed invalid-json and invalid-schema errors without overwriting ex
 test('blocks backup restore over existing vault unless replace is true, validates before overwriting, and supports resetVault', async () => {
   // Build a backup encrypted with passphrase B
   const backupVault = await unlockVault('passphrase-backup-valido')
-  await backupVault.save({
-    ...backupVault.ledger,
-    accounts: [{ id: 'b1', name: 'Conto Ripristinato', provider: 'Revolut', opening: 42000 }],
-  }, backupVault.ledger)
+  await backupVault.save(
+    {
+      ...backupVault.ledger,
+      accounts: [{ id: 'b1', name: 'Conto Ripristinato', provider: 'Revolut', opening: 42000 }],
+    },
+    backupVault.ledger,
+  )
   const backupPayload = encryptedBackup()
   assert.ok(backupPayload)
 
@@ -149,10 +184,13 @@ test('blocks backup restore over existing vault unless replace is true, validate
   assert.equal(hasVault(), false)
 
   const localVault = await unlockVault('passphrase-locale-esistente')
-  await localVault.save({
-    ...localVault.ledger,
-    accounts: [{ id: 'l1', name: 'Conto Locale', provider: 'ING', opening: 1000 }],
-  }, localVault.ledger)
+  await localVault.save(
+    {
+      ...localVault.ledger,
+      accounts: [{ id: 'l1', name: 'Conto Locale', provider: 'ING', opening: 1000 }],
+    },
+    localVault.ledger,
+  )
   const localRaw = encryptedBackup()
   assert.ok(localRaw)
 
@@ -203,8 +241,24 @@ test('round-trips v2 base64 envelopes for empty, small, and multi-megabyte ledge
 
   const smallLedger: Ledger = {
     accounts: [{ id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 125000 }],
-    movements: [{ id: 'mov-1', account: 'acc-1', date: '2026-11-10', label: 'Spesa alimentare', cents: -4250, kind: 'expense' }],
-    spaces: [{ id: 'sp-1', name: 'Casa', member: 'Alex', expenses: [{ id: 'e-1', label: 'Bolletta', cents: 9000, payer: 'me' }] }],
+    movements: [
+      {
+        id: 'mov-1',
+        account: 'acc-1',
+        date: '2026-11-10',
+        label: 'Spesa alimentare',
+        cents: -4250,
+        kind: 'expense',
+      },
+    ],
+    spaces: [
+      {
+        id: 'sp-1',
+        name: 'Casa',
+        member: 'Alex',
+        expenses: [{ id: 'e-1', label: 'Bolletta', cents: 9000, payer: 'me' }],
+      },
+    ],
   }
   await created.save(smallLedger)
 
@@ -228,7 +282,10 @@ test('round-trips v2 base64 envelopes for empty, small, and multi-megabyte ledge
   const rawLarge = encryptedBackup()!
   const parsedLarge = JSON.parse(rawLarge) as { v: number; salt: string; iv: string; data: string }
   assert.equal(parsedLarge.v, 2)
-  assert.ok(rawLarge.length / plaintextSize < 1.35, `expected ~1.33x ratio, got ${(rawLarge.length / plaintextSize).toFixed(2)}x`)
+  assert.ok(
+    rawLarge.length / plaintextSize < 1.35,
+    `expected ~1.33x ratio, got ${(rawLarge.length / plaintextSize).toFixed(2)}x`,
+  )
 
   const reopenedLarge = await unlockVault(PASSPHRASE)
   assert.equal(reopenedLarge.ledger.movements.length, largeMovements.length)
@@ -239,7 +296,16 @@ test('round-trips v2 base64 envelopes for empty, small, and multi-megabyte ledge
 test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exact v1 CAS expected value', async () => {
   const initialLedger: Ledger = {
     accounts: [{ id: 'a1', name: 'Revolut', provider: 'Revolut', opening: 50000 }],
-    movements: [{ id: 'm1', account: 'a1', date: '2026-10-01', label: 'Stipendio', cents: 200000, kind: 'income' }],
+    movements: [
+      {
+        id: 'm1',
+        account: 'a1',
+        date: '2026-10-01',
+        label: 'Stipendio',
+        cents: 200000,
+        kind: 'income',
+      },
+    ],
     spaces: [],
   }
   const legacyV1 = await createLegacyV1Envelope(PASSPHRASE, initialLedger)
@@ -252,7 +318,17 @@ test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exac
 
   const updatedLedger: Ledger = {
     ...initialLedger,
-    movements: [...initialLedger.movements, { id: 'm2', account: 'a1', date: '2026-10-02', label: 'Affitto', cents: -80000, kind: 'expense' }],
+    movements: [
+      ...initialLedger.movements,
+      {
+        id: 'm2',
+        account: 'a1',
+        date: '2026-10-02',
+        label: 'Affitto',
+        cents: -80000,
+        kind: 'expense',
+      },
+    ],
   }
   storageReads = []
   await vault.save(updatedLedger)
@@ -274,7 +350,9 @@ test('unlocks legacy v1 integer-array vault and upgrades to v2 on save with exac
 test('restores legacy v1 and v2 encrypted backups onto empty profile and persists v2', async () => {
   const backupLedger: Ledger = {
     accounts: [{ id: 'a1', name: 'Conto', provider: 'ING', opening: 1000 }],
-    movements: [{ id: 'm1', account: 'a1', date: '2026-09-15', label: 'Caffè', cents: -150, kind: 'expense' }],
+    movements: [
+      { id: 'm1', account: 'a1', date: '2026-09-15', label: 'Caffè', cents: -150, kind: 'expense' },
+    ],
     spaces: [],
   }
   const legacyBackup = await createLegacyV1Envelope(PASSPHRASE, backupLedger)
@@ -366,23 +444,20 @@ test('rejects stale-writer CAS conflicts without overwriting storage, including 
   // Also verify stale-writer conflict on a v2 vault and stale previous-ledger guard.
   store.clear()
   const vaultV2 = await unlockVault(PASSPHRASE)
-  const firstNext: Ledger = { ...emptyLedger, accounts: [{ id: 'a2', name: 'A2', provider: 'ING', opening: 100 }] }
+  const firstNext: Ledger = {
+    ...emptyLedger,
+    accounts: [{ id: 'a2', name: 'A2', provider: 'ING', opening: 100 }],
+  }
   await vaultV2.save(firstNext)
   const afterFirstSave = store.get(STORAGE_KEY)!
 
   // Stale `previous` ledger reference must reject without overwriting.
-  await assert.rejects(
-    () => vaultV2.save(emptyLedger, emptyLedger),
-    /Archivio aggiornato/,
-  )
+  await assert.rejects(() => vaultV2.save(emptyLedger, emptyLedger), /Archivio aggiornato/)
   assert.equal(store.get(STORAGE_KEY), afterFirstSave)
 
   // External storage mutation must reject without overwriting.
   store.set(STORAGE_KEY, concurrentWrite)
-  await assert.rejects(
-    () => vaultV2.save(emptyLedger),
-    /Archivio modificato/,
-  )
+  await assert.rejects(() => vaultV2.save(emptyLedger), /Archivio modificato/)
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
 })
 
@@ -397,7 +472,10 @@ test('rejects stale-writer CAS conflict on resetVault without mutating storage',
 
   await assert.rejects(
     () => resetVault(),
-    (err: unknown) => err instanceof VaultError && err.code === 'storage-failure' && /Archivio modificato/.test(err.message),
+    (err: unknown) =>
+      err instanceof VaultError &&
+      err.code === 'storage-failure' &&
+      /Archivio modificato/.test(err.message),
   )
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
   assert.notEqual(store.get(STORAGE_KEY), originalRaw)

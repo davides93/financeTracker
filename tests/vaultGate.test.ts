@@ -13,7 +13,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 function relativeLuminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map(channel => {
+  const [r, g, b] = hexToRgb(hex).map((channel) => {
     const s = channel / 255
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
   })
@@ -42,7 +42,7 @@ test('VaultGate associates passphrase input with visible 12-character hint via a
 
   assert.match(
     source,
-    /<p id="vault-passphrase-hint" className="vault-field-hint">Almeno 12 caratteri\.<\/p>/,
+    /<p id="vault-passphrase-hint" className="vault-field-hint">\s*Almeno 12 caratteri\.\s*<\/p>/,
     'Expected visible hint element with id="vault-passphrase-hint"',
   )
   assert.doesNotMatch(
@@ -61,6 +61,9 @@ test('VaultGate passphrase hint color meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) on card
   const onCardWhite = contrastRatio(hintColor, '#ffffff')
   const onPaper = contrastRatio(hintColor, '#fcfbf7')
 
-  assert.ok(onCardWhite >= 4.5, `Expected contrast on #ffffff >= 4.5:1, got ${onCardWhite.toFixed(2)}:1`)
+  assert.ok(
+    onCardWhite >= 4.5,
+    `Expected contrast on #ffffff >= 4.5:1, got ${onCardWhite.toFixed(2)}:1`,
+  )
   assert.ok(onPaper >= 4.5, `Expected contrast on #fcfbf7 >= 4.5:1, got ${onPaper.toFixed(2)}:1`)
 })

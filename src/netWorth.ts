@@ -32,16 +32,19 @@ export type NetWorthSummary = {
 }
 
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {
-  const account = ledger.accounts.find(a => a.id === accountId)
+  const account = ledger.accounts.find((a) => a.id === accountId)
   if (!account) return 0
-  return account.opening + ledger.movements
-    .filter(m => m.account === accountId)
-    .reduce((sum, m) => sum + m.cents, 0)
+  return (
+    account.opening +
+    ledger.movements.filter((m) => m.account === accountId).reduce((sum, m) => sum + m.cents, 0)
+  )
 }
 
 export function spaceNetBalanceCents(space: Space): number {
   return space.expenses.reduce(
-    (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
+    (sum, expense) =>
+      sum +
+      (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
     0,
   )
 }
@@ -66,14 +69,14 @@ export function computeNetWorth(
     0,
   )
 
-  const investmentAccounts: InvestmentAccountSummary[] = Object.entries(ledger.portfolio?.config.accounts ?? {}).map(
-    ([key, account]) => ({
-      key,
-      label: investmentLabels[key] ?? key,
-      cents: Math.round(account.initial_eur * 100),
-      asOf: account.as_of,
-    }),
-  )
+  const investmentAccounts: InvestmentAccountSummary[] = Object.entries(
+    ledger.portfolio?.config.accounts ?? {},
+  ).map(([key, account]) => ({
+    key,
+    label: investmentLabels[key] ?? key,
+    cents: Math.round(account.initial_eur * 100),
+    asOf: account.as_of,
+  }))
 
   const investmentsCents = investmentAccounts.reduce((sum, account) => sum + account.cents, 0)
 
@@ -91,13 +94,14 @@ export function computeNetWorth(
   const positiveShared = Math.max(0, sharedNetCents)
   const positiveTotal = positiveBank + positiveInvestments + positiveShared
 
-  const allocation: NetWorthAllocation = positiveTotal > 0
-    ? {
-        bankPct: (positiveBank / positiveTotal) * 100,
-        investmentsPct: (positiveInvestments / positiveTotal) * 100,
-        sharedPct: (positiveShared / positiveTotal) * 100,
-      }
-    : { bankPct: 0, investmentsPct: 0, sharedPct: 0 }
+  const allocation: NetWorthAllocation =
+    positiveTotal > 0
+      ? {
+          bankPct: (positiveBank / positiveTotal) * 100,
+          investmentsPct: (positiveInvestments / positiveTotal) * 100,
+          sharedPct: (positiveShared / positiveTotal) * 100,
+        }
+      : { bankPct: 0, investmentsPct: 0, sharedPct: 0 }
 
   return {
     bankCashCents,

@@ -22,7 +22,14 @@ function makeSyntheticLedger(movementCount: number, accountCount = 5): Ledger {
     const month = String((i % 12) + 1).padStart(2, '0')
     const day = String((i % 28) + 1).padStart(2, '0')
     const kind: Movement['kind'] = i % 7 === 0 ? 'transfer' : i % 5 === 0 ? 'income' : 'expense'
-    const cents = kind === 'income' ? 250_000 : kind === 'transfer' ? (i % 2 === 0 ? -15_000 : 15_000) : -((i % 100) * 100 + 55)
+    const cents =
+      kind === 'income'
+        ? 250_000
+        : kind === 'transfer'
+          ? i % 2 === 0
+            ? -15_000
+            : 15_000
+          : -((i % 100) * 100 + 55)
     return {
       id: `mov-${i}`,
       account: accounts[i % accountCount].id,
@@ -55,12 +62,47 @@ test('derives identical account names, balances, period expenses, sort order, an
       { id: 'a1', name: 'Duplicato Ignorato', provider: 'Altro', opening: 999 },
     ],
     movements: [
-      { id: 'm1', account: 'a1', date: '2026-03-10', label: 'Affitto', cents: -80_000, kind: 'expense' },
-      { id: 'm2', account: 'a1', date: '2026-03-10', label: 'Spesa', cents: -4_525, kind: 'expense' },
-      { id: 'm3', account: 'a2', date: '2026-03-15', label: 'Stipendio', cents: 210_000, kind: 'income' },
+      {
+        id: 'm1',
+        account: 'a1',
+        date: '2026-03-10',
+        label: 'Affitto',
+        cents: -80_000,
+        kind: 'expense',
+      },
+      {
+        id: 'm2',
+        account: 'a1',
+        date: '2026-03-10',
+        label: 'Spesa',
+        cents: -4_525,
+        kind: 'expense',
+      },
+      {
+        id: 'm3',
+        account: 'a2',
+        date: '2026-03-15',
+        label: 'Stipendio',
+        cents: 210_000,
+        kind: 'income',
+      },
       { id: 'm4', account: 'a1', date: '2026-03-10', label: 'Caffe', cents: -180, kind: 'expense' },
-      { id: 'm5', account: 'missing', date: '2026-02-01', label: 'Vecchio', cents: -1_200, kind: 'expense' },
-      { id: 'm6', account: 'a2', date: '2026-03-12', label: 'Giroconto', cents: -10_000, kind: 'transfer' },
+      {
+        id: 'm5',
+        account: 'missing',
+        date: '2026-02-01',
+        label: 'Vecchio',
+        cents: -1_200,
+        kind: 'expense',
+      },
+      {
+        id: 'm6',
+        account: 'a2',
+        date: '2026-03-12',
+        label: 'Giroconto',
+        cents: -10_000,
+        kind: 'transfer',
+      },
     ],
     spaces: [
       {
@@ -72,7 +114,8 @@ test('derives identical account names, balances, period expenses, sort order, an
     ],
   }
 
-  const baselineMoney = (c: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(c / 100)
+  const baselineMoney = (c: number) =>
+    new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(c / 100)
   const hoistedFormat = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
   const hoistedMoney = (c: number) => hoistedFormat.format(c / 100)
 
@@ -82,7 +125,8 @@ test('derives identical account names, balances, period expenses, sort order, an
 
   const accountNames = buildAccountNames(ledger.accounts)
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
-  const baselineAccountName = (id: string) => ledger.accounts.find(a => a.id === id)?.name ?? 'Conto'
+  const baselineAccountName = (id: string) =>
+    ledger.accounts.find((a) => a.id === id)?.name ?? 'Conto'
 
   for (const id of ['a1', 'a2', 'a3', 'missing']) {
     assert.equal(accountName(id), baselineAccountName(id))
@@ -93,7 +137,7 @@ test('derives identical account names, balances, period expenses, sort order, an
   const movementTotals = buildAccountMovementTotals(ledger.movements)
   const balance = (id: string, opening: number) => opening + (movementTotals.get(id) ?? 0)
   const baselineBalance = (id: string, opening: number) =>
-    opening + ledger.movements.filter(m => m.account === id).reduce((sum, m) => sum + m.cents, 0)
+    opening + ledger.movements.filter((m) => m.account === id).reduce((sum, m) => sum + m.cents, 0)
 
   for (const account of ledger.accounts) {
     assert.equal(balance(account.id, account.opening), baselineBalance(account.id, account.opening))
@@ -105,38 +149,55 @@ test('derives identical account names, balances, period expenses, sort order, an
     ['', '2026-03-12'],
     ['2026-03-10', '2026-03-12'],
   ] as const) {
-    const baselinePeriod = ledger.movements.filter(m => (!from || m.date >= from) && (!through || m.date <= through))
-    const baselineExpenses = baselinePeriod.filter(m => m.kind === 'expense').reduce((sum, m) => sum - m.cents, 0)
+    const baselinePeriod = ledger.movements.filter(
+      (m) => (!from || m.date >= from) && (!through || m.date <= through),
+    )
+    const baselineExpenses = baselinePeriod
+      .filter((m) => m.kind === 'expense')
+      .reduce((sum, m) => sum - m.cents, 0)
     const baselineSorted = [...baselinePeriod].sort((a, b) => b.date.localeCompare(a.date))
 
     const derived = derivePeriodMovements(ledger.movements, from, through)
     assert.equal(derived.period.length, baselinePeriod.length)
     assert.equal(derived.periodExpenses, baselineExpenses)
     assert.deepEqual(
-      derived.sortedPeriod.map(m => m.id),
-      baselineSorted.map(m => m.id),
+      derived.sortedPeriod.map((m) => m.id),
+      baselineSorted.map((m) => m.id),
     )
 
     // Equal-date movements must retain their original relative order (m1, m2, m4).
-    const march10 = derived.sortedPeriod.filter(m => m.date === '2026-03-10').map(m => m.id)
+    const march10 = derived.sortedPeriod.filter((m) => m.date === '2026-03-10').map((m) => m.id)
     if (march10.length > 0) assert.deepEqual(march10, ['m1', 'm2', 'm4'])
 
     for (const page of ['Panoramica', 'Conti', 'Spese', 'Condivisi'] as const) {
-      const baselineCopilot = JSON.stringify(page === 'Condivisi'
-        ? { spazi: ledger.spaces }
-        : {
-          conti: ledger.accounts.map(a => ({ nome: a.name, saldo: baselineMoney(baselineBalance(a.id, a.opening)) })),
-          ...(page !== 'Conti' && {
-            periodo: { dal: from || null, al: through || null, numeroMovimenti: baselinePeriod.length, uscite: baselineMoney(baselineExpenses) },
-            movimentiRecenti: [...baselinePeriod].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12).map(m => ({
-              data: m.date,
-              descrizione: m.label,
-              conto: baselineAccountName(m.account),
-              importo: baselineMoney(m.cents),
-              tipo: m.kind,
-            })),
-          }),
-        })
+      const baselineCopilot = JSON.stringify(
+        page === 'Condivisi'
+          ? { spazi: ledger.spaces }
+          : {
+              conti: ledger.accounts.map((a) => ({
+                nome: a.name,
+                saldo: baselineMoney(baselineBalance(a.id, a.opening)),
+              })),
+              ...(page !== 'Conti' && {
+                periodo: {
+                  dal: from || null,
+                  al: through || null,
+                  numeroMovimenti: baselinePeriod.length,
+                  uscite: baselineMoney(baselineExpenses),
+                },
+                movimentiRecenti: [...baselinePeriod]
+                  .sort((a, b) => b.date.localeCompare(a.date))
+                  .slice(0, 12)
+                  .map((m) => ({
+                    data: m.date,
+                    descrizione: m.label,
+                    conto: baselineAccountName(m.account),
+                    importo: baselineMoney(m.cents),
+                    tipo: m.kind,
+                  })),
+              }),
+            },
+      )
 
       const derivedCopilot = buildPrivateLedgerCopilotContext({
         page,
@@ -168,31 +229,54 @@ test('hoisted formatter and memoized derivations dramatically outperform baselin
     const names = buildAccountNames(ledger.accounts)
     const totals = buildAccountMovementTotals(ledger.movements)
     const { sortedPeriod } = derivePeriodMovements(ledger.movements, from, through)
-    sortedPeriod.map(m => `${m.date} · ${m.label} · ${names.get(m.account) ?? 'Conto'} · ${hoistedMoney(m.cents)}`)
+    sortedPeriod.map(
+      (m) =>
+        `${m.date} · ${m.label} · ${names.get(m.account) ?? 'Conto'} · ${hoistedMoney(m.cents)}`,
+    )
     assert.ok(totals.size > 0)
   }
 
   const tBaseStart = performance.now()
-  const baselineMoney = (c: number) => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(c / 100)
-  const baselineAccountName = (id: string) => ledger.accounts.find(a => a.id === id)?.name ?? 'Conto'
+  const baselineMoney = (c: number) =>
+    new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(c / 100)
+  const baselineAccountName = (id: string) =>
+    ledger.accounts.find((a) => a.id === id)?.name ?? 'Conto'
   const baselineBalance = (id: string, opening: number) =>
-    opening + ledger.movements.filter(m => m.account === id).reduce((sum, m) => sum + m.cents, 0)
-  const baselinePeriod = ledger.movements.filter(m => (!from || m.date >= from) && (!through || m.date <= through))
-  const baselineExpenses = baselinePeriod.filter(m => m.kind === 'expense').reduce((sum, m) => sum - m.cents, 0)
-  const baselineCards = ledger.accounts.map(a => baselineMoney(baselineBalance(a.id, a.opening)))
+    opening + ledger.movements.filter((m) => m.account === id).reduce((sum, m) => sum + m.cents, 0)
+  const baselinePeriod = ledger.movements.filter(
+    (m) => (!from || m.date >= from) && (!through || m.date <= through),
+  )
+  const baselineExpenses = baselinePeriod
+    .filter((m) => m.kind === 'expense')
+    .reduce((sum, m) => sum - m.cents, 0)
+  const baselineCards = ledger.accounts.map((a) => baselineMoney(baselineBalance(a.id, a.opening)))
   const baselineRows = [...baselinePeriod]
     .sort((a, b) => b.date.localeCompare(a.date))
-    .map(m => `${m.date} · ${m.label} · ${baselineAccountName(m.account)} · ${baselineMoney(m.cents)}`)
+    .map(
+      (m) =>
+        `${m.date} · ${m.label} · ${baselineAccountName(m.account)} · ${baselineMoney(m.cents)}`,
+    )
   const baselineCopilot = JSON.stringify({
-    conti: ledger.accounts.map(a => ({ nome: a.name, saldo: baselineMoney(baselineBalance(a.id, a.opening)) })),
-    periodo: { dal: from || null, al: through || null, numeroMovimenti: baselinePeriod.length, uscite: baselineMoney(baselineExpenses) },
-    movimentiRecenti: [...baselinePeriod].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 12).map(m => ({
-      data: m.date,
-      descrizione: m.label,
-      conto: baselineAccountName(m.account),
-      importo: baselineMoney(m.cents),
-      tipo: m.kind,
+    conti: ledger.accounts.map((a) => ({
+      nome: a.name,
+      saldo: baselineMoney(baselineBalance(a.id, a.opening)),
     })),
+    periodo: {
+      dal: from || null,
+      al: through || null,
+      numeroMovimenti: baselinePeriod.length,
+      uscite: baselineMoney(baselineExpenses),
+    },
+    movimentiRecenti: [...baselinePeriod]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .slice(0, 12)
+      .map((m) => ({
+        data: m.date,
+        descrizione: m.label,
+        conto: baselineAccountName(m.account),
+        importo: baselineMoney(m.cents),
+        tipo: m.kind,
+      })),
   })
   const baselineMs = performance.now() - tBaseStart
 
@@ -200,9 +284,11 @@ test('hoisted formatter and memoized derivations dramatically outperform baselin
   const names = buildAccountNames(ledger.accounts)
   const totals = buildAccountMovementTotals(ledger.movements)
   const { periodExpenses, sortedPeriod } = derivePeriodMovements(ledger.movements, from, through)
-  const optCards = ledger.accounts.map(a => hoistedMoney(a.opening + (totals.get(a.id) ?? 0)))
+  const optCards = ledger.accounts.map((a) => hoistedMoney(a.opening + (totals.get(a.id) ?? 0)))
   const optHeader = hoistedMoney(periodExpenses)
-  const optRows = sortedPeriod.map(m => `${m.date} · ${m.label} · ${names.get(m.account) ?? 'Conto'} · ${hoistedMoney(m.cents)}`)
+  const optRows = sortedPeriod.map(
+    (m) => `${m.date} · ${m.label} · ${names.get(m.account) ?? 'Conto'} · ${hoistedMoney(m.cents)}`,
+  )
   const optMs = performance.now() - tOptStart
 
   assert.deepEqual(optCards, baselineCards)
@@ -254,40 +340,96 @@ test('derivePeriodMovements filters by query (label, date, resolved account name
   ]
   const accountNames = buildAccountNames(accounts)
   const movements: Movement[] = [
-    { id: 'm1', account: 'a1', date: '2026-01-19', label: 'Abbonamento Trasporti', cents: -3_900, kind: 'expense' },
-    { id: 'm2', account: 'a2', date: '2026-01-17', label: 'Cena Trattoria Roma', cents: -5_000, kind: 'expense' },
-    { id: 'm3', account: 'a1', date: '2026-01-16', label: 'Stipendio Gennaio', cents: 245_000, kind: 'income' },
-    { id: 'm4', account: 'a2', date: '2026-01-15', label: 'Giroconto risparmio', cents: 10_000, kind: 'transfer' },
-    { id: 'm5', account: 'unknown', date: '2026-01-10', label: 'Altro movimento', cents: -1_500, kind: 'expense' },
+    {
+      id: 'm1',
+      account: 'a1',
+      date: '2026-01-19',
+      label: 'Abbonamento Trasporti',
+      cents: -3_900,
+      kind: 'expense',
+    },
+    {
+      id: 'm2',
+      account: 'a2',
+      date: '2026-01-17',
+      label: 'Cena Trattoria Roma',
+      cents: -5_000,
+      kind: 'expense',
+    },
+    {
+      id: 'm3',
+      account: 'a1',
+      date: '2026-01-16',
+      label: 'Stipendio Gennaio',
+      cents: 245_000,
+      kind: 'income',
+    },
+    {
+      id: 'm4',
+      account: 'a2',
+      date: '2026-01-15',
+      label: 'Giroconto risparmio',
+      cents: 10_000,
+      kind: 'transfer',
+    },
+    {
+      id: 'm5',
+      account: 'unknown',
+      date: '2026-01-10',
+      label: 'Altro movimento',
+      cents: -1_500,
+      kind: 'expense',
+    },
   ]
 
   // Query by label (case-insensitive, trimmed)
   const byLabel = derivePeriodMovements(movements, '', '', { query: '  trattoria ', accountNames })
-  assert.deepEqual(byLabel.sortedPeriod.map(m => m.id), ['m2'])
+  assert.deepEqual(
+    byLabel.sortedPeriod.map((m) => m.id),
+    ['m2'],
+  )
   assert.equal(byLabel.periodExpenses, 5_000)
 
   // Query by date substring
   const byDate = derivePeriodMovements(movements, '', '', { query: '2026-01-16', accountNames })
-  assert.deepEqual(byDate.sortedPeriod.map(m => m.id), ['m3'])
+  assert.deepEqual(
+    byDate.sortedPeriod.map((m) => m.id),
+    ['m3'],
+  )
   assert.equal(byDate.periodExpenses, 0)
 
   // Query by resolved account name (case-insensitive)
   const byAccountName = derivePeriodMovements(movements, '', '', { query: 'revolut', accountNames })
-  assert.deepEqual(byAccountName.sortedPeriod.map(m => m.id), ['m2', 'm4'])
+  assert.deepEqual(
+    byAccountName.sortedPeriod.map((m) => m.id),
+    ['m2', 'm4'],
+  )
   assert.equal(byAccountName.periodExpenses, 5_000)
 
   // Query matching fallback account name 'Conto' for unknown account id
-  const byFallbackAccount = derivePeriodMovements(movements, '', '', { query: 'conto', accountNames })
-  assert.deepEqual(byFallbackAccount.sortedPeriod.map(m => m.id), ['m1', 'm3', 'm4', 'm5'])
+  const byFallbackAccount = derivePeriodMovements(movements, '', '', {
+    query: 'conto',
+    accountNames,
+  })
+  assert.deepEqual(
+    byFallbackAccount.sortedPeriod.map((m) => m.id),
+    ['m1', 'm3', 'm4', 'm5'],
+  )
 
   // Filter by accountId
   const byAccountId = derivePeriodMovements(movements, '', '', { accountId: 'a1', accountNames })
-  assert.deepEqual(byAccountId.sortedPeriod.map(m => m.id), ['m1', 'm3'])
+  assert.deepEqual(
+    byAccountId.sortedPeriod.map((m) => m.id),
+    ['m1', 'm3'],
+  )
   assert.equal(byAccountId.periodExpenses, 3_900)
 
   // Filter by kind
   const byKind = derivePeriodMovements(movements, '', '', { kind: 'transfer', accountNames })
-  assert.deepEqual(byKind.sortedPeriod.map(m => m.id), ['m4'])
+  assert.deepEqual(
+    byKind.sortedPeriod.map((m) => m.id),
+    ['m4'],
+  )
   assert.equal(byKind.periodExpenses, 0)
 
   // Combined filters: date range + accountId + kind + query
@@ -297,7 +439,10 @@ test('derivePeriodMovements filters by query (label, date, resolved account name
     kind: 'expense',
     accountNames,
   })
-  assert.deepEqual(combined.sortedPeriod.map(m => m.id), ['m1'])
+  assert.deepEqual(
+    combined.sortedPeriod.map((m) => m.id),
+    ['m1'],
+  )
   assert.equal(combined.periodExpenses, 3_900)
 
   // Zero-match filter state

@@ -11,7 +11,7 @@ function makeReport(accounts: Report['config']['accounts']): Report {
     config: { accounts },
     results: {
       invariato: {
-        rates: Object.fromEntries(Object.keys(accounts).map(key => [key, 0])),
+        rates: Object.fromEntries(Object.keys(accounts).map((key) => [key, 0])),
         path: [{ date: '2026-12-10', total_eur: 0, capital_without_returns_eur: 0 }],
         final: { date: '2026-12-10', total_eur: 0, capital_without_returns_eur: 0 },
       },
@@ -39,12 +39,14 @@ test('combines bank accounts, investments, and shared spaces in integer cents', 
   const ledger: Ledger = {
     accounts: [{ id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 100_000 }],
     movements: [],
-    spaces: [{
-      id: 'space-1',
-      name: 'Casa',
-      member: 'Alex',
-      expenses: [{ id: 'exp-1', label: 'Spesa', cents: 10_000, payer: 'me' }],
-    }],
+    spaces: [
+      {
+        id: 'space-1',
+        name: 'Casa',
+        member: 'Alex',
+        expenses: [{ id: 'exp-1', label: 'Spesa', cents: 10_000, payer: 'me' }],
+      },
+    ],
     portfolio: makeReport({
       directa: { initial_eur: 5000, as_of: '2026-12-10', monthly_eur: 200 },
     }),
@@ -57,22 +59,31 @@ test('combines bank accounts, investments, and shared spaces in integer cents', 
   assert.equal(summary.hasPortfolio, true)
   assert.equal(summary.latestInvestmentAsOf, '2026-12-10')
   assert.equal(formatIsoDateIt(summary.latestInvestmentAsOf), '10/12/2026')
-  assert.ok(Math.abs(summary.allocation.bankPct + summary.allocation.investmentsPct + summary.allocation.sharedPct - 100) < 1e-9)
+  assert.ok(
+    Math.abs(
+      summary.allocation.bankPct +
+        summary.allocation.investmentsPct +
+        summary.allocation.sharedPct -
+        100,
+    ) < 1e-9,
+  )
 })
 
 test('handles negative shared balances and odd-cent rounding parity', () => {
   const ledger: Ledger = {
     accounts: [{ id: 'acc-1', name: 'Conto', provider: 'Revolut', opening: 50_000 }],
     movements: [],
-    spaces: [{
-      id: 'space-1',
-      name: 'Viaggio',
-      member: 'Sam',
-      expenses: [
-        { id: 'exp-1', label: 'Cena', cents: 10_001, payer: 'other' },
-        { id: 'exp-2', label: 'Caffe', cents: 301, payer: 'me' },
-      ],
-    }],
+    spaces: [
+      {
+        id: 'space-1',
+        name: 'Viaggio',
+        member: 'Sam',
+        expenses: [
+          { id: 'exp-1', label: 'Cena', cents: 10_001, payer: 'other' },
+          { id: 'exp-2', label: 'Caffe', cents: 301, payer: 'me' },
+        ],
+      },
+    ],
   }
   assert.equal(spaceNetBalanceCents(ledger.spaces[0]), -5001 + 150)
   const summary = computeNetWorth(ledger)
@@ -91,10 +102,38 @@ test('transfers between bank accounts leave total bank cash unchanged', () => {
       { id: 'acc-2', name: 'Revolut', provider: 'Revolut', opening: 20_000 },
     ],
     movements: [
-      { id: 'm-1', account: 'acc-1', date: '2026-12-01', label: 'Giroconto', kind: 'transfer', cents: -25_000 },
-      { id: 'm-2', account: 'acc-2', date: '2026-12-01', label: 'Giroconto', kind: 'transfer', cents: 25_000 },
-      { id: 'm-3', account: 'acc-1', date: '2026-12-02', label: 'Spesa', kind: 'expense', cents: -4_550 },
-      { id: 'm-4', account: 'acc-2', date: '2026-12-03', label: 'Rimborso', kind: 'income', cents: 1_550 },
+      {
+        id: 'm-1',
+        account: 'acc-1',
+        date: '2026-12-01',
+        label: 'Giroconto',
+        kind: 'transfer',
+        cents: -25_000,
+      },
+      {
+        id: 'm-2',
+        account: 'acc-2',
+        date: '2026-12-01',
+        label: 'Giroconto',
+        kind: 'transfer',
+        cents: 25_000,
+      },
+      {
+        id: 'm-3',
+        account: 'acc-1',
+        date: '2026-12-02',
+        label: 'Spesa',
+        kind: 'expense',
+        cents: -4_550,
+      },
+      {
+        id: 'm-4',
+        account: 'acc-2',
+        date: '2026-12-03',
+        label: 'Rimborso',
+        kind: 'income',
+        cents: 1_550,
+      },
     ],
     spaces: [],
   }
@@ -133,18 +172,55 @@ test('reuses precomputed accountMovementTotals with exact parity and skips scann
       { id: 'acc-3', name: 'Vuoto', provider: 'Altro', opening: -5_000 },
     ],
     movements: [
-      { id: 'm-1', account: 'acc-1', date: '2026-12-01', label: 'Giroconto', kind: 'transfer', cents: -25_000 },
-      { id: 'm-2', account: 'acc-2', date: '2026-12-01', label: 'Giroconto', kind: 'transfer', cents: 25_000 },
-      { id: 'm-3', account: 'acc-1', date: '2026-12-02', label: 'Spesa', kind: 'expense', cents: -4_550 },
-      { id: 'm-4', account: 'acc-2', date: '2026-12-03', label: 'Rimborso', kind: 'income', cents: 1_550 },
-      { id: 'm-5', account: 'orphan', date: '2026-12-04', label: 'Orfano', kind: 'expense', cents: -9_999 },
+      {
+        id: 'm-1',
+        account: 'acc-1',
+        date: '2026-12-01',
+        label: 'Giroconto',
+        kind: 'transfer',
+        cents: -25_000,
+      },
+      {
+        id: 'm-2',
+        account: 'acc-2',
+        date: '2026-12-01',
+        label: 'Giroconto',
+        kind: 'transfer',
+        cents: 25_000,
+      },
+      {
+        id: 'm-3',
+        account: 'acc-1',
+        date: '2026-12-02',
+        label: 'Spesa',
+        kind: 'expense',
+        cents: -4_550,
+      },
+      {
+        id: 'm-4',
+        account: 'acc-2',
+        date: '2026-12-03',
+        label: 'Rimborso',
+        kind: 'income',
+        cents: 1_550,
+      },
+      {
+        id: 'm-5',
+        account: 'orphan',
+        date: '2026-12-04',
+        label: 'Orfano',
+        kind: 'expense',
+        cents: -9_999,
+      },
     ],
-    spaces: [{
-      id: 'space-1',
-      name: 'Casa',
-      member: 'Alex',
-      expenses: [{ id: 'exp-1', label: 'Spesa', cents: 10_000, payer: 'me' }],
-    }],
+    spaces: [
+      {
+        id: 'space-1',
+        name: 'Casa',
+        member: 'Alex',
+        expenses: [{ id: 'exp-1', label: 'Spesa', cents: 10_000, payer: 'me' }],
+      },
+    ],
     portfolio: makeReport({
       directa: { initial_eur: 5000, as_of: '2026-12-10', monthly_eur: 200 },
     }),
@@ -157,7 +233,9 @@ test('reuses precomputed accountMovementTotals with exact parity and skips scann
     spaces: ledger.spaces,
     portfolio: ledger.portfolio,
     get movements(): Ledger['movements'] {
-      throw new Error('computeNetWorth must not scan ledger.movements when accountMovementTotals is provided')
+      throw new Error(
+        'computeNetWorth must not scan ledger.movements when accountMovementTotals is provided',
+      )
     },
   }
 
@@ -174,8 +252,13 @@ test('reuses precomputed accountMovementTotals with exact parity and skips scann
     accounts: noMovementLedger.accounts,
     spaces: noMovementLedger.spaces,
     get movements(): Ledger['movements'] {
-      throw new Error('computeNetWorth must not scan ledger.movements when an empty accountMovementTotals map is provided')
+      throw new Error(
+        'computeNetWorth must not scan ledger.movements when an empty accountMovementTotals map is provided',
+      )
     },
   }
-  assert.deepEqual(computeNetWorth(guardedEmptyLedger, new Map()), computeNetWorth(noMovementLedger))
+  assert.deepEqual(
+    computeNetWorth(guardedEmptyLedger, new Map()),
+    computeNetWorth(noMovementLedger),
+  )
 })

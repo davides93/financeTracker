@@ -90,7 +90,7 @@ test('collects 2 malformed rows and 3 non-EUR rows with exact row numbers and co
 
   // Verify exact 1-based row numbers and failing column names
   assert.deepEqual(
-    result.errors.map(e => ({ row: e.rowNumber, col: e.column, kind: e.kind })),
+    result.errors.map((e) => ({ row: e.rowNumber, col: e.column, kind: e.kind })),
     [
       { row: 3, col: 'Valuta', kind: 'non_eur' },
       { row: 4, col: 'Data', kind: 'malformed' },
@@ -153,8 +153,16 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
     defaultCurrency: 'EUR',
     skipInvalidRows: true,
     columns: indicesToColumnMapping(headers, {
-      date: 0, label: 1, amount: 2, debit: -1, credit: -1,
-      currency: 3, fee: -1, state: -1, type: -1, externalId: -1,
+      date: 0,
+      label: 1,
+      amount: 2,
+      debit: -1,
+      credit: -1,
+      currency: 3,
+      fee: -1,
+      state: -1,
+      type: -1,
+      externalId: -1,
     }),
   }
 
@@ -167,13 +175,36 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
 
   const initialLedger: Ledger = {
     accounts: [{ id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 100000 }],
-    movements: [{ id: 'manual-1', account: 'acc-1', date: '2026-01-01', label: 'Manuale', cents: -5000, kind: 'expense' }],
+    movements: [
+      {
+        id: 'manual-1',
+        account: 'acc-1',
+        date: '2026-01-01',
+        label: 'Manuale',
+        cents: -5000,
+        kind: 'expense',
+      },
+    ],
     spaces: [],
   }
 
   const importedMovements = [
-    { id: 'csv-1', account: 'acc-1', date: '2026-01-05', label: 'Stipendio', cents: 200000, kind: 'income' as const },
-    { id: 'csv-2', account: 'acc-1', date: '2026-01-06', label: 'Affitto', cents: -80000, kind: 'expense' as const },
+    {
+      id: 'csv-1',
+      account: 'acc-1',
+      date: '2026-01-05',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income' as const,
+    },
+    {
+      id: 'csv-2',
+      account: 'acc-1',
+      date: '2026-01-06',
+      label: 'Affitto',
+      cents: -80000,
+      kind: 'expense' as const,
+    },
   ]
 
   const afterImport = applyImportBatch(initialLedger, {
@@ -191,8 +222,8 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
   assert.equal(afterImport.importBatches?.[0].netCents, 120000)
   assert.deepEqual(afterImport.importMappings?.['acc-1'], savedProfile)
 
-  const balanceAfterImport = afterImport.accounts[0].opening +
-    afterImport.movements.reduce((s, m) => s + m.cents, 0)
+  const balanceAfterImport =
+    afterImport.accounts[0].opening + afterImport.movements.reduce((s, m) => s + m.cents, 0)
   assert.equal(balanceAfterImport, 215000)
 
   const afterRollback = rollbackImportBatch(afterImport, 'batch-1')
@@ -200,8 +231,8 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
   assert.equal(afterRollback.movements[0].id, 'manual-1')
   assert.equal(afterRollback.importBatches?.length, 0)
 
-  const balanceAfterRollback = afterRollback.accounts[0].opening +
-    afterRollback.movements.reduce((s, m) => s + m.cents, 0)
+  const balanceAfterRollback =
+    afterRollback.accounts[0].opening + afterRollback.movements.reduce((s, m) => s + m.cents, 0)
   assert.equal(balanceAfterRollback, 95000)
 })
 
@@ -231,10 +262,7 @@ test('detectDelimiter scans incrementally across BOM, CRLF, preamble, and stops 
     detectDelimiter('\uFEFFEstratto\r\n\r\nData;Descrizione;Importo\r\n01/01/2026;Test;10,00\r\n'),
     ';',
   )
-  assert.equal(
-    detectDelimiter('Date\tDescription\tAmount\r\n2026-01-01\tCoffee\t-3.50'),
-    '\t',
-  )
+  assert.equal(detectDelimiter('Date\tDescription\tAmount\r\n2026-01-01\tCoffee\t-3.50'), '\t')
   assert.equal(
     detectDelimiter('Date,Description,Amount\n2026-01-01,"Note;with;semicolons",-3.50'),
     ',',

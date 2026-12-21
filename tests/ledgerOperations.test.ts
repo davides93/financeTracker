@@ -37,19 +37,38 @@ import {
 const empty: Ledger = { accounts: [], movements: [], spaces: [] }
 
 test('account CRUD and protected deletion (empty, reassign, cascade)', () => {
-  let ledger = addAccount(empty, { name: 'Conto Principale', provider: 'ING', opening: 100_00 }, 'acc-1')
+  let ledger = addAccount(
+    empty,
+    { name: 'Conto Principale', provider: 'ING', opening: 100_00 },
+    'acc-1',
+  )
   ledger = addAccount(ledger, { name: 'Carta', provider: 'Revolut', opening: 50_00 }, 'acc-2')
   assert.equal(accountBalance(ledger, 'acc-1'), 100_00)
 
-  ledger = updateAccount(ledger, 'acc-1', { name: 'Conto Corrente', provider: 'ING', opening: 250_00 })
+  ledger = updateAccount(ledger, 'acc-1', {
+    name: 'Conto Corrente',
+    provider: 'ING',
+    opening: 250_00,
+  })
   assert.equal(ledger.accounts[0].name, 'Conto Corrente')
   assert.equal(accountBalance(ledger, 'acc-1'), 250_00)
 
   // Add a movement and a linked transfer touching acc-1
-  ledger = addMovement(ledger, { account: 'acc-1', date: '2026-11-01', label: 'Spesa', amount: 25_00, kind: 'expense' }, { primary: 'm-1' })
   ledger = addMovement(
     ledger,
-    { account: 'acc-1', date: '2026-11-02', label: 'Ricarica', amount: 40_00, kind: 'transfer', targetAccount: 'acc-2' },
+    { account: 'acc-1', date: '2026-11-01', label: 'Spesa', amount: 25_00, kind: 'expense' },
+    { primary: 'm-1' },
+  )
+  ledger = addMovement(
+    ledger,
+    {
+      account: 'acc-1',
+      date: '2026-11-02',
+      label: 'Ricarica',
+      amount: 40_00,
+      kind: 'transfer',
+      targetAccount: 'acc-2',
+    },
     { primary: 't-out', paired: 't-in', transferGroup: 'grp-1' },
   )
   assert.equal(accountBalance(ledger, 'acc-1'), 185_00)
@@ -62,8 +81,8 @@ test('account CRUD and protected deletion (empty, reassign, cascade)', () => {
   const reassigned = deleteAccount(ledger, 'acc-1', { mode: 'reassign', targetAccountId: 'acc-2' })
   assert.equal(reassigned.accounts.length, 1)
   assert.equal(reassigned.movements.length, 3)
-  assert.ok(reassigned.movements.every(m => m.account === 'acc-2'))
-  assert.ok(reassigned.movements.every(m => m.transferGroup === undefined))
+  assert.ok(reassigned.movements.every((m) => m.account === 'acc-2'))
+  assert.ok(reassigned.movements.every((m) => m.transferGroup === undefined))
   // Opening of acc-2 (50) - 25 - 40 + 40 = 25
   assert.equal(accountBalance(reassigned, 'acc-2'), 25_00)
 
@@ -89,7 +108,14 @@ test('linked transfers: create, atomic edit, atomic delete, link existing, unlin
   // Create linked transfer
   ledger = addMovement(
     ledger,
-    { account: 'a1', date: '2026-11-10', label: 'Giroconto', amount: 120_00, kind: 'transfer', targetAccount: 'a2' },
+    {
+      account: 'a1',
+      date: '2026-11-10',
+      label: 'Giroconto',
+      amount: 120_00,
+      kind: 'transfer',
+      targetAccount: 'a2',
+    },
     { primary: 'm1', paired: 'm2', transferGroup: 'tg-1' },
   )
   assert.equal(ledger.movements.length, 2)
@@ -123,8 +149,16 @@ test('linked transfers: create, atomic edit, atomic delete, link existing, unlin
   assert.equal(accountBalance(deleted, 'a2'), 100_00)
 
   // Linking two existing opposite-signed movements on different accounts
-  let manual = addMovement(deleted, { account: 'a1', date: '2026-11-12', label: 'Uscita banca', amount: 75_00, kind: 'expense' }, { primary: 'e1' })
-  manual = addMovement(manual, { account: 'a2', date: '2026-11-12', label: 'Entrata carta', amount: 75_00, kind: 'income' }, { primary: 'e2' })
+  let manual = addMovement(
+    deleted,
+    { account: 'a1', date: '2026-11-12', label: 'Uscita banca', amount: 75_00, kind: 'expense' },
+    { primary: 'e1' },
+  )
+  manual = addMovement(
+    manual,
+    { account: 'a2', date: '2026-11-12', label: 'Entrata carta', amount: 75_00, kind: 'income' },
+    { primary: 'e2' },
+  )
   assert.equal(canLinkAsTransfer(manual.movements, ['e1', 'e2']), true)
   const linked = linkMovementsAsTransfer(manual, 'e1', 'e2', 'tg-linked')
   assert.equal(linked.movements[0].kind, 'transfer')
@@ -134,7 +168,11 @@ test('linked transfers: create, atomic edit, atomic delete, link existing, unlin
 
   // Rejects invalid links (already linked, same account, same sign)
   assert.throws(() => linkMovementsAsTransfer(linked, 'e1', 'e2'))
-  const sameAcc = addMovement(manual, { account: 'a1', date: '2026-11-12', label: 'Rimborso', amount: 75_00, kind: 'income' }, { primary: 'e3' })
+  const sameAcc = addMovement(
+    manual,
+    { account: 'a1', date: '2026-11-12', label: 'Rimborso', amount: 75_00, kind: 'income' },
+    { primary: 'e3' },
+  )
   assert.equal(canLinkAsTransfer(sameAcc.movements, ['e1', 'e3']), false)
   assert.throws(() => linkMovementsAsTransfer(sameAcc, 'e1', 'e3'))
 
@@ -150,14 +188,38 @@ test('bulk actions and CSV import batch tagging and revert', () => {
   let ledger = addAccount(empty, { name: 'Conto A', provider: 'ING', opening: 0 }, 'a1')
   ledger = addAccount(ledger, { name: 'Conto B', provider: 'Revolut', opening: 0 }, 'a2')
 
-  const imported = tagImportBatch([
-    { id: 'csv-1', account: 'a1', date: '2026-11-01', label: 'Supermercato', cents: -30_00, kind: 'expense' },
-    { id: 'csv-2', account: 'a1', date: '2026-11-03', label: 'Stipendio', cents: 1500_00, kind: 'income' },
-  ], 'batch-1')
+  const imported = tagImportBatch(
+    [
+      {
+        id: 'csv-1',
+        account: 'a1',
+        date: '2026-11-01',
+        label: 'Supermercato',
+        cents: -30_00,
+        kind: 'expense',
+      },
+      {
+        id: 'csv-2',
+        account: 'a1',
+        date: '2026-11-03',
+        label: 'Stipendio',
+        cents: 1500_00,
+        kind: 'income',
+      },
+    ],
+    'batch-1',
+  )
   ledger = { ...ledger, movements: [...ledger.movements, ...imported] }
   ledger = addMovement(
     ledger,
-    { account: 'a1', date: '2026-11-04', label: 'Trasferimento', amount: 100_00, kind: 'transfer', targetAccount: 'a2' },
+    {
+      account: 'a1',
+      date: '2026-11-04',
+      label: 'Trasferimento',
+      amount: 100_00,
+      kind: 'transfer',
+      targetAccount: 'a2',
+    },
     { primary: 't1', paired: 't2', transferGroup: 'tg-bulk' },
   )
 
@@ -169,31 +231,47 @@ test('bulk actions and CSV import batch tagging and revert', () => {
 
   // Bulk update date syncs paired transfer leg too
   const dateUpdated = bulkUpdateMovements(ledger, ['csv-1', 't1'], { date: '2026-11-05' })
-  assert.equal(dateUpdated.movements.find(m => m.id === 'csv-1')?.date, '2026-11-05')
-  assert.equal(dateUpdated.movements.find(m => m.id === 't1')?.date, '2026-11-05')
-  assert.equal(dateUpdated.movements.find(m => m.id === 't2')?.date, '2026-11-05')
+  assert.equal(dateUpdated.movements.find((m) => m.id === 'csv-1')?.date, '2026-11-05')
+  assert.equal(dateUpdated.movements.find((m) => m.id === 't1')?.date, '2026-11-05')
+  assert.equal(dateUpdated.movements.find((m) => m.id === 't2')?.date, '2026-11-05')
 
   // Bulk account move rejects moving one transfer leg onto its pair's account
   assert.throws(() => bulkUpdateMovements(ledger, ['t1'], { account: 'a2' }))
 
   // Bulk account move succeeds for regular movements
   const moved = bulkUpdateMovements(ledger, ['csv-1'], { account: 'a2' })
-  assert.equal(moved.movements.find(m => m.id === 'csv-1')?.account, 'a2')
+  assert.equal(moved.movements.find((m) => m.id === 'csv-1')?.account, 'a2')
 
   // Bulk delete removes paired transfer leg atomically
   const bulkDeleted = bulkDeleteMovements(ledger, ['csv-1', 't1'])
-  assert.deepEqual(bulkDeleted.movements.map(m => m.id), ['csv-2'])
+  assert.deepEqual(
+    bulkDeleted.movements.map((m) => m.id),
+    ['csv-2'],
+  )
 
   // Revert entire CSV import batch in one step
   const revertedBatch = deleteImportBatch(ledger, 'batch-1')
-  assert.deepEqual(revertedBatch.movements.map(m => m.id), ['t1', 't2'])
+  assert.deepEqual(
+    revertedBatch.movements.map((m) => m.id),
+    ['t1', 't2'],
+  )
   assert.equal(listImportBatches(revertedBatch.movements).length, 0)
 })
 
 test('shared spaces and shared expenses CRUD with immediate net balance recalculation', () => {
   let ledger = addSpace(empty, { name: 'Casa', member: 'Alex' }, 'sp-1')
-  ledger = addSharedExpense(ledger, 'sp-1', { label: 'Bolletta', cents: 100_00, payer: 'me' }, 'ex-1')
-  ledger = addSharedExpense(ledger, 'sp-1', { label: 'Spesa', cents: 40_00, payer: 'other' }, 'ex-2')
+  ledger = addSharedExpense(
+    ledger,
+    'sp-1',
+    { label: 'Bolletta', cents: 100_00, payer: 'me' },
+    'ex-1',
+  )
+  ledger = addSharedExpense(
+    ledger,
+    'sp-1',
+    { label: 'Spesa', cents: 40_00, payer: 'other' },
+    'ex-2',
+  )
   // Alex owes 50 - 20 = 30
   assert.equal(sharedSpaceNet(ledger.spaces[0]), 30_00)
 
@@ -201,7 +279,11 @@ test('shared spaces and shared expenses CRUD with immediate net balance recalcul
   assert.equal(ledger.spaces[0].name, 'Appartamento')
   assert.equal(ledger.spaces[0].member, 'Sam')
 
-  ledger = updateSharedExpense(ledger, 'sp-1', 'ex-2', { label: 'Spesa grande', cents: 120_00, payer: 'other' })
+  ledger = updateSharedExpense(ledger, 'sp-1', 'ex-2', {
+    label: 'Spesa grande',
+    cents: 120_00,
+    payer: 'other',
+  })
   // Alex/Sam owes 50 - 60 = -10 (I owe 10)
   assert.equal(sharedSpaceNet(ledger.spaces[0]), -10_00)
 
@@ -217,7 +299,11 @@ test('undo/redo history stack caps at 30 snapshots and clears on new edit or loc
   let current: Ledger = empty
 
   for (let i = 1; i <= MAX_HISTORY + 5; i++) {
-    const next = addAccount(current, { name: `Conto ${i}`, provider: 'Altro', opening: i * 100 }, `a-${i}`)
+    const next = addAccount(
+      current,
+      { name: `Conto ${i}`, provider: 'Altro', opening: i * 100 },
+      `a-${i}`,
+    )
     history = pushHistory(history, current, `Add ${i}`)
     current = next
   }
@@ -258,7 +344,14 @@ test('backward compatibility with legacy vaults lacking optional metadata fields
   const legacy: Ledger = {
     accounts: [{ id: 'old-a', name: 'Vecchio Conto', provider: 'ING', opening: 1000 }],
     movements: [
-      { id: 'old-m1', account: 'old-a', date: '2026-01-10', label: 'Legacy transfer', cents: -500, kind: 'transfer' },
+      {
+        id: 'old-m1',
+        account: 'old-a',
+        date: '2026-01-10',
+        label: 'Legacy transfer',
+        cents: -500,
+        kind: 'transfer',
+      },
     ],
     spaces: [],
   }

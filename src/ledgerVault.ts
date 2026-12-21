@@ -34,7 +34,8 @@ export type ImportBatch = {
   rowCount: number
   netCents: number
 }
-export type CategoryColorToken = 'forest' | 'sage' | 'amber' | 'terracotta' | 'slate' | 'plum' | 'teal' | 'ochre'
+export type CategoryColorToken =
+  'forest' | 'sage' | 'amber' | 'terracotta' | 'slate' | 'plum' | 'teal' | 'ochre'
 export type Category = {
   id: string
   name: string
@@ -52,12 +53,7 @@ export type CategoryBudget = {
   startMonth?: string
 }
 export type RecurringFrequency =
-  | 'weekly'
-  | 'biweekly'
-  | 'monthly'
-  | 'monthly-last'
-  | 'quarterly'
-  | 'yearly'
+  'weekly' | 'biweekly' | 'monthly' | 'monthly-last' | 'quarterly' | 'yearly'
 export type WeekendShift = 'none' | 'previous' | 'next'
 export type RecurringScheduleBase = {
   id: string
@@ -123,11 +119,7 @@ export type Ledger = {
 }
 
 export type VaultErrorCode =
-  | 'wrong-passphrase'
-  | 'invalid-json'
-  | 'invalid-schema'
-  | 'backup-conflict'
-  | 'storage-failure'
+  'wrong-passphrase' | 'invalid-json' | 'invalid-schema' | 'backup-conflict' | 'storage-failure'
 
 export class VaultError extends Error {
   readonly code: VaultErrorCode
@@ -146,7 +138,11 @@ const ENCODE_CHUNK_BYTES = 12_288 // Multiple of 3 bytes so intermediate btoa ch
 const DECODE_CHUNK_CHARS = 16_384 // Multiple of 4 base64 characters.
 const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 
-type DecodedEnvelope = { salt: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; data: Uint8Array<ArrayBuffer> }
+type DecodedEnvelope = {
+  salt: Uint8Array<ArrayBuffer>
+  iv: Uint8Array<ArrayBuffer>
+  data: Uint8Array<ArrayBuffer>
+}
 
 function invalidEnvelopeError(fromBackup: boolean, cause?: unknown): VaultError {
   return new VaultError(
@@ -227,7 +223,11 @@ function parseEnvelope(source: string, fromBackup: boolean): DecodedEnvelope {
       data: decodeByteArray(record.data, fromBackup),
     }
   }
-  if (envelope.salt.byteLength !== 16 || envelope.iv.byteLength !== 12 || envelope.data.byteLength < 16) {
+  if (
+    envelope.salt.byteLength !== 16 ||
+    envelope.iv.byteLength !== 12 ||
+    envelope.data.byteLength < 16
+  ) {
     throw invalidEnvelopeError(fromBackup)
   }
   return envelope
@@ -255,7 +255,8 @@ function parseLedger(plaintext: string): Ledger {
     !Array.isArray((parsed as Ledger).accounts) ||
     !Array.isArray((parsed as Ledger).movements) ||
     !Array.isArray((parsed as Ledger).spaces) ||
-    ((parsed as Ledger).recurringSchedules !== undefined && !Array.isArray((parsed as Ledger).recurringSchedules))
+    ((parsed as Ledger).recurringSchedules !== undefined &&
+      !Array.isArray((parsed as Ledger).recurringSchedules))
   ) {
     throw new VaultError(
       'invalid-schema',
@@ -278,12 +279,18 @@ export async function resetVault() {
   try {
     raw = readStorage()
   } catch (cause) {
-    throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Ricarica la pagina e riprova.')
+    throw toStorageError(
+      cause,
+      'Impossibile accedere allo spazio locale del dispositivo. Ricarica la pagina e riprova.',
+    )
   }
   try {
     await clearStorage(raw)
   } catch (cause) {
-    throw toStorageError(cause, 'Impossibile azzerare l’archivio locale. Verifica i permessi di archiviazione e riprova.')
+    throw toStorageError(
+      cause,
+      'Impossibile azzerare l’archivio locale. Verifica i permessi di archiviazione e riprova.',
+    )
   }
 }
 
@@ -292,7 +299,10 @@ export async function unlockVault(password: string, backup?: string, options?: U
   try {
     raw = readStorage()
   } catch (cause) {
-    throw toStorageError(cause, 'Impossibile leggere lo spazio locale del dispositivo. Ricarica la pagina e riprova.')
+    throw toStorageError(
+      cause,
+      'Impossibile leggere lo spazio locale del dispositivo. Ricarica la pagina e riprova.',
+    )
   }
   const fromBackup = backup !== undefined
   if (fromBackup && raw !== null && !options?.replace) {
@@ -305,18 +315,21 @@ export async function unlockVault(password: string, backup?: string, options?: U
   const stored = source !== null ? parseEnvelope(source, fromBackup) : undefined
   const salt = stored ? stored.salt : crypto.getRandomValues(new Uint8Array(16))
   const saltBase64 = encodeBase64(salt)
-  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveKey'])
+  const material = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, [
+    'deriveKey',
+  ])
   const key = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' },
-    material, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'],
+    material,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
   )
   let ledger: Ledger
   if (stored) {
     let decrypted: ArrayBuffer
     try {
-      decrypted = await crypto.subtle.decrypt(
-        { name: 'AES-GCM', iv: stored.iv }, key, stored.data,
-      )
+      decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: stored.iv }, key, stored.data)
     } catch (cause) {
       throw new VaultError(
         'wrong-passphrase',
@@ -333,15 +346,28 @@ export async function unlockVault(password: string, backup?: string, options?: U
   let revision = raw
   let currentLedger = ledger
   async function save(next: Ledger, previous: Ledger = currentLedger) {
-    if (previous !== currentLedger) throw new VaultError('storage-failure', 'Archivio aggiornato durante l’operazione. Riprova.')
+    if (previous !== currentLedger)
+      throw new VaultError('storage-failure', 'Archivio aggiornato durante l’operazione. Riprova.')
     const expected = revision
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
-    const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
+    const data = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      encoder.encode(JSON.stringify(next)),
+    )
+    const serialized = JSON.stringify({
+      v: 2,
+      salt: saltBase64,
+      iv: encodeBase64(iv),
+      data: encodeBase64(new Uint8Array(data)),
+    })
     try {
       await writeStorage(expected, serialized)
     } catch (cause) {
-      throw toStorageError(cause, 'Impossibile salvare l’archivio nello spazio locale. Verifica lo spazio disponibile o le impostazioni di privacy del browser e riprova.')
+      throw toStorageError(
+        cause,
+        'Impossibile salvare l’archivio nello spazio locale. Verifica lo spazio disponibile o le impostazioni di privacy del browser e riprova.',
+      )
     }
     revision = serialized
     currentLedger = next

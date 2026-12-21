@@ -19,7 +19,10 @@ import {
   upsertCategoryBudget,
 } from '../src/categoriesBudgets.ts'
 import { applyImportBatch, prepareHistoryWithOptions } from '../src/historyImport.ts'
-import { buildPrivateLedgerCopilotContext, derivePeriodMovements } from '../src/privateLedgerDerivations.ts'
+import {
+  buildPrivateLedgerCopilotContext,
+  derivePeriodMovements,
+} from '../src/privateLedgerDerivations.ts'
 import { formatCents } from '../src/formatters.ts'
 
 const store = new Map<string, string>()
@@ -55,11 +58,46 @@ function baseLedger(): Ledger {
       { id: 'acc-2', name: 'Revolut', provider: 'Revolut', opening: 50_000 },
     ],
     movements: [
-      { id: 'm1', account: 'acc-1', date: '2026-01-05', label: 'Esselunga Milano', cents: -8_500, kind: 'expense' },
-      { id: 'm2', account: 'acc-1', date: '2026-01-12', label: 'Pizzeria Da Mario', cents: -3_200, kind: 'expense' },
-      { id: 'm3', account: 'acc-1', date: '2026-01-15', label: 'Stipendio Azienda', cents: 250_000, kind: 'income' },
-      { id: 'm4', account: 'acc-1', date: '2026-01-20', label: 'Giroconto Revolut', cents: -20_000, kind: 'transfer' },
-      { id: 'm5', account: 'acc-2', date: '2026-01-20', label: 'Giroconto Revolut', cents: 20_000, kind: 'transfer' },
+      {
+        id: 'm1',
+        account: 'acc-1',
+        date: '2026-01-05',
+        label: 'Esselunga Milano',
+        cents: -8_500,
+        kind: 'expense',
+      },
+      {
+        id: 'm2',
+        account: 'acc-1',
+        date: '2026-01-12',
+        label: 'Pizzeria Da Mario',
+        cents: -3_200,
+        kind: 'expense',
+      },
+      {
+        id: 'm3',
+        account: 'acc-1',
+        date: '2026-01-15',
+        label: 'Stipendio Azienda',
+        cents: 250_000,
+        kind: 'income',
+      },
+      {
+        id: 'm4',
+        account: 'acc-1',
+        date: '2026-01-20',
+        label: 'Giroconto Revolut',
+        cents: -20_000,
+        kind: 'transfer',
+      },
+      {
+        id: 'm5',
+        account: 'acc-2',
+        date: '2026-01-20',
+        label: 'Giroconto Revolut',
+        cents: 20_000,
+        kind: 'transfer',
+      },
     ],
     spaces: [],
   }
@@ -85,15 +123,15 @@ test('category CRUD: create, rename, duplicate rejection, and cascading delete l
   assert.equal(renamed.ok, true)
   if (!renamed.ok) return
   ledger = renamed.ledger
-  assert.equal(ledger.categories?.find(c => c.id === 'cat-food')?.name, 'Alimentari')
-  assert.equal(ledger.categories?.find(c => c.id === 'cat-food')?.color, 'sage')
+  assert.equal(ledger.categories?.find((c) => c.id === 'cat-food')?.name, 'Alimentari')
+  assert.equal(ledger.categories?.find((c) => c.id === 'cat-food')?.color, 'sage')
 
   // Assign category to movement, add rule and budget for cat-food
   ledger = assignMovementCategory(ledger, 'm1', 'cat-food')
   // Transfers must ignore category assignment
   ledger = assignMovementCategory(ledger, 'm4', 'cat-food')
-  assert.equal(ledger.movements.find(m => m.id === 'm1')?.categoryId, 'cat-food')
-  assert.equal(ledger.movements.find(m => m.id === 'm4')?.categoryId, undefined)
+  assert.equal(ledger.movements.find((m) => m.id === 'm1')?.categoryId, 'cat-food')
+  assert.equal(ledger.movements.find((m) => m.id === 'm4')?.categoryId, undefined)
 
   const ruleRes = createPayeeRule(ledger, 'esselunga', 'cat-food', 'rule-1')
   assert.equal(ruleRes.ok, true)
@@ -110,7 +148,7 @@ test('category CRUD: create, rename, duplicate rejection, and cascading delete l
   assert.equal(ledger.categories?.length, 1)
   assert.equal(ledger.categories?.[0].id, 'cat-dining')
   assert.equal(ledger.movements.length, 5)
-  assert.equal(ledger.movements.find(m => m.id === 'm1')?.categoryId, undefined)
+  assert.equal(ledger.movements.find((m) => m.id === 'm1')?.categoryId, undefined)
   assert.equal(ledger.payeeRules?.length, 0)
   assert.equal(ledger.budgets?.length, 0)
 })
@@ -159,13 +197,16 @@ test('ordered keyword payee rules match case-insensitively, reorder cleanly, and
 
   const applied = applyPayeeRulesToLedger(ledger)
   assert.equal(applied.matchedCount, 1) // Only m1 matched; m2 already categorized, m4/m5 are transfers
-  assert.equal(applied.ledger.movements.find(m => m.id === 'm1')?.categoryId, 'cat-esselunga')
-  assert.equal(applied.ledger.movements.find(m => m.id === 'm2')?.categoryId, 'cat-market')
-  assert.equal(applied.ledger.movements.find(m => m.id === 'm4')?.categoryId, undefined)
+  assert.equal(applied.ledger.movements.find((m) => m.id === 'm1')?.categoryId, 'cat-esselunga')
+  assert.equal(applied.ledger.movements.find((m) => m.id === 'm2')?.categoryId, 'cat-market')
+  assert.equal(applied.ledger.movements.find((m) => m.id === 'm4')?.categoryId, undefined)
 
   // Delete rule
   const afterDelete = deletePayeeRule(applied.ledger, 'r2')
-  assert.equal(afterDelete.payeeRules?.some(r => r.id === 'r2'), false)
+  assert.equal(
+    afterDelete.payeeRules?.some((r) => r.id === 'r2'),
+    false,
+  )
 })
 
 test('CSV import evaluates payee rules during preview, preserves deduplication, and persists manual overrides', async () => {
@@ -224,7 +265,10 @@ test('CSV import evaluates payee rules during preview, preserves deduplication, 
   })
   assert.equal(reimport.movements.length, 0)
   assert.equal(reimport.duplicates, 3)
-  assert.equal(afterImport.movements.find(m => m.label === 'Bar Stazione')?.categoryId, 'cat-food')
+  assert.equal(
+    afterImport.movements.find((m) => m.label === 'Bar Stazione')?.categoryId,
+    'cat-food',
+  )
 })
 
 test('monthly budget breakdown computes rollover surplus, overspent deficit, non-rollover reset, and excludes transfers', () => {
@@ -243,30 +287,85 @@ test('monthly budget breakdown computes rollover surplus, overspent deficit, non
     ],
     movements: [
       // Month 1 (2026-01): food spent 220 EUR (surplus +80 EUR), fun spent 140 EUR (no rollover)
-      { id: 'm1', account: 'acc-1', date: '2026-01-10', label: 'Spesa', cents: -22_000, kind: 'expense', categoryId: 'cat-food' },
-      { id: 'm2', account: 'acc-1', date: '2026-01-12', label: 'Concerto', cents: -14_000, kind: 'expense', categoryId: 'cat-fun' },
+      {
+        id: 'm1',
+        account: 'acc-1',
+        date: '2026-01-10',
+        label: 'Spesa',
+        cents: -22_000,
+        kind: 'expense',
+        categoryId: 'cat-food',
+      },
+      {
+        id: 'm2',
+        account: 'acc-1',
+        date: '2026-01-12',
+        label: 'Concerto',
+        cents: -14_000,
+        kind: 'expense',
+        categoryId: 'cat-fun',
+      },
       // Transfer with a stray categoryId MUST NOT count toward expense totals
-      { id: 'm-tr', account: 'acc-1', date: '2026-01-15', label: 'Giroconto', cents: -50_000, kind: 'transfer', categoryId: 'cat-food' },
+      {
+        id: 'm-tr',
+        account: 'acc-1',
+        date: '2026-01-15',
+        label: 'Giroconto',
+        cents: -50_000,
+        kind: 'transfer',
+        categoryId: 'cat-food',
+      },
       // Month 2 (2026-02): food available = 300 + 80 = 380 EUR; spent 410 EUR -> remaining -30 EUR
-      { id: 'm3', account: 'acc-1', date: '2026-02-08', label: 'Spesa grande', cents: -41_000, kind: 'expense', categoryId: 'cat-food' },
-      { id: 'm4', account: 'acc-1', date: '2026-02-14', label: 'Cinema', cents: -2_500, kind: 'expense', categoryId: 'cat-fun' },
-      { id: 'm5', account: 'acc-1', date: '2026-02-18', label: 'Altro non classificato', cents: -1_500, kind: 'expense' },
+      {
+        id: 'm3',
+        account: 'acc-1',
+        date: '2026-02-08',
+        label: 'Spesa grande',
+        cents: -41_000,
+        kind: 'expense',
+        categoryId: 'cat-food',
+      },
+      {
+        id: 'm4',
+        account: 'acc-1',
+        date: '2026-02-14',
+        label: 'Cinema',
+        cents: -2_500,
+        kind: 'expense',
+        categoryId: 'cat-fun',
+      },
+      {
+        id: 'm5',
+        account: 'acc-1',
+        date: '2026-02-18',
+        label: 'Altro non classificato',
+        cents: -1_500,
+        kind: 'expense',
+      },
       // Month 3 (2026-03): food rollover = -30 EUR, available = 300 - 30 = 270 EUR; spent 100 EUR -> remaining +170 EUR
-      { id: 'm6', account: 'acc-1', date: '2026-03-04', label: 'Spesa marzo', cents: -10_000, kind: 'expense', categoryId: 'cat-food' },
+      {
+        id: 'm6',
+        account: 'acc-1',
+        date: '2026-03-04',
+        label: 'Spesa marzo',
+        cents: -10_000,
+        kind: 'expense',
+        categoryId: 'cat-food',
+      },
     ],
     spaces: [],
   }
 
   const jan = computeMonthlyCategoryBreakdown(ledger, '2026-01')
-  const janFood = jan.rows.find(r => r.category.id === 'cat-food')!
+  const janFood = jan.rows.find((r) => r.category.id === 'cat-food')!
   assert.equal(janFood.budgetedCents, 30_000)
   assert.equal(janFood.rolloverCents, 0)
   assert.equal(janFood.spentCents, 22_000)
   assert.equal(janFood.remainingCents, 8_000)
 
   const feb = computeMonthlyCategoryBreakdown(ledger, '2026-02')
-  const febFood = feb.rows.find(r => r.category.id === 'cat-food')!
-  const febFun = feb.rows.find(r => r.category.id === 'cat-fun')!
+  const febFood = feb.rows.find((r) => r.category.id === 'cat-food')!
+  const febFun = feb.rows.find((r) => r.category.id === 'cat-fun')!
   assert.equal(febFood.rolloverCents, 8_000)
   assert.equal(febFood.availableCents, 38_000)
   assert.equal(febFood.spentCents, 41_000)
@@ -279,7 +378,7 @@ test('monthly budget breakdown computes rollover surplus, overspent deficit, non
   assert.equal(feb.totalSpentCents, 45_000)
 
   const mar = computeMonthlyCategoryBreakdown(ledger, '2026-03')
-  const marFood = mar.rows.find(r => r.category.id === 'cat-food')!
+  const marFood = mar.rows.find((r) => r.category.id === 'cat-food')!
   assert.equal(marFood.rolloverCents, -3_000)
   assert.equal(marFood.availableCents, 27_000)
   assert.equal(marFood.spentCents, 10_000)
@@ -288,7 +387,7 @@ test('monthly budget breakdown computes rollover surplus, overspent deficit, non
   // Removing a budget keeps category and spent tracking intact
   const withoutBudget = removeCategoryBudget(ledger, 'cat-fun')
   const febAfterRemove = computeMonthlyCategoryBreakdown(withoutBudget, '2026-02')
-  const funRow = febAfterRemove.rows.find(r => r.category.id === 'cat-fun')!
+  const funRow = febAfterRemove.rows.find((r) => r.category.id === 'cat-fun')!
   assert.equal(funRow.hasBudget, false)
   assert.equal(funRow.spentCents, 2_500)
 })
@@ -297,21 +396,51 @@ test('derivePeriodMovements filters by category and uncategorized, and Copilot c
   const ledger: Ledger = {
     accounts: [{ id: 'acc-1', name: 'ING', provider: 'ING', opening: 100_000 }],
     categories: [{ id: 'cat-food', name: 'Alimentari', color: 'forest' }],
-    budgets: [{ categoryId: 'cat-food', monthlyLimitCents: 20_000, rollover: true, startMonth: '2026-02' }],
+    budgets: [
+      { categoryId: 'cat-food', monthlyLimitCents: 20_000, rollover: true, startMonth: '2026-02' },
+    ],
     movements: [
-      { id: 'm1', account: 'acc-1', date: '2026-02-05', label: 'Esselunga', cents: -7_500, kind: 'expense', categoryId: 'cat-food' },
-      { id: 'm2', account: 'acc-1', date: '2026-02-10', label: 'Farmacia', cents: -2_000, kind: 'expense' },
-      { id: 'm3', account: 'acc-1', date: '2026-02-12', label: 'Stipendio', cents: 200_000, kind: 'income' },
+      {
+        id: 'm1',
+        account: 'acc-1',
+        date: '2026-02-05',
+        label: 'Esselunga',
+        cents: -7_500,
+        kind: 'expense',
+        categoryId: 'cat-food',
+      },
+      {
+        id: 'm2',
+        account: 'acc-1',
+        date: '2026-02-10',
+        label: 'Farmacia',
+        cents: -2_000,
+        kind: 'expense',
+      },
+      {
+        id: 'm3',
+        account: 'acc-1',
+        date: '2026-02-12',
+        label: 'Stipendio',
+        cents: 200_000,
+        kind: 'income',
+      },
     ],
     spaces: [],
   }
 
   const validIds = new Set(['cat-food'])
-  const onlyFood = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', { categoryId: 'cat-food', validCategoryIds: validIds })
+  const onlyFood = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', {
+    categoryId: 'cat-food',
+    validCategoryIds: validIds,
+  })
   assert.equal(onlyFood.period.length, 1)
   assert.equal(onlyFood.periodExpenses, 7_500)
 
-  const onlyUncat = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', { categoryId: UNCATEGORIZED_FILTER, validCategoryIds: validIds })
+  const onlyUncat = derivePeriodMovements(ledger.movements, '2026-02-01', '2026-02-28', {
+    categoryId: UNCATEGORIZED_FILTER,
+    validCategoryIds: validIds,
+  })
   assert.equal(onlyUncat.period.length, 2) // Farmacia + Stipendio
   assert.equal(onlyUncat.periodExpenses, 2_000)
 
@@ -332,7 +461,16 @@ test('derivePeriodMovements filters by category and uncategorized, and Copilot c
 
   const ctx = JSON.parse(ctxRaw) as {
     categoriePeriodo: { categoria: string; speso: string }[]
-    budgetMensile: { mese: string; categorie: { nome: string; budget: string; speso: string; residuo: string; rollover: boolean }[] }
+    budgetMensile: {
+      mese: string
+      categorie: {
+        nome: string
+        budget: string
+        speso: string
+        residuo: string
+        rollover: boolean
+      }[]
+    }
     movimentiRecenti: { descrizione: string; categoria?: string }[]
   }
   assert.equal(ctx.categoriePeriodo.length, 2)
@@ -340,7 +478,10 @@ test('derivePeriodMovements filters by category and uncategorized, and Copilot c
   assert.equal(ctx.budgetMensile.mese, '2026-02')
   assert.equal(ctx.budgetMensile.categorie[0].nome, 'Alimentari')
   assert.equal(ctx.budgetMensile.categorie[0].rollover, true)
-  assert.equal(ctx.movimentiRecenti.find(m => m.descrizione === 'Esselunga')?.categoria, 'Alimentari')
+  assert.equal(
+    ctx.movimentiRecenti.find((m) => m.descrizione === 'Esselunga')?.categoria,
+    'Alimentari',
+  )
 })
 
 test('vault backward compatibility: unlocks legacy backup without categories/rules/budgets and persists them encrypted', async () => {
@@ -348,7 +489,16 @@ test('vault backward compatibility: unlocks legacy backup without categories/rul
   const vault = await unlockVault(passphrase)
   const legacyPayload: Ledger = {
     accounts: [{ id: 'a1', name: 'Conto', provider: 'ING', opening: 10_000 }],
-    movements: [{ id: 'm1', account: 'a1', date: '2026-01-10', label: 'Spesa', cents: -3_000, kind: 'expense' }],
+    movements: [
+      {
+        id: 'm1',
+        account: 'a1',
+        date: '2026-01-10',
+        label: 'Spesa',
+        cents: -3_000,
+        kind: 'expense',
+      },
+    ],
     spaces: [],
   }
   await vault.save(legacyPayload)

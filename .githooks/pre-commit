@@ -18,8 +18,8 @@ if [ -n "$staged_py" ]; then
   mypy
 fi
 
-staged_frontend="$(git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs')"
-if [ -n "$staged_frontend" ]; then
+staged_frontend_lint="$(git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs')"
+if [ -n "$staged_frontend_lint" ]; then
   if [ -x ./node_modules/.bin/oxlint ]; then
     oxlint_bin='./node_modules/.bin/oxlint'
   elif command -v oxlint >/dev/null 2>&1; then
@@ -29,6 +29,22 @@ if [ -n "$staged_frontend" ]; then
     exit 1
   fi
   git diff --cached --name-only -z --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs' | xargs -0 "$oxlint_bin" --deny-warnings --
+fi
+
+staged_frontend_format="$(git diff --cached --name-only --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs' '*.css')"
+if [ -n "$staged_frontend_format" ]; then
+  if [ -x ./node_modules/.bin/prettier ]; then
+    prettier_bin='./node_modules/.bin/prettier'
+  elif command -v prettier >/dev/null 2>&1; then
+    prettier_bin='prettier'
+  else
+    echo 'Frontend format BLOCKED: Install dependencies (npm ci) so prettier is available before committing frontend changes.' >&2
+    exit 1
+  fi
+  if ! git diff --cached --name-only -z --diff-filter=ACMR -- '*.ts' '*.tsx' '*.js' '*.mjs' '*.css' | xargs -0 "$prettier_bin" --check --; then
+    echo 'Frontend format BLOCKED: Run `npm run format` before committing frontend changes.' >&2
+    exit 1
+  fi
 fi
 
 staged_rs="$(git diff --cached --name-only --diff-filter=ACMR -- '*.rs')"

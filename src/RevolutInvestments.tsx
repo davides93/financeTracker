@@ -22,8 +22,12 @@ const revolutFieldLabels: Record<string, string> = {
   pnl: 'Profitti e perdite CSV',
 }
 
-export function RevolutInvestments({ snapshot, save }: {
-  snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>
+export function RevolutInvestments({
+  snapshot,
+  save,
+}: {
+  snapshot?: RevolutSnapshot
+  save: (snapshot: RevolutSnapshot) => Promise<void>
 }) {
   const [preview, setPreview] = useState<RevolutSnapshot>()
   const { busy, error, clearError, run } = useAsyncGuard('Operazione non riuscita.')
@@ -39,94 +43,196 @@ export function RevolutInvestments({ snapshot, save }: {
       setMovementsOpen(false)
     }
   }
-  return <article className="panel investment-panel">
-    <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
-    <p>Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo. Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale a zero.</p>
-    <form noValidate onSubmit={event => {
-      event.preventDefault()
-      const form = new FormData(event.currentTarget)
-      setPreview(undefined)
-      const account = form.get('account')
-      const pnl = form.get('pnl')
-      const nextErrors: FieldErrors = {}
-      const accountFile = account instanceof File && account.size > 0 ? account : undefined
-      const pnlFile = pnl instanceof File && pnl.size > 0 ? pnl : undefined
-      if (!accountFile) nextErrors.account = 'Seleziona il file CSV dell’estratto Trading.'
-      else if (accountFile.size > 2_000_000) nextErrors.account = 'Il file Estratto Trading supera il limite di 2 MB.'
-      if (!pnlFile) nextErrors.pnl = 'Seleziona il file CSV Profitti e perdite.'
-      else if (pnlFile.size > 2_000_000) nextErrors.pnl = 'Il file Profitti e perdite supera il limite di 2 MB.'
-      if (accountFile && pnlFile && !nextErrors.account && !nextErrors.pnl && accountFile.size + pnlFile.size > 2_000_000) {
-        nextErrors.account = 'La dimensione combinata dei due CSV supera 2 MB.'
-        nextErrors.pnl = 'La dimensione combinata dei due CSV supera 2 MB.'
-      }
-      if (Object.keys(nextErrors).length > 0) {
-        clearError()
-        revolutErrors.setErrors(nextErrors)
-        return
-      }
-      if (!accountFile || !pnlFile) return
-      revolutErrors.clearErrors()
-      void run(async () => {
-        const response = await fetch('/api/revolut-preview', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ account: await accountFile.text(), pnl: await pnlFile.text() }),
-        })
-        if (!response.ok) throw new Error('Verifica il formato degli estratti, la riconciliazione delle vendite e che il servizio sul computer sia attivo.')
-        setPreview(await response.json() as RevolutSnapshot)
-      })
-    }}>
-      <FormErrorSummary
-        errors={revolutErrors.errors}
-        fieldLabels={revolutFieldLabels}
-        fieldId={revolutErrors.fieldId}
-        submitCount={revolutErrors.submitCount}
-        actionLabel="continuare"
-      />
-      <FormField label="Estratto Trading CSV" id={revolutErrors.fieldId('account')} error={revolutErrors.errors.account}>
-        {props => (
-          <input
-            {...props}
-            type="file"
-            name="account"
-            accept=".csv,text/csv"
-            required
-            onChange={() => revolutErrors.clearField('account')}
-          />
-        )}
-      </FormField>
-      <FormField label="Profitti e perdite CSV" id={revolutErrors.fieldId('pnl')} error={revolutErrors.errors.pnl}>
-        {props => (
-          <input
-            {...props}
-            type="file"
-            name="pnl"
-            accept=".csv,text/csv"
-            required
-            onChange={() => revolutErrors.clearField('pnl')}
-          />
-        )}
-      </FormField>
-      <div className="form-submit-slot">
-        <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
-      </div>
-    </form>
-    {error && <p role="alert" className="operational-alert">{error}</p>}
-    {visible && <>
-      <p>{preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti · {visible.positions.filter(p => p.open).length} posizioni aperte · {visible.realized_pnl_lots} lotti venduti riconciliati</p>
-      <p>Dal {visible.first_transaction.slice(0, 10)} al {visible.last_transaction.slice(0, 10)} · cassa ricostruita {Object.entries(visible.cash).map(([currency, amount]) => `${amount} ${currency}`).join(', ') || '—'}</p>
-      {visible.warnings.length > 0 && <p>{visible.warnings.length} variazioni di prezzo anomale da verificare, ad esempio per frazionamenti.</p>}
-      <details onToggle={event => setPositionsOpen(event.currentTarget.open)}><summary>Posizioni aperte</summary>{positionsOpen && <ul>{visible.positions.filter(p => p.open).map(p => <li key={`${p.broker_ticker}-${p.currency}`}>{p.broker_ticker} · {p.quantity} quote · {p.currency}</li>)}</ul>}</details>
-      <details onToggle={event => setMovementsOpen(event.currentTarget.open)}><summary>Movimenti Revolut Investimenti</summary>{movementsOpen && <PaginatedList
-        items={visible.movements}
-        resetKey={visible}
-        getKey={(_, index) => index}
-        renderItem={m => <>{m.date.slice(0, 10)} · {m.type} {m.ticker} · {m.amount} {m.currency}</>}
-      />}</details>
-      <p>Questo import salva lo storico Trading separatamente. Per aggiornare il rapporto e gli scenari usa “Valorizza le posizioni Revolut” e conferma l’anteprima delle quotazioni.</p>
-    </>}
-    {preview && <>
-      <button className="connect" disabled={busy} onClick={() => void run(async () => { await save(preview); setPreview(undefined) })}>Salva storico Revolut</button>
-      <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
-    </>}
-  </article>
+  return (
+    <article className="panel investment-panel">
+      <h2>Importa Revolut Investimenti</h2>
+      {nativeStorage && (
+        <p>
+          L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser
+          collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già
+          importato per valorizzarlo offline.
+        </p>
+      )}
+      <p>
+        Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo.
+        Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale
+        a zero.
+      </p>
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          setPreview(undefined)
+          const account = form.get('account')
+          const pnl = form.get('pnl')
+          const nextErrors: FieldErrors = {}
+          const accountFile = account instanceof File && account.size > 0 ? account : undefined
+          const pnlFile = pnl instanceof File && pnl.size > 0 ? pnl : undefined
+          if (!accountFile) nextErrors.account = 'Seleziona il file CSV dell’estratto Trading.'
+          else if (accountFile.size > 2_000_000)
+            nextErrors.account = 'Il file Estratto Trading supera il limite di 2 MB.'
+          if (!pnlFile) nextErrors.pnl = 'Seleziona il file CSV Profitti e perdite.'
+          else if (pnlFile.size > 2_000_000)
+            nextErrors.pnl = 'Il file Profitti e perdite supera il limite di 2 MB.'
+          if (
+            accountFile &&
+            pnlFile &&
+            !nextErrors.account &&
+            !nextErrors.pnl &&
+            accountFile.size + pnlFile.size > 2_000_000
+          ) {
+            nextErrors.account = 'La dimensione combinata dei due CSV supera 2 MB.'
+            nextErrors.pnl = 'La dimensione combinata dei due CSV supera 2 MB.'
+          }
+          if (Object.keys(nextErrors).length > 0) {
+            clearError()
+            revolutErrors.setErrors(nextErrors)
+            return
+          }
+          if (!accountFile || !pnlFile) return
+          revolutErrors.clearErrors()
+          void run(async () => {
+            const response = await fetch('/api/revolut-preview', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                account: await accountFile.text(),
+                pnl: await pnlFile.text(),
+              }),
+            })
+            if (!response.ok)
+              throw new Error(
+                'Verifica il formato degli estratti, la riconciliazione delle vendite e che il servizio sul computer sia attivo.',
+              )
+            setPreview((await response.json()) as RevolutSnapshot)
+          })
+        }}
+      >
+        <FormErrorSummary
+          errors={revolutErrors.errors}
+          fieldLabels={revolutFieldLabels}
+          fieldId={revolutErrors.fieldId}
+          submitCount={revolutErrors.submitCount}
+          actionLabel="continuare"
+        />
+        <FormField
+          label="Estratto Trading CSV"
+          id={revolutErrors.fieldId('account')}
+          error={revolutErrors.errors.account}
+        >
+          {(props) => (
+            <input
+              {...props}
+              type="file"
+              name="account"
+              accept=".csv,text/csv"
+              required
+              onChange={() => revolutErrors.clearField('account')}
+            />
+          )}
+        </FormField>
+        <FormField
+          label="Profitti e perdite CSV"
+          id={revolutErrors.fieldId('pnl')}
+          error={revolutErrors.errors.pnl}
+        >
+          {(props) => (
+            <input
+              {...props}
+              type="file"
+              name="pnl"
+              accept=".csv,text/csv"
+              required
+              onChange={() => revolutErrors.clearField('pnl')}
+            />
+          )}
+        </FormField>
+        <div className="form-submit-slot">
+          <button className="connect" disabled={busy || nativeStorage}>
+            Analizza estratti Revolut
+          </button>
+        </div>
+      </form>
+      {error && (
+        <p role="alert" className="operational-alert">
+          {error}
+        </p>
+      )}
+      {visible && (
+        <>
+          <p>
+            {preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti ·{' '}
+            {visible.positions.filter((p) => p.open).length} posizioni aperte ·{' '}
+            {visible.realized_pnl_lots} lotti venduti riconciliati
+          </p>
+          <p>
+            Dal {visible.first_transaction.slice(0, 10)} al {visible.last_transaction.slice(0, 10)}{' '}
+            · cassa ricostruita{' '}
+            {Object.entries(visible.cash)
+              .map(([currency, amount]) => `${amount} ${currency}`)
+              .join(', ') || '—'}
+          </p>
+          {visible.warnings.length > 0 && (
+            <p>
+              {visible.warnings.length} variazioni di prezzo anomale da verificare, ad esempio per
+              frazionamenti.
+            </p>
+          )}
+          <details onToggle={(event) => setPositionsOpen(event.currentTarget.open)}>
+            <summary>Posizioni aperte</summary>
+            {positionsOpen && (
+              <ul>
+                {visible.positions
+                  .filter((p) => p.open)
+                  .map((p) => (
+                    <li key={`${p.broker_ticker}-${p.currency}`}>
+                      {p.broker_ticker} · {p.quantity} quote · {p.currency}
+                    </li>
+                  ))}
+              </ul>
+            )}
+          </details>
+          <details onToggle={(event) => setMovementsOpen(event.currentTarget.open)}>
+            <summary>Movimenti Revolut Investimenti</summary>
+            {movementsOpen && (
+              <PaginatedList
+                items={visible.movements}
+                resetKey={visible}
+                getKey={(_, index) => index}
+                renderItem={(m) => (
+                  <>
+                    {m.date.slice(0, 10)} · {m.type} {m.ticker} · {m.amount} {m.currency}
+                  </>
+                )}
+              />
+            )}
+          </details>
+          <p>
+            Questo import salva lo storico Trading separatamente. Per aggiornare il rapporto e gli
+            scenari usa “Valorizza le posizioni Revolut” e conferma l’anteprima delle quotazioni.
+          </p>
+        </>
+      )}
+      {preview && (
+        <>
+          <button
+            className="connect"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await save(preview)
+                setPreview(undefined)
+              })
+            }
+          >
+            Salva storico Revolut
+          </button>
+          <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>
+            Scarta anteprima
+          </button>
+        </>
+      )}
+    </article>
+  )
 }

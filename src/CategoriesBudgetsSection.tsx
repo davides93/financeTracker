@@ -26,7 +26,9 @@ import type { FieldErrors } from './useFieldErrors'
 const money = formatCents
 const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
 
-function parsePositiveOrZeroCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
+function parsePositiveOrZeroCents(
+  value: string,
+): { ok: true; value: number } | { ok: false; error: string } {
   const trimmed = value.trim()
   if (!trimmed) return { ok: false, error: 'Inserisci un importo in EUR.' }
   const normalized = trimmed.replace(',', '.')
@@ -65,15 +67,19 @@ export function MonthlyBudgetPanel({
   onNavigateToSpese?: () => void
 }) {
   const hasCategories = breakdown.rows.length > 0
-  const hasAnyBudget = breakdown.rows.some(r => r.hasBudget)
+  const hasAnyBudget = breakdown.rows.some((r) => r.hasBudget)
 
   return (
-    <article className="panel investment-panel budget-panel" aria-label="Budget mensile per categoria">
+    <article
+      className="panel investment-panel budget-panel"
+      aria-label="Budget mensile per categoria"
+    >
       <div className="budget-panel-header">
         <div>
           <h2>Budget mensile per categoria</h2>
           <p className="budget-panel-subtitle">
-            {formatYearMonthIt(selectedMonth)} · i trasferimenti tra conti sono esclusi dalle spese di categoria
+            {formatYearMonthIt(selectedMonth)} · i trasferimenti tra conti sono esclusi dalle spese
+            di categoria
           </p>
         </div>
         <div className="budget-month-controls" role="group" aria-label="Seleziona mese del budget">
@@ -89,7 +95,7 @@ export function MonthlyBudgetPanel({
             type="month"
             aria-label="Mese di riferimento"
             value={selectedMonth}
-            onChange={e => {
+            onChange={(e) => {
               if (e.target.value) onChangeMonth(e.target.value)
             }}
           />
@@ -124,7 +130,15 @@ export function MonthlyBudgetPanel({
             </div>
             <div className="budget-stat">
               <span>Riporto</span>
-              <strong className={breakdown.totalRolloverCents > 0 ? 'positive' : breakdown.totalRolloverCents < 0 ? 'negative' : ''}>
+              <strong
+                className={
+                  breakdown.totalRolloverCents > 0
+                    ? 'positive'
+                    : breakdown.totalRolloverCents < 0
+                      ? 'negative'
+                      : ''
+                }
+              >
                 {hasAnyBudget ? signedMoney(breakdown.totalRolloverCents) : '—'}
               </strong>
             </div>
@@ -134,7 +148,11 @@ export function MonthlyBudgetPanel({
             </div>
             <div className="budget-stat">
               <span>Residuo</span>
-              <strong className={hasAnyBudget ? (breakdown.totalRemainingCents < 0 ? 'negative' : 'positive') : ''}>
+              <strong
+                className={
+                  hasAnyBudget ? (breakdown.totalRemainingCents < 0 ? 'negative' : 'positive') : ''
+                }
+              >
                 {hasAnyBudget ? money(breakdown.totalRemainingCents) : '—'}
               </strong>
             </div>
@@ -153,12 +171,16 @@ export function MonthlyBudgetPanel({
                 </tr>
               </thead>
               <tbody>
-                {breakdown.rows.map(row => {
-                  const pct = row.hasBudget && row.availableCents > 0
-                    ? Math.min(100, Math.max(0, Math.round((row.spentCents / row.availableCents) * 100)))
-                    : row.hasBudget && row.spentCents > 0
-                      ? 100
-                      : 0
+                {breakdown.rows.map((row) => {
+                  const pct =
+                    row.hasBudget && row.availableCents > 0
+                      ? Math.min(
+                          100,
+                          Math.max(0, Math.round((row.spentCents / row.availableCents) * 100)),
+                        )
+                      : row.hasBudget && row.spentCents > 0
+                        ? 100
+                        : 0
                   const overspent = row.hasBudget && row.remainingCents < 0
                   const colorMeta = getCategoryColor(row.category.color)
                   return (
@@ -166,15 +188,21 @@ export function MonthlyBudgetPanel({
                       <td>
                         <div className="budget-cat-cell">
                           <CategoryBadge category={row.category} />
-                          {row.rolloverEnabled && <span className="rollover-tag">Riporto attivo</span>}
+                          {row.rolloverEnabled && (
+                            <span className="rollover-tag">Riporto attivo</span>
+                          )}
                         </div>
                       </td>
                       <td className="num">{row.hasBudget ? money(row.budgetedCents) : '—'}</td>
-                      <td className={`num ${row.rolloverEnabled ? (row.rolloverCents > 0 ? 'positive' : row.rolloverCents < 0 ? 'negative' : '') : ''}`}>
+                      <td
+                        className={`num ${row.rolloverEnabled ? (row.rolloverCents > 0 ? 'positive' : row.rolloverCents < 0 ? 'negative' : '') : ''}`}
+                      >
                         {row.rolloverEnabled ? signedMoney(row.rolloverCents) : '—'}
                       </td>
                       <td className="num">{money(row.spentCents)}</td>
-                      <td className={`num ${row.hasBudget ? (overspent ? 'negative' : 'positive') : ''}`}>
+                      <td
+                        className={`num ${row.hasBudget ? (overspent ? 'negative' : 'positive') : ''}`}
+                      >
                         {row.hasBudget ? money(row.remainingCents) : '—'}
                       </td>
                       <td>
@@ -207,12 +235,16 @@ export function MonthlyBudgetPanel({
                 })}
                 {breakdown.uncategorizedSpentCents > 0 && (
                   <tr className="budget-uncategorized-row">
-                    <td><span className="category-pill uncategorized">Senza categoria</span></td>
+                    <td>
+                      <span className="category-pill uncategorized">Senza categoria</span>
+                    </td>
                     <td className="num">—</td>
                     <td className="num">—</td>
                     <td className="num">{money(breakdown.uncategorizedSpentCents)}</td>
                     <td className="num">—</td>
-                    <td><span className="budget-no-limit">Da classificare</span></td>
+                    <td>
+                      <span className="budget-no-limit">Da classificare</span>
+                    </td>
                   </tr>
                 )}
               </tbody>
@@ -249,7 +281,7 @@ export function CategoryManagementPanel({
   const payeeRules = ledger.payeeRules ?? []
   const budgets = ledger.budgets ?? []
   const categoryMap = buildCategoryMap(categories)
-  const budgetByCategory = new Map(budgets.map(b => [b.categoryId, b]))
+  const budgetByCategory = new Map(budgets.map((b) => [b.categoryId, b]))
 
   const categoryErrors = useFieldErrors()
   const ruleErrors = useFieldErrors()
@@ -293,7 +325,7 @@ export function CategoryManagementPanel({
       return
     }
 
-    await onUpdateLedger(current => {
+    await onUpdateLedger((current) => {
       const renamed = renameCategory(current, catId, editName, editColor)
       if (!renamed.ok) throw new Error(renamed.error)
       if (parsedBudgetCents !== null) {
@@ -313,21 +345,22 @@ export function CategoryManagementPanel({
   }
 
   const uncategorizedCount = ledger.movements.filter(
-    m => m.kind !== 'transfer' && (!m.categoryId || !categoryMap.has(m.categoryId)),
+    (m) => m.kind !== 'transfer' && (!m.categoryId || !categoryMap.has(m.categoryId)),
   ).length
 
   return (
     <article className="panel investment-panel category-mgmt-panel">
       <h2>Categorie, budget e regole automatiche</h2>
       <p>
-        Organizza le spese con categorie personalizzate, imposta limiti mensili con riporto facoltativo e automatizza la classificazione tramite parole chiave.
+        Organizza le spese con categorie personalizzate, imposta limiti mensili con riporto
+        facoltativo e automatizza la classificazione tramite parole chiave.
       </p>
 
       <section className="mgmt-section" aria-label="Nuova categoria">
         <h3>Nuova categoria</h3>
         <form
           noValidate
-          onSubmit={event => {
+          onSubmit={(event) => {
             event.preventDefault()
             const form = event.currentTarget
             const data = new FormData(form)
@@ -354,7 +387,7 @@ export function CategoryManagementPanel({
             }
 
             categoryErrors.clearAll()
-            void onUpdateLedger(current => {
+            void onUpdateLedger((current) => {
               const created = createCategory(current, name, color)
               if (!created.ok) throw new Error(created.error)
               if (budgetCents !== null) {
@@ -380,8 +413,12 @@ export function CategoryManagementPanel({
             fieldId={categoryErrors.fieldId}
             submitCount={categoryErrors.submitCount}
           />
-          <FormField label="Nome categoria" id={categoryErrors.fieldId('name')} error={categoryErrors.errors.name}>
-            {props => (
+          <FormField
+            label="Nome categoria"
+            id={categoryErrors.fieldId('name')}
+            error={categoryErrors.errors.name}
+          >
+            {(props) => (
               <input
                 {...props}
                 name="name"
@@ -393,16 +430,22 @@ export function CategoryManagementPanel({
             )}
           </FormField>
           <FormField label="Colore" id={categoryErrors.fieldId('color')}>
-            {props => (
+            {(props) => (
               <select {...props} name="color" defaultValue="forest">
-                {CATEGORY_COLORS.map(c => (
-                  <option key={c.token} value={c.token}>{c.label}</option>
+                {CATEGORY_COLORS.map((c) => (
+                  <option key={c.token} value={c.token}>
+                    {c.label}
+                  </option>
                 ))}
               </select>
             )}
           </FormField>
-          <FormField label="Budget mensile in EUR (facoltativo)" id={categoryErrors.fieldId('budget')} error={categoryErrors.errors.budget}>
-            {props => (
+          <FormField
+            label="Budget mensile in EUR (facoltativo)"
+            id={categoryErrors.fieldId('budget')}
+            error={categoryErrors.errors.budget}
+          >
+            {(props) => (
               <input
                 {...props}
                 name="budget"
@@ -417,11 +460,17 @@ export function CategoryManagementPanel({
             <span>Riporta saldo al mese successivo</span>
           </label>
           <div className="form-submit-slot">
-            <button className="connect" disabled={busy}>Crea categoria</button>
+            <button className="connect" disabled={busy}>
+              Crea categoria
+            </button>
           </div>
         </form>
 
-        {inlineError && <p role="alert" className="csv-alert">{inlineError}</p>}
+        {inlineError && (
+          <p role="alert" className="csv-alert">
+            {inlineError}
+          </p>
+        )}
 
         {categories.length > 0 && (
           <div className="csv-table-scroll">
@@ -435,7 +484,7 @@ export function CategoryManagementPanel({
                 </tr>
               </thead>
               <tbody>
-                {categories.map(cat => {
+                {categories.map((cat) => {
                   const budget = budgetByCategory.get(cat.id)
                   const isEditing = editingCategoryId === cat.id
                   if (isEditing) {
@@ -448,17 +497,20 @@ export function CategoryManagementPanel({
                               aria-label="Nuovo nome categoria"
                               value={editName}
                               maxLength={60}
-                              onChange={e => setEditName(e.target.value)}
+                              onChange={(e) => setEditName(e.target.value)}
                             />
                             <select
                               aria-label="Colore categoria"
                               value={editColor}
-                              onChange={e => {
-                                if (isValidCategoryColor(e.target.value)) setEditColor(e.target.value)
+                              onChange={(e) => {
+                                if (isValidCategoryColor(e.target.value))
+                                  setEditColor(e.target.value)
                               }}
                             >
-                              {CATEGORY_COLORS.map(c => (
-                                <option key={c.token} value={c.token}>{c.label}</option>
+                              {CATEGORY_COLORS.map((c) => (
+                                <option key={c.token} value={c.token}>
+                                  {c.label}
+                                </option>
                               ))}
                             </select>
                           </div>
@@ -471,7 +523,7 @@ export function CategoryManagementPanel({
                             inputMode="decimal"
                             placeholder="Nessuno"
                             value={editBudget}
-                            onChange={e => setEditBudget(e.target.value)}
+                            onChange={(e) => setEditBudget(e.target.value)}
                           />
                         </td>
                         <td>
@@ -479,7 +531,7 @@ export function CategoryManagementPanel({
                             <input
                               type="checkbox"
                               checked={editRollover}
-                              onChange={e => setEditRollover(e.target.checked)}
+                              onChange={(e) => setEditRollover(e.target.checked)}
                             />
                             <span>Attivo</span>
                           </label>
@@ -509,7 +561,9 @@ export function CategoryManagementPanel({
                   }
                   return (
                     <tr key={cat.id}>
-                      <td><CategoryBadge category={cat} /></td>
+                      <td>
+                        <CategoryBadge category={cat} />
+                      </td>
                       <td className="num">{budget ? money(budget.monthlyLimitCents) : '—'}</td>
                       <td>{budget?.rollover ? 'Attivo' : 'Disattivo'}</td>
                       <td>
@@ -529,7 +583,7 @@ export function CategoryManagementPanel({
                             onClick={() => {
                               if (editingCategoryId === cat.id) setEditingCategoryId(null)
                               void onUpdateLedger(
-                                current => deleteCategory(current, cat.id),
+                                (current) => deleteCategory(current, cat.id),
                                 `Categoria "${cat.name}" eliminata. I movimenti collegati sono ora senza categoria.`,
                               )
                             }}
@@ -552,18 +606,21 @@ export function CategoryManagementPanel({
           <div>
             <h3>Regole automatiche (parole chiave)</h3>
             <p className="csv-helper">
-              Le regole vengono valutate in ordine (senza distinzione tra maiuscole e minuscole) durante l’anteprima CSV e su richiesta.
+              Le regole vengono valutate in ordine (senza distinzione tra maiuscole e minuscole)
+              durante l’anteprima CSV e su richiesta.
             </p>
           </div>
         </div>
 
         {categories.length === 0 ? (
-          <p className="csv-helper">Crea almeno una categoria per configurare le regole automatiche.</p>
+          <p className="csv-helper">
+            Crea almeno una categoria per configurare le regole automatiche.
+          </p>
         ) : (
           <>
             <form
               noValidate
-              onSubmit={event => {
+              onSubmit={(event) => {
                 event.preventDefault()
                 const form = event.currentTarget
                 const data = new FormData(form)
@@ -578,7 +635,7 @@ export function CategoryManagementPanel({
                   return
                 }
                 ruleErrors.clearAll()
-                void onUpdateLedger(current => {
+                void onUpdateLedger((current) => {
                   const created = createPayeeRule(current, keyword, categoryId)
                   if (!created.ok) throw new Error(created.error)
                   return created.ledger
@@ -593,8 +650,12 @@ export function CategoryManagementPanel({
                 fieldId={ruleErrors.fieldId}
                 submitCount={ruleErrors.submitCount}
               />
-              <FormField label="Parola chiave nella descrizione" id={ruleErrors.fieldId('keyword')} error={ruleErrors.errors.keyword}>
-                {props => (
+              <FormField
+                label="Parola chiave nella descrizione"
+                id={ruleErrors.fieldId('keyword')}
+                error={ruleErrors.errors.keyword}
+              >
+                {(props) => (
                   <input
                     {...props}
                     name="keyword"
@@ -605,21 +666,29 @@ export function CategoryManagementPanel({
                   />
                 )}
               </FormField>
-              <FormField label="Assegna categoria" id={ruleErrors.fieldId('categoryId')} error={ruleErrors.errors.categoryId}>
-                {props => (
+              <FormField
+                label="Assegna categoria"
+                id={ruleErrors.fieldId('categoryId')}
+                error={ruleErrors.errors.categoryId}
+              >
+                {(props) => (
                   <select
                     {...props}
                     name="categoryId"
                     onChange={() => ruleErrors.clearField('categoryId')}
                   >
-                    {categories.map(cat => (
-                      <option key={cat.id} value={cat.id}>{cat.name}</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
                     ))}
                   </select>
                 )}
               </FormField>
               <div className="form-submit-slot">
-                <button className="connect" disabled={busy}>Aggiungi regola</button>
+                <button className="connect" disabled={busy}>
+                  Aggiungi regola
+                </button>
               </div>
             </form>
 
@@ -641,9 +710,15 @@ export function CategoryManagementPanel({
                         return (
                           <tr key={rule.id}>
                             <td>#{index + 1}</td>
-                            <td><code>{rule.keyword}</code></td>
                             <td>
-                              {targetCat ? <CategoryBadge category={targetCat} /> : 'Categoria rimossa'}
+                              <code>{rule.keyword}</code>
+                            </td>
+                            <td>
+                              {targetCat ? (
+                                <CategoryBadge category={targetCat} />
+                              ) : (
+                                'Categoria rimossa'
+                              )}
                             </td>
                             <td>
                               <div className="row-actions">
@@ -654,7 +729,7 @@ export function CategoryManagementPanel({
                                   disabled={busy || index === 0}
                                   onClick={() =>
                                     void onUpdateLedger(
-                                      current => movePayeeRule(current, rule.id, 'up'),
+                                      (current) => movePayeeRule(current, rule.id, 'up'),
                                       'Ordine delle regole aggiornato.',
                                     )
                                   }
@@ -668,7 +743,7 @@ export function CategoryManagementPanel({
                                   disabled={busy || index === payeeRules.length - 1}
                                   onClick={() =>
                                     void onUpdateLedger(
-                                      current => movePayeeRule(current, rule.id, 'down'),
+                                      (current) => movePayeeRule(current, rule.id, 'down'),
                                       'Ordine delle regole aggiornato.',
                                     )
                                   }
@@ -681,7 +756,7 @@ export function CategoryManagementPanel({
                                   disabled={busy}
                                   onClick={() =>
                                     void onUpdateLedger(
-                                      current => deletePayeeRule(current, rule.id),
+                                      (current) => deletePayeeRule(current, rule.id),
                                       `Regola "${rule.keyword}" eliminata.`,
                                     )
                                   }
@@ -706,13 +781,13 @@ export function CategoryManagementPanel({
                       const previewResult = applyPayeeRulesToLedger(ledger)
                       if (previewResult.matchedCount === 0) {
                         void onUpdateLedger(
-                          current => current,
+                          (current) => current,
                           'Nessun movimento senza categoria corrisponde alle regole salvate.',
                         )
                         return
                       }
                       void onUpdateLedger(
-                        current => applyPayeeRulesToLedger(current).ledger,
+                        (current) => applyPayeeRulesToLedger(current).ledger,
                         `Regole applicate: ${previewResult.matchedCount} ${previewResult.matchedCount === 1 ? 'movimento categorizzato' : 'movimenti categorizzati'}.`,
                       )
                     }}

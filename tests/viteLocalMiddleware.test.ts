@@ -9,7 +9,7 @@ type Middleware = (req: IncomingMessage, res: ServerResponse) => Promise<void> |
 
 function getLocalPortfolioMiddlewares(): Map<string, Middleware> {
   const plugins = ((config.plugins ?? []) as unknown[]).flat(Infinity) as Plugin[]
-  const plugin = plugins.find(p => p && typeof p === 'object' && p.name === 'local-portfolio')
+  const plugin = plugins.find((p) => p && typeof p === 'object' && p.name === 'local-portfolio')
   assert.ok(plugin, 'local-portfolio plugin should be registered')
   assert.equal(typeof plugin.configureServer, 'function')
 
@@ -33,7 +33,9 @@ function createMockReq(options: {
   body?: Buffer | string | null
   stream?: Readable
 }): IncomingMessage {
-  const stream = options.stream ?? (options.body == null ? Readable.from([]) : Readable.from([Buffer.from(options.body)]))
+  const stream =
+    options.stream ??
+    (options.body == null ? Readable.from([]) : Readable.from([Buffer.from(options.body)]))
   const req = stream as unknown as IncomingMessage
   req.method = options.method ?? 'POST'
   req.headers = options.headers ?? {
@@ -71,10 +73,18 @@ function createMockRes() {
   }
   return {
     res: res as unknown as ServerResponse,
-    get statusCode() { return statusCode },
-    get ended() { return ended },
-    get body() { return body },
-    getHeader(name: string) { return headers.get(name.toLowerCase()) },
+    get statusCode() {
+      return statusCode
+    },
+    get ended() {
+      return ended
+    },
+    get body() {
+      return body
+    },
+    getHeader(name: string) {
+      return headers.get(name.toLowerCase())
+    },
   }
 }
 
@@ -91,10 +101,35 @@ test('POST endpoints return 403 on invalid method, host, origin, or content-type
     assert.ok(handler, `handler for ${route} should exist`)
 
     const invalidRequests = [
-      createMockReq({ method: 'GET', headers: { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'content-type': contentType } }),
-      createMockReq({ headers: { host: 'localhost:5173', origin: 'http://localhost:5173', 'content-type': contentType } }),
-      createMockReq({ headers: { host: '127.0.0.1:5173', origin: 'http://evil.example', 'content-type': contentType } }),
-      createMockReq({ headers: { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'content-type': 'text/plain' } }),
+      createMockReq({
+        method: 'GET',
+        headers: {
+          host: '127.0.0.1:5173',
+          origin: 'http://127.0.0.1:5173',
+          'content-type': contentType,
+        },
+      }),
+      createMockReq({
+        headers: {
+          host: 'localhost:5173',
+          origin: 'http://localhost:5173',
+          'content-type': contentType,
+        },
+      }),
+      createMockReq({
+        headers: {
+          host: '127.0.0.1:5173',
+          origin: 'http://evil.example',
+          'content-type': contentType,
+        },
+      }),
+      createMockReq({
+        headers: {
+          host: '127.0.0.1:5173',
+          origin: 'http://127.0.0.1:5173',
+          'content-type': 'text/plain',
+        },
+      }),
     ]
 
     for (const req of invalidRequests) {
@@ -118,7 +153,13 @@ test('/api/local-copilot enforces 429 concurrency without blocking 403 validatio
   // Invalid POST while a valid request is in-flight must still return 403, not 429.
   const invalidRes = createMockRes()
   await handler(
-    createMockReq({ headers: { host: '127.0.0.1:5173', origin: 'http://other', 'content-type': 'application/json' } }),
+    createMockReq({
+      headers: {
+        host: '127.0.0.1:5173',
+        origin: 'http://other',
+        'content-type': 'application/json',
+      },
+    }),
     invalidRes.res,
   )
   assert.equal(invalidRes.statusCode, 403)
@@ -156,12 +197,20 @@ test('oversized bodies return 413 with no-store JSON headers and reset generatin
     const mockRes = createMockRes()
     await handler(
       createMockReq({
-        headers: { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'content-type': contentType },
+        headers: {
+          host: '127.0.0.1:5173',
+          origin: 'http://127.0.0.1:5173',
+          'content-type': contentType,
+        },
         body: oversized,
       }),
       mockRes.res,
     )
-    assert.equal(mockRes.statusCode, 413, `${route} should reject body over ${limit} bytes with 413`)
+    assert.equal(
+      mockRes.statusCode,
+      413,
+      `${route} should reject body over ${limit} bytes with 413`,
+    )
     assert.equal(mockRes.ended, true)
     assert.equal(mockRes.getHeader('cache-control'), 'no-store')
     assert.equal(mockRes.getHeader('content-type'), 'application/json')
@@ -196,7 +245,11 @@ test('stream errors and invalid payloads return 400 across POST endpoints', asyn
     const mockRes = createMockRes()
     await handler(
       createMockReq({
-        headers: { host: '127.0.0.1:5173', origin: 'http://127.0.0.1:5173', 'content-type': contentType },
+        headers: {
+          host: '127.0.0.1:5173',
+          origin: 'http://127.0.0.1:5173',
+          'content-type': contentType,
+        },
         stream: brokenStream,
       }),
       mockRes.res,
@@ -209,7 +262,11 @@ test('stream errors and invalid payloads return 400 across POST endpoints', asyn
   const copilotHandler = middlewares.get('/api/local-copilot')
   assert.ok(copilotHandler)
 
-  for (const body of ['{bad json', JSON.stringify({ question: 123, context: '' }), JSON.stringify({ question: 'q'.repeat(1001), context: '' })]) {
+  for (const body of [
+    '{bad json',
+    JSON.stringify({ question: 123, context: '' }),
+    JSON.stringify({ question: 'q'.repeat(1001), context: '' }),
+  ]) {
     const mockRes = createMockRes()
     await copilotHandler(createMockReq({ body }), mockRes.res)
     assert.equal(mockRes.statusCode, 400)

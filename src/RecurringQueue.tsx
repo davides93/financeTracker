@@ -9,7 +9,9 @@ import {
 } from './recurringSchedules'
 import type { DueScheduleItem, UpcomingWindowDays } from './recurringSchedules'
 
-function parseScheduleAmountCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
+function parseScheduleAmountCents(
+  value: string,
+): { ok: true; value: number } | { ok: false; error: string } {
   const normalized = value.trim().replace(',', '.')
   if (!/^\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
     return { ok: false, error: 'Inserisci un importo positivo con al massimo due decimali.' }
@@ -48,16 +50,13 @@ export function RecurringFields({
   showStartDate?: boolean
   idPrefix: string
 }) {
-  const supportsDayOfMonth = frequency === 'monthly' || frequency === 'quarterly' || frequency === 'yearly'
+  const supportsDayOfMonth =
+    frequency === 'monthly' || frequency === 'quarterly' || frequency === 'yearly'
 
   return (
     <div className="recurring-form-row">
       <label className="recurring-toggle-label">
-        <input
-          type="checkbox"
-          checked={enabled}
-          onChange={e => onToggle(e.target.checked)}
-        />
+        <input type="checkbox" checked={enabled} onChange={(e) => onToggle(e.target.checked)} />
         <span>Rendi ricorrente</span>
       </label>
       {enabled && (
@@ -69,7 +68,7 @@ export function RecurringFields({
                 id={`${idPrefix}-start`}
                 type="date"
                 value={startDate ?? ''}
-                onChange={e => onStartDateChange(e.target.value)}
+                onChange={(e) => onStartDateChange(e.target.value)}
                 required
               />
             </label>
@@ -80,7 +79,7 @@ export function RecurringFields({
               id={`${idPrefix}-freq`}
               aria-label="Frequenza ricorrenza"
               value={frequency}
-              onChange={e => onFrequencyChange(e.target.value as RecurringFrequency)}
+              onChange={(e) => onFrequencyChange(e.target.value as RecurringFrequency)}
             >
               <option value="weekly">Settimanale</option>
               <option value="biweekly">Ogni 2 settimane</option>
@@ -97,10 +96,12 @@ export function RecurringFields({
                 id={`${idPrefix}-day`}
                 aria-label="Giorno del mese"
                 value={dayOfMonth}
-                onChange={e => onDayOfMonthChange(Number(e.target.value))}
+                onChange={(e) => onDayOfMonthChange(Number(e.target.value))}
               >
-                {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
-                  <option key={day} value={day}>{day}</option>
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
+                  <option key={day} value={day}>
+                    {day}
+                  </option>
                 ))}
               </select>
             </label>
@@ -111,7 +112,7 @@ export function RecurringFields({
               id={`${idPrefix}-shift`}
               aria-label="Regola fine settimana"
               value={weekendShift}
-              onChange={e => onWeekendShiftChange(e.target.value as WeekendShift)}
+              onChange={(e) => onWeekendShiftChange(e.target.value as WeekendShift)}
             >
               <option value="none">Nessuno spostamento</option>
               <option value="previous">Giorno lavorativo precedente</option>
@@ -170,15 +171,16 @@ export function RecurringScheduleRow({
   const isModified = parsedInline.ok && parsedInline.value !== schedule.cents
   const signedCents = scheduleSignedCents(schedule)
 
-  const contextLabel = schedule.scope === 'personal'
-    ? schedule.kind === 'transfer' && schedule.targetAccount
-      ? `${accountName(schedule.account)} → ${accountName(schedule.targetAccount)}`
-      : accountName(schedule.account)
-    : (() => {
-        const space = spaceById.get(schedule.spaceId)
-        const payerLabel = schedule.payer === 'me' ? 'Io' : (space?.member ?? 'Altro')
-        return `${space?.name ?? 'Spazio condiviso'} · ${payerLabel}`
-      })()
+  const contextLabel =
+    schedule.scope === 'personal'
+      ? schedule.kind === 'transfer' && schedule.targetAccount
+        ? `${accountName(schedule.account)} → ${accountName(schedule.targetAccount)}`
+        : accountName(schedule.account)
+      : (() => {
+          const space = spaceById.get(schedule.spaceId)
+          const payerLabel = schedule.payer === 'me' ? 'Io' : (space?.member ?? 'Altro')
+          return `${space?.name ?? 'Spazio condiviso'} · ${payerLabel}`
+        })()
 
   const dueText = formatDueRelativeLabel(schedule.nextDueDate, today)
 
@@ -193,30 +195,42 @@ export function RecurringScheduleRow({
   }
 
   return (
-    <div className={`recurring-row recurring-queue-row${status === 'overdue' ? ' is-overdue' : ''}${schedule.paused ? ' is-paused' : ''}`}>
+    <div
+      className={`recurring-row recurring-queue-row${status === 'overdue' ? ' is-overdue' : ''}${schedule.paused ? ' is-paused' : ''}`}
+    >
       <div className="recurring-row-info">
         <div className="recurring-row-title-line">
           <strong>{schedule.label}</strong>
-          {status === 'overdue' && !schedule.paused && <span className="recurring-badge recurring-badge-overdue">Scaduta</span>}
-          {schedule.paused && <span className="recurring-badge recurring-badge-paused">In pausa</span>}
+          {status === 'overdue' && !schedule.paused && (
+            <span className="recurring-badge recurring-badge-overdue">Scaduta</span>
+          )}
+          {schedule.paused && (
+            <span className="recurring-badge recurring-badge-paused">In pausa</span>
+          )}
         </div>
         <small>
           {contextLabel} · {formatFrequencyLabel(schedule.frequency)} · {dueText}
         </small>
-        {rowError && <p className="recurring-row-error" role="alert">{rowError}</p>}
+        {rowError && (
+          <p className="recurring-row-error" role="alert">
+            {rowError}
+          </p>
+        )}
         {!compact && isModified && (
           <label className="recurring-update-default">
             <input
               type="checkbox"
               checked={updateDefault}
-              onChange={e => setUpdateDefault(e.target.checked)}
+              onChange={(e) => setUpdateDefault(e.target.checked)}
             />
             <span>Aggiorna importo predefinito ({money(parsedInline.value)})</span>
           </label>
         )}
       </div>
       <div className="recurring-row-actions">
-        <b className={schedule.scope === 'personal' && schedule.kind === 'income' ? 'positive' : ''}>
+        <b
+          className={schedule.scope === 'personal' && schedule.kind === 'income' ? 'positive' : ''}
+        >
           {signedMoney(signedCents)}
         </b>
         {!compact && !schedule.paused && (
@@ -226,7 +240,7 @@ export function RecurringScheduleRow({
             className="recurring-amount-input"
             aria-label={`Importo per ${schedule.label}`}
             value={amountInput}
-            onChange={e => {
+            onChange={(e) => {
               setAmountInput(e.target.value)
               if (rowError) setRowError('')
             }}
@@ -318,9 +332,9 @@ export function UpcomingSchedulesPanel({
   onDelete: (schedule: RecurringSchedule) => void
 }) {
   const visibleDue = compact ? dueItems.slice(0, 4) : dueItems
-  const overdueCount = dueItems.filter(item => item.status === 'overdue').length
-  const dueIds = new Set(dueItems.map(item => item.schedule.id))
-  const otherSchedules = allSchedules.filter(s => !dueIds.has(s.id))
+  const overdueCount = dueItems.filter((item) => item.status === 'overdue').length
+  const dueIds = new Set(dueItems.map((item) => item.schedule.id))
+  const otherSchedules = allSchedules.filter((s) => !dueIds.has(s.id))
 
   return (
     <section className="panel investment-panel recurring recurring-panel" aria-label={title}>
@@ -339,7 +353,7 @@ export function UpcomingSchedulesPanel({
             className="recurring-window-select"
             aria-label="Finestra temporale scadenze"
             value={windowDays}
-            onChange={e => onWindowDaysChange(Number(e.target.value) as UpcomingWindowDays)}
+            onChange={(e) => onWindowDaysChange(Number(e.target.value) as UpcomingWindowDays)}
           >
             <option value={7}>Prossimi 7 giorni</option>
             <option value={14}>Prossimi 14 giorni</option>
@@ -355,26 +369,24 @@ export function UpcomingSchedulesPanel({
 
       {allSchedules.length === 0 ? (
         <p className="recurring-empty">
-          {compact
-            ? (
-              <>
-                Nessuna scadenza ricorrente configurata.{' '}
-                {onNavigateSpese && (
-                  <button type="button" className="inline-nav-link" onClick={onNavigateSpese}>
-                    Attiva «Rendi ricorrente» in Spese
-                  </button>
-                )}
-              </>
-            )
-            : 'Nessuna scadenza ricorrente configurata. Attiva «Rendi ricorrente» nel modulo «Movimenti personali» per programmare affitto, bollette o stipendio.'}
+          {compact ? (
+            <>
+              Nessuna scadenza ricorrente configurata.{' '}
+              {onNavigateSpese && (
+                <button type="button" className="inline-nav-link" onClick={onNavigateSpese}>
+                  Attiva «Rendi ricorrente» in Spese
+                </button>
+              )}
+            </>
+          ) : (
+            'Nessuna scadenza ricorrente configurata. Attiva «Rendi ricorrente» nel modulo «Movimenti personali» per programmare affitto, bollette o stipendio.'
+          )}
         </p>
       ) : visibleDue.length === 0 ? (
-        <p className="recurring-empty">
-          Nessuna scadenza nei prossimi {windowDays} giorni.
-        </p>
+        <p className="recurring-empty">Nessuna scadenza nei prossimi {windowDays} giorni.</p>
       ) : (
         <div className="recurring-list">
-          {visibleDue.map(item => (
+          {visibleDue.map((item) => (
             <RecurringScheduleRow
               key={item.schedule.id}
               schedule={item.schedule}
@@ -405,11 +417,9 @@ export function UpcomingSchedulesPanel({
 
       {!compact && otherSchedules.length > 0 && (
         <details className="recurring-all-details">
-          <summary>
-            Altre ricorrenze programmate o in pausa ({otherSchedules.length})
-          </summary>
+          <summary>Altre ricorrenze programmate o in pausa ({otherSchedules.length})</summary>
           <div className="recurring-list">
-            {otherSchedules.map(schedule => (
+            {otherSchedules.map((schedule) => (
               <RecurringScheduleRow
                 key={schedule.id}
                 schedule={schedule}

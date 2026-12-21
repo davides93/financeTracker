@@ -83,12 +83,16 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
       return
     }
     if (passphrase.length < 12) {
-      setError('Inserisci nel campo Passphrase la passphrase della copia cifrata (almeno 12 caratteri).')
+      setError(
+        'Inserisci nel campo Passphrase la passphrase della copia cifrata (almeno 12 caratteri).',
+      )
       setNotice('')
       return
     }
     void run(async () => {
-      const unlocked = await unlockVault(passphrase, await backupFile.text(), { replace: vaultExists })
+      const unlocked = await unlockVault(passphrase, await backupFile.text(), {
+        replace: vaultExists,
+      })
       clearInputs()
       onUnlock(unlocked)
     })
@@ -105,7 +109,9 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
       clearInputs()
       setRecoveryOpen(false)
       setVaultExists(false)
-      setNotice('Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.')
+      setNotice(
+        'Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.',
+      )
     })
   }
 
@@ -114,14 +120,21 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
       <header className="topbar vault-gate-header">
         <div>
           <h1>Accesso archivio</h1>
-          <p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
+          <p>
+            {nativeStorage
+              ? 'Archivio cifrato nel database locale del dispositivo'
+              : 'Archivio personale cifrato su questo browser'}
+          </p>
         </div>
       </header>
 
       <section className="panel vault-gate-card">
         <div className="vault-gate-intro">
           <h2>{vaultExists ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
-          <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
+          <p>
+            Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La
+            sincronizzazione automatica è in preparazione.
+          </p>
         </div>
 
         <form className="vault-gate-form" noValidate onSubmit={handleSubmit}>
@@ -134,7 +147,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                   name="password"
                   type={showPassphrase ? 'text' : 'password'}
                   value={passphrase}
-                  onChange={e => setPassphrase(e.target.value)}
+                  onChange={(e) => setPassphrase(e.target.value)}
                   minLength={12}
                   required
                   aria-describedby="vault-passphrase-hint"
@@ -144,7 +157,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                 <button
                   type="button"
                   className="vault-visibility-toggle"
-                  onClick={() => setShowPassphrase(v => !v)}
+                  onClick={() => setShowPassphrase((v) => !v)}
                   aria-pressed={showPassphrase}
                   aria-controls="vault-passphrase"
                   disabled={busy}
@@ -152,7 +165,9 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                   {showPassphrase ? 'Nascondi' : 'Mostra'}
                 </button>
               </div>
-              <p id="vault-passphrase-hint" className="vault-field-hint">Almeno 12 caratteri.</p>
+              <p id="vault-passphrase-hint" className="vault-field-hint">
+                Almeno 12 caratteri.
+              </p>
             </div>
 
             {!vaultExists && (
@@ -164,14 +179,14 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                     name="confirmPassword"
                     type={showConfirmPassphrase ? 'text' : 'password'}
                     value={confirmPassphrase}
-                    onChange={e => setConfirmPassphrase(e.target.value)}
+                    onChange={(e) => setConfirmPassphrase(e.target.value)}
                     autoComplete="new-password"
                     disabled={busy}
                   />
                   <button
                     type="button"
                     className="vault-visibility-toggle"
-                    onClick={() => setShowConfirmPassphrase(v => !v)}
+                    onClick={() => setShowConfirmPassphrase((v) => !v)}
                     aria-pressed={showConfirmPassphrase}
                     aria-controls="vault-confirm-passphrase"
                     disabled={busy}
@@ -185,7 +200,16 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
 
           {error && (
             <div className="vault-alert" role="alert">
-              <svg className="vault-alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg
+                className="vault-alert-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="8" x2="12" y2="12" />
                 <line x1="12" y1="16" x2="12.01" y2="16" />
@@ -215,9 +239,11 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
             className="vault-recovery-toggle"
             aria-expanded={recoveryOpen}
             aria-controls="vault-recovery-panel"
-            onClick={() => setRecoveryOpen(open => !open)}
+            onClick={() => setRecoveryOpen((open) => !open)}
           >
-            <span>{vaultExists ? 'Recupero archivio' : 'Hai già una copia cifrata o vuoi ripristinare?'}</span>
+            <span>
+              {vaultExists ? 'Recupero archivio' : 'Hai già una copia cifrata o vuoi ripristinare?'}
+            </span>
             <svg
               className={recoveryOpen ? 'vault-chevron open' : 'vault-chevron'}
               viewBox="0 0 24 24"
@@ -245,7 +271,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                     accept=".json,application/json"
                     aria-describedby="vault-backup-file-hint"
                     disabled={busy}
-                    onChange={e => {
+                    onChange={(e) => {
                       setBackupFile(e.target.files?.[0] ?? null)
                       setError('')
                     }}
@@ -276,10 +302,13 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                   <input
                     type="checkbox"
                     checked={confirmDestructive}
-                    onChange={e => setConfirmDestructive(e.target.checked)}
+                    onChange={(e) => setConfirmDestructive(e.target.checked)}
                     disabled={busy}
                   />
-                  <span>Confermo di voler sostituire o azzerare l’archivio locale esistente. I dati non esportati andranno persi.</span>
+                  <span>
+                    Confermo di voler sostituire o azzerare l’archivio locale esistente. I dati non
+                    esportati andranno persi.
+                  </span>
                 </label>
               )}
 

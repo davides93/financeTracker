@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatCents, formatEur, formatIsoDateIt, formatPac, isValidIsoDate, parseEurCents } from '../src/formatters.ts'
+import {
+  formatCents,
+  formatEur,
+  formatIsoDateIt,
+  formatPac,
+  isValidIsoDate,
+  parseEurCents,
+} from '../src/formatters.ts'
 
 const referenceEur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
 
@@ -41,7 +48,10 @@ test('parseEurCents handles valid decimals, rounding, and -0 across 14 valid cas
   ]
   for (const [input, expected] of validCases) {
     const actual = parseEurCents(input)
-    assert.ok(Object.is(actual, expected), `expected Object.is(parseEurCents(${JSON.stringify(input)}), ${expected}), got ${actual}`)
+    assert.ok(
+      Object.is(actual, expected),
+      `expected Object.is(parseEurCents(${JSON.stringify(input)}), ${expected}), got ${actual}`,
+    )
   }
 })
 
@@ -116,10 +126,16 @@ test('formatPac handles unset, monthly-only, weekly-only, and dual-cadence plans
   assert.equal(formatPac({ monthly_eur: -10, weekly_eur: -5 }), 'Nessun piano di accumulo attivo')
 
   assert.equal(formatPac({ monthly_eur: 200 }), `PAC: ${referenceEur.format(200)} al mese`)
-  assert.equal(formatPac({ monthly_eur: 200, weekly_eur: 0 }), `PAC: ${referenceEur.format(200)} al mese`)
+  assert.equal(
+    formatPac({ monthly_eur: 200, weekly_eur: 0 }),
+    `PAC: ${referenceEur.format(200)} al mese`,
+  )
 
   assert.equal(formatPac({ weekly_eur: 50 }), `PAC: ${referenceEur.format(50)} alla settimana`)
-  assert.equal(formatPac({ monthly_eur: 0, weekly_eur: 50 }), `PAC: ${referenceEur.format(50)} alla settimana`)
+  assert.equal(
+    formatPac({ monthly_eur: 0, weekly_eur: 50 }),
+    `PAC: ${referenceEur.format(50)} alla settimana`,
+  )
 
   assert.equal(
     formatPac({ monthly_eur: 200, weekly_eur: 50 }),

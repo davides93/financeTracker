@@ -83,11 +83,9 @@ export function CsvDiagnostics({
     <details
       className="csv-diagnostics"
       open={open}
-      onToggle={e => onToggle(e.currentTarget.open)}
+      onToggle={(e) => onToggle(e.currentTarget.open)}
     >
-      <summary>
-        Mostra diagnostica righe saltate ({errors.length})
-      </summary>
+      <summary>Mostra diagnostica righe saltate ({errors.length})</summary>
       {open && page && (
         <div className="csv-preview-list">
           <p className="csv-helper">
@@ -108,13 +106,17 @@ export function CsvDiagnostics({
                 {page.items.map((err, i) => (
                   <tr key={`${err.rowNumber}-${err.column}-${i}`}>
                     <td>Riga {err.rowNumber}</td>
-                    <td><strong>{err.column}</strong></td>
+                    <td>
+                      <strong>{err.column}</strong>
+                    </td>
                     <td>
                       <span className={err.kind === 'non_eur' ? 'csv-badge-warn' : 'csv-badge-err'}>
                         {err.kind === 'non_eur' ? 'Non EUR' : 'Non valida'}
                       </span>
                     </td>
-                    <td><code>{err.rawValue || '—'}</code></td>
+                    <td>
+                      <code>{err.rawValue || '—'}</code>
+                    </td>
                     <td>{err.reason}</td>
                   </tr>
                 ))}
@@ -123,11 +125,7 @@ export function CsvDiagnostics({
           </div>
           {page.hasMore && (
             <div className="csv-pagination">
-              <button
-                type="button"
-                className="quiet-button"
-                onClick={() => showMore(page.total)}
-              >
+              <button type="button" className="quiet-button" onClick={() => showMore(page.total)}>
                 Mostra altri
               </button>
             </div>
@@ -170,8 +168,10 @@ export function CsvImportWizard({
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
 
-  const selectedAccountId = accounts.some(a => a.id === account) ? account : (accounts[0]?.id ?? '')
-  const selectedAccountName = accounts.find(a => a.id === selectedAccountId)?.name ?? 'Conto'
+  const selectedAccountId = accounts.some((a) => a.id === account)
+    ? account
+    : (accounts[0]?.id ?? '')
+  const selectedAccountName = accounts.find((a) => a.id === selectedAccountId)?.name ?? 'Conto'
   const headers = rawRows[headerRow]?.cells ?? []
 
   function initializeFromRows(
@@ -216,7 +216,9 @@ export function CsvImportWizard({
     try {
       const text = await file.text()
       const detected = detectDelimiter(text)
-      const isExpenseFile = text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] === 'Date,Description,Category,Amount,Currency'
+      const isExpenseFile =
+        text.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] ===
+        'Date,Description,Category,Amount,Currency'
       setExpenseTracker(isExpenseFile && file.name.toLowerCase() === 'expenses.csv')
       const saved = isExpenseFile ? undefined : savedMappings?.[selectedAccountId]
       const activeDelimiter = saved?.delimiter ?? detected
@@ -281,7 +283,9 @@ export function CsvImportWizard({
       const detectedHeader = detectHeaderRow(rows)
       initializeFromRows(rows, detectedHeader, savedMappings?.[selectedAccountId])
     } catch (err) {
-      setWizardError(err instanceof Error ? err.message : 'Errore nel parsing con il delimitatore scelto.')
+      setWizardError(
+        err instanceof Error ? err.message : 'Errore nel parsing con il delimitatore scelto.',
+      )
     }
   }
 
@@ -312,18 +316,23 @@ export function CsvImportWizard({
     }
     setAnalyzing(true)
     try {
-      const result = await prepareHistoryWithOptions(rawText, selectedAccountId, existingMovements, {
-        delimiter,
-        headerRow,
-        dateFormat,
-        numberFormat,
-        expenseTracker,
-        defaultCurrency,
-        columns,
-        rawRows,
-        payeeRules,
-        categories,
-      })
+      const result = await prepareHistoryWithOptions(
+        rawText,
+        selectedAccountId,
+        existingMovements,
+        {
+          delimiter,
+          headerRow,
+          dateFormat,
+          numberFormat,
+          expenseTracker,
+          defaultCurrency,
+          columns,
+          rawRows,
+          payeeRules,
+          categories,
+        },
+      )
       setPreview(result)
       setDiagnosticsOpen(false)
       setCategoryOverrides({})
@@ -360,8 +369,8 @@ export function CsvImportWizard({
 
   const resolvedPreviewMovements = useMemo(() => {
     if (!preview) return []
-    const validIds = new Set(previewCategories.map(c => c.id))
-    return preview.movements.map(m => {
+    const validIds = new Set(previewCategories.map((c) => c.id))
+    return preview.movements.map((m) => {
       if (Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)) {
         const chosen = categoryOverrides[m.id]
         if (chosen && validIds.has(chosen)) return { ...m, categoryId: chosen }
@@ -379,12 +388,12 @@ export function CsvImportWizard({
   }, [preview, categoryOverrides, previewCategories])
 
   const autoMatchedCount = useMemo(
-    () => (preview ? preview.movements.filter(m => Boolean(m.categoryId)).length : 0),
+    () => (preview ? preview.movements.filter((m) => Boolean(m.categoryId)).length : 0),
     [preview],
   )
 
   const categorizedCount = useMemo(
-    () => resolvedPreviewMovements.filter(m => Boolean(m.categoryId)).length,
+    () => resolvedPreviewMovements.filter((m) => Boolean(m.categoryId)).length,
     [resolvedPreviewMovements],
   )
 
@@ -392,13 +401,16 @@ export function CsvImportWizard({
     const q = searchQuery.trim().toLowerCase()
     if (!q) return resolvedPreviewMovements
     return resolvedPreviewMovements.filter(
-      m => m.label.toLowerCase().includes(q) || m.date.includes(q),
+      (m) => m.label.toLowerCase().includes(q) || m.date.includes(q),
     )
   }, [resolvedPreviewMovements, searchQuery])
 
   const totalPages = Math.max(1, Math.ceil(filteredMovements.length / PAGE_SIZE))
   const safePage = Math.min(page, totalPages)
-  const paginatedMovements = filteredMovements.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
+  const paginatedMovements = filteredMovements.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE,
+  )
 
   const canConfirm =
     Boolean(preview) &&
@@ -428,11 +440,7 @@ export function CsvImportWizard({
     resetWizard()
   }
 
-  const columnSelect = (
-    label: string,
-    fieldKey: keyof CsvColumnIndices,
-    required = false,
-  ) => (
+  const columnSelect = (label: string, fieldKey: keyof CsvColumnIndices, required = false) => (
     <label key={fieldKey}>
       <span>
         {label}
@@ -441,7 +449,7 @@ export function CsvImportWizard({
       <select
         name={`col-${fieldKey}`}
         value={columns[fieldKey]}
-        onChange={e => setColumns(prev => ({ ...prev, [fieldKey]: Number(e.target.value) }))}
+        onChange={(e) => setColumns((prev) => ({ ...prev, [fieldKey]: Number(e.target.value) }))}
       >
         <option value={-1}>{required ? '— Seleziona colonna —' : '— Non mappata —'}</option>
         {headers.map((h, i) => (
@@ -459,7 +467,8 @@ export function CsvImportWizard({
         <div>
           <h2>Importa storico movimenti (CSV)</h2>
           <p>
-            Importazione guidata in 3 passaggi: rileva delimitatore e intestazioni, mappa le colonne bancarie e verifica ogni movimento prima di salvare.
+            Importazione guidata in 3 passaggi: rileva delimitatore e intestazioni, mappa le colonne
+            bancarie e verifica ogni movimento prima di salvare.
           </p>
         </div>
         {rawRows.length > 0 && (
@@ -502,7 +511,11 @@ export function CsvImportWizard({
         </li>
       </ol>
 
-      {wizardError && <p className="csv-alert" role="alert">{wizardError}</p>}
+      {wizardError && (
+        <p className="csv-alert" role="alert">
+          {wizardError}
+        </p>
+      )}
 
       {step === 1 && (
         <div className="csv-step-body">
@@ -512,10 +525,12 @@ export function CsvImportWizard({
               <select
                 name="account"
                 value={selectedAccountId}
-                onChange={e => handleAccountChange(e.target.value)}
+                onChange={(e) => handleAccountChange(e.target.value)}
               >
-                {accounts.map(a => (
-                  <option key={a.id} value={a.id}>{a.name}</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
                 ))}
               </select>
             </label>
@@ -525,7 +540,7 @@ export function CsvImportWizard({
                 type="file"
                 name="history"
                 accept=".csv,text/csv,.txt"
-                onChange={e => void handleFileChange(e.target.files?.[0])}
+                onChange={(e) => void handleFileChange(e.target.files?.[0])}
               />
             </label>
           </div>
@@ -534,7 +549,8 @@ export function CsvImportWizard({
             <>
               {appliedSavedProfile && (
                 <p className="csv-info-banner">
-                  Profilo salvato per <strong>{selectedAccountName}</strong> applicato automaticamente. Puoi modificare qualsiasi impostazione prima di continuare.
+                  Profilo salvato per <strong>{selectedAccountName}</strong> applicato
+                  automaticamente. Puoi modificare qualsiasi impostazione prima di continuare.
                 </p>
               )}
 
@@ -544,7 +560,7 @@ export function CsvImportWizard({
                   <select
                     name="delimiter"
                     value={delimiter}
-                    onChange={e => handleDelimiterChange(e.target.value as CsvDelimiter)}
+                    onChange={(e) => handleDelimiterChange(e.target.value as CsvDelimiter)}
                   >
                     <option value=",">Virgola (,)</option>
                     <option value=";">Punto e virgola (;)</option>
@@ -556,11 +572,12 @@ export function CsvImportWizard({
                   <select
                     name="headerRow"
                     value={headerRow}
-                    onChange={e => handleHeaderRowChange(Number(e.target.value))}
+                    onChange={(e) => handleHeaderRowChange(Number(e.target.value))}
                   >
                     {rawRows.slice(0, 25).map((r, idx) => (
                       <option key={idx} value={idx}>
-                        Riga {r.lineNumber} ({r.cells.length} col.) — {r.cells.slice(0, 3).join(' | ').slice(0, 60)}
+                        Riga {r.lineNumber} ({r.cells.length} col.) —{' '}
+                        {r.cells.slice(0, 3).join(' | ').slice(0, 60)}
                       </option>
                     ))}
                   </select>
@@ -569,7 +586,8 @@ export function CsvImportWizard({
 
               <div className="csv-raw-preview">
                 <p className="csv-helper">
-                  File caricato: <strong>{fileName}</strong> ({rawRows.length} righe non vuote). Seleziona una riga per impostarla come intestazione:
+                  File caricato: <strong>{fileName}</strong> ({rawRows.length} righe non vuote).
+                  Seleziona una riga per impostarla come intestazione:
                 </p>
                 <div className="csv-table-scroll">
                   <table className="csv-table">
@@ -584,14 +602,20 @@ export function CsvImportWizard({
                       {rawRows.slice(0, 15).map((r, idx) => {
                         const isHeader = idx === headerRow
                         const isPreamble = idx < headerRow
-                        const statusLabel = isHeader ? 'Intestazione' : isPreamble ? 'Preambolo ignorato' : 'Dati'
+                        const statusLabel = isHeader
+                          ? 'Intestazione'
+                          : isPreamble
+                            ? 'Preambolo ignorato'
+                            : 'Dati'
                         const rowActionLabel = isHeader
                           ? `${statusLabel} — riga ${r.lineNumber} selezionata come intestazione`
                           : `${statusLabel} — imposta riga ${r.lineNumber} come intestazione`
                         return (
                           <tr
                             key={idx}
-                            className={isHeader ? 'csv-row-header' : isPreamble ? 'csv-row-preamble' : ''}
+                            className={
+                              isHeader ? 'csv-row-header' : isPreamble ? 'csv-row-preamble' : ''
+                            }
                           >
                             <td>{r.lineNumber}</td>
                             <td>
@@ -633,7 +657,8 @@ export function CsvImportWizard({
         <div className="csv-step-body">
           {appliedSavedProfile && (
             <p className="csv-info-banner">
-              Mappatura e formati precompilati dall’ultima importazione confermata su <strong>{selectedAccountName}</strong>.
+              Mappatura e formati precompilati dall’ultima importazione confermata su{' '}
+              <strong>{selectedAccountName}</strong>.
             </p>
           )}
 
@@ -662,7 +687,7 @@ export function CsvImportWizard({
               <select
                 name="dateFormat"
                 value={dateFormat}
-                onChange={e => setDateFormat(e.target.value as CsvDateFormat)}
+                onChange={(e) => setDateFormat(e.target.value as CsvDateFormat)}
               >
                 <option value="YYYY-MM-DD">YYYY-MM-DD (es. 2026-01-31)</option>
                 <option value="DD/MM/YYYY">DD/MM/YYYY (es. 31/01/2026)</option>
@@ -674,7 +699,7 @@ export function CsvImportWizard({
               <select
                 name="numberFormat"
                 value={numberFormat}
-                onChange={e => setNumberFormat(e.target.value as CsvNumberFormat)}
+                onChange={(e) => setNumberFormat(e.target.value as CsvNumberFormat)}
               >
                 <option value="1.234,56">1.234,56 (europeo)</option>
                 <option value="1,234.56">1,234.56 (anglosassone)</option>
@@ -683,15 +708,23 @@ export function CsvImportWizard({
           </div>
 
           <div className="csv-checkboxes">
-            {headers.join(',') === 'Date,Description,Category,Amount,Currency' && <label className="csv-checkbox">
-              <input type="checkbox" checked={expenseTracker} onChange={e => setExpenseTracker(e.target.checked)} />
-              <span>Expense Tracker · importa gli importi come uscite e conserva le categorie</span>
-            </label>}
+            {headers.join(',') === 'Date,Description,Category,Amount,Currency' && (
+              <label className="csv-checkbox">
+                <input
+                  type="checkbox"
+                  checked={expenseTracker}
+                  onChange={(e) => setExpenseTracker(e.target.checked)}
+                />
+                <span>
+                  Expense Tracker · importa gli importi come uscite e conserva le categorie
+                </span>
+              </label>
+            )}
             <label className="csv-checkbox">
               <input
                 type="checkbox"
                 checked={defaultCurrency === 'EUR'}
-                onChange={e => setDefaultCurrency(e.target.checked ? 'EUR' : '')}
+                onChange={(e) => setDefaultCurrency(e.target.checked ? 'EUR' : '')}
               />
               <span>Usa EUR come valuta predefinita quando la colonna Valuta non è mappata</span>
             </label>
@@ -699,7 +732,7 @@ export function CsvImportWizard({
               <input
                 type="checkbox"
                 checked={skipInvalidRows}
-                onChange={e => setSkipInvalidRows(e.target.checked)}
+                onChange={(e) => setSkipInvalidRows(e.target.checked)}
               />
               <span>Salta righe non-EUR o non valide e importa i movimenti EUR validi</span>
             </label>
@@ -708,7 +741,12 @@ export function CsvImportWizard({
           {mappingValidationError && <p className="csv-helper-error">{mappingValidationError}</p>}
 
           <div className="csv-actions">
-            <button type="button" className="quiet-button" disabled={busy || analyzing} onClick={() => setStep(1)}>
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy || analyzing}
+              onClick={() => setStep(1)}
+            >
               Indietro
             </button>
             <button
@@ -744,7 +782,9 @@ export function CsvImportWizard({
             </div>
             <div className="csv-stat">
               <span>Righe con errori</span>
-              <strong className={preview.errors.length > 0 ? 'negative' : ''}>{preview.errors.length}</strong>
+              <strong className={preview.errors.length > 0 ? 'negative' : ''}>
+                {preview.errors.length}
+              </strong>
             </div>
             <div className="csv-stat">
               <span>Variazione netta</span>
@@ -755,21 +795,31 @@ export function CsvImportWizard({
             {previewCategories.length > 0 && (
               <div className="csv-stat">
                 <span>Categorizzati</span>
-                <strong>{categorizedCount} / {preview.movements.length}</strong>
+                <strong>
+                  {categorizedCount} / {preview.movements.length}
+                </strong>
               </div>
             )}
           </div>
           {autoMatchedCount > 0 && (
             <p className="csv-info-banner">
-              {expenseTracker ? 'Il CSV ha classificato ' : 'Le regole automatiche hanno classificato '}
-              <strong>{autoMatchedCount}</strong> {autoMatchedCount === 1 ? 'movimento' : 'movimenti'}. Puoi modificare la categoria di qualsiasi riga prima di confermare.
+              {expenseTracker
+                ? 'Il CSV ha classificato '
+                : 'Le regole automatiche hanno classificato '}
+              <strong>{autoMatchedCount}</strong>{' '}
+              {autoMatchedCount === 1 ? 'movimento' : 'movimenti'}. Puoi modificare la categoria di
+              qualsiasi riga prima di confermare.
             </p>
           )}
 
           <p className="csv-helper">
             Conto di destinazione: <strong>{selectedAccountName}</strong>
             {preview.dateRange && (
-              <> · Periodo dal <strong>{preview.dateRange.from}</strong> al <strong>{preview.dateRange.to}</strong></>
+              <>
+                {' '}
+                · Periodo dal <strong>{preview.dateRange.from}</strong> al{' '}
+                <strong>{preview.dateRange.to}</strong>
+              </>
             )}
             {' · '}File: <strong>{fileName}</strong>
           </p>
@@ -778,20 +828,24 @@ export function CsvImportWizard({
             <div className="csv-errors-box">
               <div className="csv-errors-top">
                 <p>
-                  Trovate <strong>{preview.errors.length}</strong> righe con problemi ({preview.nonEurCount} non-EUR, {preview.malformedCount} non valide).
+                  Trovate <strong>{preview.errors.length}</strong> righe con problemi (
+                  {preview.nonEurCount} non-EUR, {preview.malformedCount} non valide).
                 </p>
                 <label className="csv-checkbox">
                   <input
                     type="checkbox"
                     checked={skipInvalidRows}
-                    onChange={e => setSkipInvalidRows(e.target.checked)}
+                    onChange={(e) => setSkipInvalidRows(e.target.checked)}
                   />
-                  <span>Salta righe con errori e importa i {preview.movements.length} movimenti validi</span>
+                  <span>
+                    Salta righe con errori e importa i {preview.movements.length} movimenti validi
+                  </span>
                 </label>
               </div>
               {!skipInvalidRows && (
                 <p className="csv-helper-error">
-                  Importazione bloccata: correggi la mappatura/formati oppure attiva l’opzione per saltare le righe non-EUR e non valide.
+                  Importazione bloccata: correggi la mappatura/formati oppure attiva l’opzione per
+                  saltare le righe non-EUR e non valide.
                 </p>
               )}
               <CsvDiagnostics
@@ -812,7 +866,7 @@ export function CsvImportWizard({
                     type="search"
                     placeholder="Cerca per descrizione o data (es. 2026-01)…"
                     value={searchQuery}
-                    onChange={e => {
+                    onChange={(e) => {
                       setSearchQuery(e.target.value)
                       setPage(1)
                     }}
@@ -820,13 +874,14 @@ export function CsvImportWizard({
                 </label>
                 <div className="csv-pagination">
                   <span>
-                    {filteredMovements.length} di {preview.movements.length} movimenti · Pagina {safePage} di {totalPages}
+                    {filteredMovements.length} di {preview.movements.length} movimenti · Pagina{' '}
+                    {safePage} di {totalPages}
                   </span>
                   <button
                     type="button"
                     className="quiet-button"
                     disabled={safePage <= 1}
-                    onClick={() => setPage(p => Math.max(1, p - 1))}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
                   >
                     Precedente
                   </button>
@@ -834,7 +889,7 @@ export function CsvImportWizard({
                     type="button"
                     className="quiet-button"
                     disabled={safePage >= totalPages}
-                    onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   >
                     Successiva
                   </button>
@@ -853,10 +908,17 @@ export function CsvImportWizard({
                     </tr>
                   </thead>
                   <tbody>
-                    {paginatedMovements.map(m => {
-                      const original = preview.movements.find(item => item.id === m.id)
-                      const isOverridden = Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)
-                      const isRuleMatched = Boolean(!isOverridden && original?.categoryId && original.categoryId === m.categoryId)
+                    {paginatedMovements.map((m) => {
+                      const original = preview.movements.find((item) => item.id === m.id)
+                      const isOverridden = Object.prototype.hasOwnProperty.call(
+                        categoryOverrides,
+                        m.id,
+                      )
+                      const isRuleMatched = Boolean(
+                        !isOverridden &&
+                        original?.categoryId &&
+                        original.categoryId === m.categoryId,
+                      )
                       return (
                         <tr key={m.id}>
                           <td>{m.date}</td>
@@ -868,16 +930,25 @@ export function CsvImportWizard({
                                 <select
                                   aria-label={`Categoria per ${m.label} del ${m.date}`}
                                   value={m.categoryId ?? ''}
-                                  onChange={e =>
-                                    setCategoryOverrides(prev => ({ ...prev, [m.id]: e.target.value }))
+                                  onChange={(e) =>
+                                    setCategoryOverrides((prev) => ({
+                                      ...prev,
+                                      [m.id]: e.target.value,
+                                    }))
                                   }
                                 >
                                   <option value="">Senza categoria</option>
-                                  {previewCategories.map(cat => (
-                                    <option key={cat.id} value={cat.id}>{cat.name}</option>
+                                  {previewCategories.map((cat) => (
+                                    <option key={cat.id} value={cat.id}>
+                                      {cat.name}
+                                    </option>
                                   ))}
                                 </select>
-                                {isRuleMatched && <span className="rule-auto-badge">{expenseTracker ? "Dal CSV" : "Regola"}</span>}
+                                {isRuleMatched && (
+                                  <span className="rule-auto-badge">
+                                    {expenseTracker ? 'Dal CSV' : 'Regola'}
+                                  </span>
+                                )}
                               </div>
                             </td>
                           )}
@@ -889,7 +960,9 @@ export function CsvImportWizard({
                     })}
                     {paginatedMovements.length === 0 && (
                       <tr>
-                        <td colSpan={previewCategories.length > 0 ? 5 : 4}>Nessun movimento corrisponde al filtro inserito.</td>
+                        <td colSpan={previewCategories.length > 0 ? 5 : 4}>
+                          Nessun movimento corrisponde al filtro inserito.
+                        </td>
                       </tr>
                     )}
                   </tbody>
@@ -898,12 +971,18 @@ export function CsvImportWizard({
             </div>
           ) : (
             <p className="csv-helper">
-              Nessun nuovo movimento EUR valido da importare (tutti duplicati, non contabilizzati o con errori).
+              Nessun nuovo movimento EUR valido da importare (tutti duplicati, non contabilizzati o
+              con errori).
             </p>
           )}
 
           <div className="csv-actions">
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => setStep(2)}>
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy}
+              onClick={() => setStep(2)}
+            >
               Modifica mappatura
             </button>
             <button
@@ -922,7 +1001,8 @@ export function CsvImportWizard({
       )}
 
       <p className="csv-footnote">
-        Verifica la copertura e i saldi con l’estratto originale. Tutti i dati, le mappature salvate e lo storico dei batch restano cifrati localmente.
+        Verifica la copertura e i saldi con l’estratto originale. Tutti i dati, le mappature salvate
+        e lo storico dei batch restano cifrati localmente.
       </p>
     </article>
   )
