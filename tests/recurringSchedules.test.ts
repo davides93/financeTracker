@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { initializeStorage } from '../src/vaultStorage.ts'
 import { unlockVault } from '../src/ledgerVault.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
+import { computeMonthlyCategoryBreakdown } from '../src/categoriesBudgets.ts'
 import { accountBalanceCents, computeNetWorth, spaceNetBalanceCents } from '../src/netWorth.ts'
 import { buildPrivateLedgerCopilotContext } from '../src/privateLedgerDerivations.ts'
 import {
@@ -17,6 +18,7 @@ import {
   postDueSchedule,
   skipDueSchedule,
   togglePauseSchedule,
+  updateSchedule,
 } from '../src/recurringSchedules.ts'
 
 const store = new Map<string, string>()
@@ -433,4 +435,251 @@ test('unlocks existing encrypted vaults without recurringSchedules and preserves
   assert.equal(reopened.ledger.accounts[0].name, 'Conto Storico')
   assert.equal(reopened.ledger.movements.length, 1)
   assert.equal(reopened.ledger.spaces[0].expenses.length, 1)
+})
+
+test('propagates categoryId from personal schedules into posted movements and monthly category budgets, excluding transfers', () => {
+  let ledger: Ledger = {
+    accounts: [
+      { id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 300_000 },
+      { id: 'acc-2', name: 'Risparmio', provider: 'Revolut', opening: 50_000 },
+    ],
+    categories: [
+      { id: 'cat-casa', name: 'Casa', color: 'forest' },
+      { id: 'cat-food', name: 'Alimentari', color: 'sage' },
+    ],
+    budgets: [
+      { categoryId: 'cat-casa', monthlyLimitCents: 100_000, rollover: false, startMonth: '2026-12' },
+    ],
+    movements: [],
+    spaces: [],
+  }
+
+  const rent = createPersonalSchedule({
+    id: 'rent-cat',
+    label: 'Affitto mensile',
+    cents: 72_000,
+    kind: 'expense',
+    account: 'acc-1',
+    categoryId: 'cat-casa',
+    startDate: '2026-12-20',
+    frequency: 'monthly',
+    dayOfMonth: 20,
+    weekendShift: 'none',
+  })
+  assert.equal(rent.categoryId, 'cat-casa')
+
+  // Transfers must never store or emit a categoryId
+  const transfer = createPersonalSchedule({
+    id: 'tr-cat',
+    label: 'Giroconto risparmio',
+    cents: 15_000,
+    kind: 'transfer',
+    account: 'acc-1',
+    targetAccount: 'acc-2',
+    categoryId: 'cat-casa',
+    startDate: '2026-12-21',
+    frequency: 'monthly',
+    dayOfMonth: 21,
+    weekendShift: 'none',
+  })
+  assert.equal(transfer.categoryId, undefined)
+
+  ledger = addRecurringSchedule(ledger, rent)
+  ledger = addRecurringSchedule(ledger, transfer)
+
+  const postedRent = postDueSchedule(ledger, 'rent-cat')
+  assert.equal(postedRent.posted, true)
+  if (postedRent.posted) ledger = postedRent.ledger
+
+  const postedTransfer = postDueSchedule(ledger, 'tr-cat')
+  assert.equal(postedTransfer.posted, true)
+  if (postedTransfer.posted) ledger = postedTransfer.ledger
+
+  const rentMovement = ledger.movements.find(m => m.scheduleId === 'rent-cat')
+  assert.equal(rentMovement?.categoryId, 'cat-casa')
+  assert.ok(ledger.movements.filter(m => m.scheduleId === 'tr-cat').every(m => m.categoryId === undefined))
+
+  const breakdown = computeMonthlyCategoryBreakdown(ledger, '2026-12')
+  const casaRow = breakdown.rows.find(r => r.category.id === 'cat-casa')!
+  assert.equal(casaRow.spentCents, 72_000)
+  assert.equal(casaRow.remainingCents, 28_000)
+  assert.equal(breakdown.uncategorizedSpentCents, 0)
+})
+
+test('rejects posting orphaned schedules with missing-account, missing-target-account, and missing-space without altering bankCashCents', () => {
+  const ledger: Ledger = {
+    accounts: [{ id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 200_000 }],
+    movements: [],
+    spaces: [],
+    recurringSchedules: [
+      {
+        id: 'orphan-acc',
+        scope: 'personal',
+        kind: 'expense',
+        label: 'Bolletta vecchio conto',
+        cents: 5_000,
+        account: 'acc-deleted',
+        frequency: 'monthly',
+        dayOfMonth: 15,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-15',
+        nextDueDate: '2026-12-15',
+      },
+      {
+        id: 'orphan-target',
+        scope: 'personal',
+        kind: 'transfer',
+        label: 'Trasferimento verso conto eliminato',
+        cents: 10_000,
+        account: 'acc-1',
+        targetAccount: 'acc-deleted',
+        frequency: 'monthly',
+        dayOfMonth: 16,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-16',
+        nextDueDate: '2026-12-16',
+      },
+      {
+        id: 'orphan-space',
+        scope: 'shared',
+        spaceId: 'sp-deleted',
+        label: 'Fibra spazio eliminato',
+        cents: 3_000,
+        payer: 'me',
+        frequency: 'monthly',
+        dayOfMonth: 17,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-17',
+        nextDueDate: '2026-12-17',
+      },
+    ],
+  }
+
+  const cashBefore = computeNetWorth(ledger).bankCashCents
+  assert.equal(cashBefore, 200_000)
+
+  const resAcc = postDueSchedule(ledger, 'orphan-acc')
+  assert.equal(resAcc.posted, false)
+  if (!resAcc.posted) assert.equal(resAcc.reason, 'missing-account')
+  assert.equal(resAcc.ledger.movements.length, 0)
+  assert.equal(computeNetWorth(resAcc.ledger).bankCashCents, cashBefore)
+
+  const resTarget = postDueSchedule(ledger, 'orphan-target')
+  assert.equal(resTarget.posted, false)
+  if (!resTarget.posted) assert.equal(resTarget.reason, 'missing-target-account')
+  assert.equal(resTarget.ledger.movements.length, 0)
+  assert.equal(computeNetWorth(resTarget.ledger).bankCashCents, cashBefore)
+
+  const resSpace = postDueSchedule(ledger, 'orphan-space')
+  assert.equal(resSpace.posted, false)
+  if (!resSpace.posted) assert.equal(resSpace.reason, 'missing-space')
+  assert.equal(computeNetWorth(resSpace.ledger).bankCashCents, cashBefore)
+})
+
+test('updateSchedule updates personal and shared schedule fields, recalculates due dates, and repairs orphaned personal schedules', () => {
+  let ledger: Ledger = {
+    accounts: [
+      { id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 200_000 },
+      { id: 'acc-2', name: 'Carta', provider: 'Revolut', opening: 50_000 },
+    ],
+    categories: [
+      { id: 'cat-casa', name: 'Casa', color: 'forest' },
+      { id: 'cat-util', name: 'Bollette', color: 'amber' },
+    ],
+    movements: [],
+    spaces: [{ id: 'sp-1', name: 'Casa', member: 'Giulia', expenses: [] }],
+    recurringSchedules: [
+      {
+        id: 'orphan-bill',
+        scope: 'personal',
+        kind: 'expense',
+        label: 'Bolletta luce',
+        cents: 7_950,
+        account: 'acc-missing',
+        categoryId: 'cat-casa',
+        frequency: 'monthly',
+        dayOfMonth: 20,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-20',
+        nextDueDate: '2026-12-20',
+      },
+      {
+        id: 'shared-bill',
+        scope: 'shared',
+        spaceId: 'sp-1',
+        label: 'Fibra',
+        cents: 3_000,
+        payer: 'me',
+        frequency: 'monthly',
+        dayOfMonth: 10,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-10',
+        nextDueDate: '2026-12-10',
+      },
+    ],
+  }
+
+  // Repair orphaned personal schedule, update category, amount, and shift weekend (2026-12-20 is Sunday -> Friday 2026-12-18)
+  const repaired = updateSchedule(ledger, 'orphan-bill', {
+    label: 'Bolletta luce e gas',
+    cents: 8_500,
+    account: 'acc-2',
+    categoryId: 'cat-util',
+    frequency: 'monthly',
+    dayOfMonth: 20,
+    nextDueDate: '2026-12-20',
+    weekendShift: 'previous',
+  })
+  assert.equal(repaired.ok, true)
+  if (!repaired.ok) return
+  ledger = repaired.ledger
+  assert.equal(repaired.schedule.scope, 'personal')
+  if (repaired.schedule.scope === 'personal') {
+    assert.equal(repaired.schedule.label, 'Bolletta luce e gas')
+    assert.equal(repaired.schedule.cents, 8_500)
+    assert.equal(repaired.schedule.account, 'acc-2')
+    assert.equal(repaired.schedule.categoryId, 'cat-util')
+    assert.equal(repaired.schedule.baseDueDate, '2026-12-20')
+    assert.equal(repaired.schedule.nextDueDate, '2026-12-18')
+  }
+
+  // Repaired schedule can now be posted cleanly and carries updated categoryId
+  const posted = postDueSchedule(ledger, 'orphan-bill')
+  assert.equal(posted.posted, true)
+  if (posted.posted) {
+    assert.equal(posted.ledger.movements[0].account, 'acc-2')
+    assert.equal(posted.ledger.movements[0].categoryId, 'cat-util')
+  }
+
+  // Clearing categoryId with null removes it; switching to weekly clears dayOfMonth
+  const clearedCat = updateSchedule(ledger, 'orphan-bill', {
+    categoryId: null,
+    frequency: 'weekly',
+    nextDueDate: '2026-12-21',
+    weekendShift: 'none',
+  })
+  assert.equal(clearedCat.ok, true)
+  if (clearedCat.ok && clearedCat.schedule.scope === 'personal') {
+    assert.equal(clearedCat.schedule.categoryId, undefined)
+    assert.equal(clearedCat.schedule.dayOfMonth, undefined)
+    assert.equal(clearedCat.schedule.nextDueDate, '2026-12-21')
+  }
+
+  // Shared schedule update changes payer and amount
+  const updatedShared = updateSchedule(ledger, 'shared-bill', {
+    label: 'Fibra casa',
+    cents: 3_490,
+    payer: 'other',
+    nextDueDate: '2026-12-15',
+  })
+  assert.equal(updatedShared.ok, true)
+  if (updatedShared.ok && updatedShared.schedule.scope === 'shared') {
+    assert.equal(updatedShared.schedule.payer, 'other')
+    assert.equal(updatedShared.schedule.cents, 3_490)
+    assert.equal(updatedShared.schedule.nextDueDate, '2026-12-15')
+  }
+
+  // Validation rejects invalid account or empty label
+  assert.equal(updateSchedule(ledger, 'orphan-bill', { account: 'nonexistent' }).ok, false)
+  assert.equal(updateSchedule(ledger, 'orphan-bill', { label: '   ' }).ok, false)
 })

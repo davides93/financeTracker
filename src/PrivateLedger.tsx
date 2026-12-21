@@ -54,8 +54,9 @@ import {
   skipDueSchedule,
   todayIsoDate,
   togglePauseSchedule,
+  updateSchedule,
 } from './recurringSchedules'
-import type { UpcomingWindowDays } from './recurringSchedules'
+import type { UpcomingWindowDays, UpdateSchedulePatch } from './recurringSchedules'
 import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
@@ -430,14 +431,46 @@ export function PrivateLedger({
         updateDefaultAmount: updateDefault,
       })
       if (!result.posted) {
-        throw new Error(result.reason === 'already-posted'
-          ? `La scadenza «${schedule.label}» risulta già registrata per questo ciclo.`
-          : 'Impossibile registrare la scadenza selezionata.')
+        switch (result.reason) {
+          case 'already-posted':
+            throw new Error(`La scadenza «${schedule.label}» risulta già registrata per questo ciclo.`)
+          case 'missing-account':
+            throw new Error(`Il conto collegato alla ricorrenza «${schedule.label}» non esiste più. Usa «Modifica» per selezionare un conto valido o elimina la ricorrenza.`)
+          case 'missing-target-account':
+            throw new Error(`Il conto di destinazione della ricorrenza «${schedule.label}» non esiste più. Usa «Modifica» per selezionare un conto valido o elimina la ricorrenza.`)
+          case 'missing-space':
+            throw new Error(`Lo spazio condiviso collegato alla ricorrenza «${schedule.label}» non esiste più. Elimina la ricorrenza o ricreala in uno spazio attivo.`)
+          case 'invalid-transfer':
+            throw new Error(`Il trasferimento ricorrente «${schedule.label}» richiede due conti diversi. Usa «Modifica» per correggerlo.`)
+          case 'invalid-amount':
+            throw new Error('Inserisci un importo positivo valido.')
+          case 'paused':
+            throw new Error(`La ricorrenza «${schedule.label}» è in pausa. Riattivala prima di registrarla.`)
+          default:
+            throw new Error('Impossibile registrare la scadenza selezionata.')
+        }
       }
       await onCommit(
         result.ledger,
         `Scadenza «${schedule.label}» registrata (${money(amountCents)}). Prossima scadenza: ${formatIsoDateIt(result.nextDueDate)}.`,
       )
+    })
+  }
+  function handleUpdateSchedule(
+    schedule: RecurringSchedule,
+    patch: UpdateSchedulePatch,
+    onSuccess?: () => void,
+  ) {
+    void run(async () => {
+      const result = updateSchedule(vault.ledger, schedule.id, patch)
+      if (!result.ok) {
+        throw new Error(result.error)
+      }
+      await onCommit(
+        result.ledger,
+        `Ricorrenza «${result.schedule.label}» aggiornata (prossima scadenza: ${formatIsoDateIt(result.schedule.nextDueDate)}).`,
+      )
+      onSuccess?.()
     })
   }
   function handleSkipSchedule(schedule: RecurringSchedule) {
@@ -616,7 +649,10 @@ export function PrivateLedger({
         windowDays={windowDays}
         onWindowDaysChange={setWindowDays}
         today={today}
+        accounts={ledger.accounts}
         accountName={accountName}
+        categories={categories}
+        categoryById={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
@@ -625,16 +661,34 @@ export function PrivateLedger({
         onNavigateSpese={onNavigate ? () => onNavigate('Spese') : undefined}
         onPost={handlePostSchedule}
         onSkip={handleSkipSchedule}
+        onUpdate={handleUpdateSchedule}
         onTogglePause={handleTogglePauseSchedule}
         onDelete={handleDeleteSchedule}
       />}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
           const movementCount = ledger.movements.filter(m => m.account === a.id).length
+          const scheduleCount = allSchedules.filter(
+            s => s.scope === 'personal' && (s.account === a.id || s.targetAccount === a.id),
+          ).length
           const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
           const isEditing = editingAccountId === a.id
           const isDeleting = deletingAccountId === a.id
           const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
+          const linkedSummaryParts: string[] = []
+          if (movementCount > 0) {
+            linkedSummaryParts.push(`${movementCount} ${movementCount === 1 ? 'movimento collegato' : 'movimenti collegati'}`)
+          }
+          if (scheduleCount > 0) {
+            linkedSummaryParts.push(`${scheduleCount} ${scheduleCount === 1 ? 'ricorrenza collegata' : 'ricorrenze collegate'}`)
+          }
+          const cascadeParts: string[] = []
+          if (movementCount > 0) {
+            cascadeParts.push(`${movementCount} ${movementCount === 1 ? 'movimento' : 'movimenti'}`)
+          }
+          if (scheduleCount > 0) {
+            cascadeParts.push(`${scheduleCount} ${scheduleCount === 1 ? 'ricorrenza' : 'ricorrenze'}`)
+          }
           return <article className="panel investment-panel account-card" key={a.id}>
             {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
               e,
@@ -663,7 +717,7 @@ export function PrivateLedger({
                     className="quiet-button danger-button"
                     disabled={busy}
                     onClick={() => {
-                      if (movementCount === 0) {
+                      if (movementCount === 0 && scheduleCount === 0) {
                         mutate(`Conto "${a.name}" eliminato.`, current => deleteAccount(current, a.id, { mode: 'empty' }))
                       } else {
                         setEditingAccountId(null)
@@ -675,9 +729,13 @@ export function PrivateLedger({
                 </div>
               </div>
               <strong className="investment-total">{money(balance(a.id, a.opening))}</strong>
-              <p>{a.provider} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale {money(a.opening)}</p>
+              <p>
+                {a.provider} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'}
+                {scheduleCount > 0 ? ` · ${scheduleCount} ${scheduleCount === 1 ? 'ricorrenza' : 'ricorrenze'}` : ''}
+                {' · '}saldo iniziale {money(a.opening)}
+              </p>
               {isDeleting && <div className="danger-box">
-                <p>Questo conto ha {movementCount} {movementCount === 1 ? 'movimento collegato' : 'movimenti collegati'}. Scegli come procedere:</p>
+                <p>Questo conto ha {linkedSummaryParts.join(' e ')}. Scegli come procedere:</p>
                 {otherAccounts.length > 0 && <div className="danger-row">
                   <label>Sposta su
                     <select value={reassignTargetId} onChange={e => setReassignTargetId(e.target.value)}>
@@ -689,7 +747,9 @@ export function PrivateLedger({
                     className="quiet-button"
                     disabled={busy || !reassignTargetId}
                     onClick={() => mutate(
-                      `Conto "${a.name}" eliminato e movimenti spostati.`,
+                      scheduleCount > 0
+                        ? `Conto "${a.name}" eliminato; movimenti e ricorrenze spostati.`
+                        : `Conto "${a.name}" eliminato e movimenti spostati.`,
                       current => deleteAccount(current, a.id, { mode: 'reassign', targetAccountId: reassignTargetId }),
                       () => setDeletingAccountId(null),
                     )}
@@ -701,11 +761,11 @@ export function PrivateLedger({
                     className="quiet-button danger-button"
                     disabled={busy}
                     onClick={() => mutate(
-                      `Conto "${a.name}" e ${movementCount} movimenti eliminati.`,
+                      `Conto "${a.name}" e ${cascadeParts.join(' e ')} eliminati.`,
                       current => deleteAccount(current, a.id, { mode: 'cascade' }),
                       () => setDeletingAccountId(null),
                     )}
-                  >Elimina conto e {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'}</button>
+                  >Elimina conto e {cascadeParts.join(' e ')}</button>
                   <button type="button" className="quiet-button" disabled={busy} onClick={() => setDeletingAccountId(null)}>Annulla</button>
                 </div>
               </div>}
@@ -829,13 +889,17 @@ export function PrivateLedger({
         windowDays={windowDays}
         onWindowDaysChange={setWindowDays}
         today={today}
+        accounts={ledger.accounts}
         accountName={accountName}
+        categories={categories}
+        categoryById={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
         busy={busy}
         onPost={handlePostSchedule}
         onSkip={handleSkipSchedule}
+        onUpdate={handleUpdateSchedule}
         onTogglePause={handleTogglePauseSchedule}
         onDelete={handleDeleteSchedule}
       />}
@@ -952,6 +1016,7 @@ export function PrivateLedger({
               kind,
               account,
               targetAccount: kind === 'transfer' ? target : undefined,
+              categoryId,
               startDate: date,
               frequency: recFrequency,
               dayOfMonth: recDayOfMonth,
@@ -1353,13 +1418,17 @@ export function PrivateLedger({
                     schedule={schedule}
                     status={spaceDueMap.get(schedule.id)}
                     today={today}
+                    accounts={ledger.accounts}
                     accountName={accountName}
+                    categories={categories}
+                    categoryById={categoryMap}
                     spaceById={spaceById}
                     money={money}
                     signedMoney={signedMoney}
                     busy={busy}
                     onPost={handlePostSchedule}
                     onSkip={handleSkipSchedule}
+                    onUpdate={handleUpdateSchedule}
                     onTogglePause={handleTogglePauseSchedule}
                     onDelete={handleDeleteSchedule}
                   />

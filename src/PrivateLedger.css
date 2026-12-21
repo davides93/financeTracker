@@ -473,6 +473,61 @@
 }
 .recurring-badge-overdue { background: #fbe3df; color: #8f2d20; }
 .recurring-badge-paused { background: #ecece6; color: #5b635e; }
+.recurring-badge-warning { background: #fbf0d9; color: #85580a; border: 1px solid #ead3a4; }
+.private-ledger .investment-panel form.recurring-edit-panel,
+.recurring-edit-panel {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 2px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #f8f7f3;
+  border: 1px solid #e5e2d9;
+  display: grid;
+  gap: 14px;
+}
+.recurring-edit-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 14px;
+}
+.recurring-edit-field {
+  display: grid;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #5c635e;
+  min-width: 0;
+}
+.recurring-edit-field input,
+.recurring-edit-field select {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid #dcdad2;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #181c19;
+}
+.recurring-edit-actions {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #e5e2d9;
+}
+@media (max-width: 960px) {
+  .recurring-edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .recurring-edit-grid { grid-template-columns: 1fr; }
+}
 .recurring-update-default {
   display: inline-flex;
   align-items: center;
