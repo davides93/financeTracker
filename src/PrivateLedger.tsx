@@ -41,6 +41,8 @@ import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, We
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
+import { AllocationBar } from './ProgressBars'
+import { formatAllocationPct } from './progressBars'
 import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
@@ -557,30 +559,44 @@ export function PrivateLedger({
           <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
           <p className="net-worth-subtitle">Aggiornato da conti, investimenti e spazi condivisi</p>
         </div>
-        <div
+        <AllocationBar
           className="net-worth-bar"
-          role="img"
-          aria-label="Ripartizione patrimonio: Liquidità conti, Investimenti, Spazi condivisi"
-        >
-          {netWorth.allocation.bankPct > 0 && <div
-            className="net-worth-segment net-worth-segment-bank"
-            style={{ width: `${netWorth.allocation.bankPct}%` }}
-            title={`Liquidità conti: ${money(netWorth.bankCashCents)}`}
-          />}
-          {netWorth.allocation.investmentsPct > 0 && <div
-            className="net-worth-segment net-worth-segment-investments"
-            style={{ width: `${netWorth.allocation.investmentsPct}%` }}
-            title={`Investimenti: ${money(netWorth.investmentsCents)}`}
-          />}
-          {netWorth.allocation.sharedPct > 0 && <div
-            className="net-worth-segment net-worth-segment-shared"
-            style={{ width: `${netWorth.allocation.sharedPct}%` }}
-            title={`Spazi condivisi: ${signedMoney(netWorth.sharedNetCents)}`}
-          />}
-        </div>
+          segments={[
+            {
+              id: 'bank',
+              label: 'Liquidità conti',
+              pct: netWorth.allocation.bankPct,
+              formattedAmount: money(netWorth.bankCashCents),
+              color: 'var(--bar-seg-bank)',
+              className: 'net-worth-segment-bank',
+            },
+            {
+              id: 'investments',
+              label: 'Investimenti',
+              pct: netWorth.allocation.investmentsPct,
+              formattedAmount: money(netWorth.investmentsCents),
+              color: 'var(--bar-seg-investments)',
+              className: 'net-worth-segment-investments',
+            },
+            {
+              id: 'shared',
+              label: 'Spazi condivisi',
+              pct: netWorth.allocation.sharedPct,
+              formattedAmount: signedMoney(netWorth.sharedNetCents),
+              color: 'var(--bar-seg-shared)',
+              className: 'net-worth-segment-shared',
+            },
+          ]}
+        />
         <div className="net-worth-pillars">
           <div className="net-worth-pillar">
-            <h3>Liquidità conti</h3>
+            <div className="net-worth-pillar-head">
+              <h3>
+                <span className="net-worth-swatch net-worth-swatch-bank" aria-hidden="true" />
+                <span>Liquidità conti</span>
+              </h3>
+              <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.bankPct)}</span>
+            </div>
             <strong className="net-worth-pillar-value">{money(netWorth.bankCashCents)}</strong>
             <p className="net-worth-pillar-detail">
               {netWorth.bankAccountCount > 0
@@ -589,7 +605,13 @@ export function PrivateLedger({
             </p>
           </div>
           <div className="net-worth-pillar">
-            <h3>Investimenti</h3>
+            <div className="net-worth-pillar-head">
+              <h3>
+                <span className="net-worth-swatch net-worth-swatch-investments" aria-hidden="true" />
+                <span>Investimenti</span>
+              </h3>
+              <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.investmentsPct)}</span>
+            </div>
             <strong className="net-worth-pillar-value">{money(netWorth.investmentsCents)}</strong>
             <p className="net-worth-pillar-detail">
               {netWorth.hasPortfolio
@@ -598,7 +620,13 @@ export function PrivateLedger({
             </p>
           </div>
           <div className="net-worth-pillar">
-            <h3>Spazi condivisi</h3>
+            <div className="net-worth-pillar-head">
+              <h3>
+                <span className="net-worth-swatch net-worth-swatch-shared" aria-hidden="true" />
+                <span>Spazi condivisi</span>
+              </h3>
+              <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.sharedPct)}</span>
+            </div>
             <strong className={`net-worth-pillar-value${netWorth.sharedNetCents > 0 ? ' positive' : netWorth.sharedNetCents < 0 ? ' negative' : ''}`}>
               {signedMoney(netWorth.sharedNetCents)}
             </strong>

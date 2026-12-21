@@ -1,0 +1,82 @@
+:root {
+  --bar-track-bg: #edeae2;
+  --bar-track-border: #858176;
+  --bar-seg-bank: #1e3a2f;
+  --bar-seg-investments: #3d7356;
+  --bar-seg-shared: #8c6220;
+}
+
+.allocation-bar,
+.budget-progress-track {
+  background: var(--bar-track-bg);
+  border: 1px solid var(--bar-track-border);
+  border-radius: 999px;
+  overflow: hidden;
+  padding: 1px;
+}
+
+.allocation-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  height: 12px;
+}
+
+.allocation-segment {
+  height: 100%;
+  min-width: 4px;
+  transition: width 0.25s ease;
+}
+
+.allocation-segment:first-child {
+  border-radius: 999px 0 0 999px;
+}
+
+.allocation-segment:last-child {
+  border-radius: 0 999px 999px 0;
+}
+
+.allocation-segment:only-child {
+  border-radius: 999px;
+}
+
+.budget-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 120px;
+}
+
+.budget-progress-track {
+  flex: 1;
+  height: 10px;
+}
+
+.budget-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.budget-progress-pct {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  min-width: 34px;
+  text-align: right;
+}
+
+@media (forced-colors: active) {
+  .allocation-bar,
+  .budget-progress-track {
+    background: Canvas;
+    border-color: CanvasText;
+  }
+
+  .allocation-segment,
+  .budget-progress-fill {
+    background: Highlight !important;
+    forced-color-adjust: none;
+  }
+}
