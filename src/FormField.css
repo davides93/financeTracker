@@ -44,6 +44,19 @@
   color: #7f1d1d;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .form-field {
   display: grid;
   gap: 6px;
@@ -74,15 +87,45 @@
   padding: 4px 10px 4px 4px;
 }
 
-.form-field-invalid input,
-.form-field-invalid select {
+.form-field.form-field-compact {
+  gap: 4px;
+  max-width: 100%;
+}
+
+.form-field.form-field-compact label {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.form-field.form-field-compact input,
+.form-field.form-field-compact select {
+  min-height: 36px;
+  padding: 6px 9px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
+.form-field.form-field-compact .form-field-error {
+  font-size: 11.5px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: break-word;
+  text-align: left;
+}
+
+.form-field.form-field-invalid input,
+.form-field.form-field-invalid select {
   border: 1.5px solid #b91c1c;
 }
 
-.form-field-invalid input:focus,
-.form-field-invalid select:focus {
+.form-field.form-field-invalid input:focus,
+.form-field.form-field-invalid input:focus-visible,
+.form-field.form-field-invalid select:focus,
+.form-field.form-field-invalid select:focus-visible {
+  border-color: #b91c1c;
   outline: 2px solid #b91c1c;
   outline-offset: 1px;
+  box-shadow: 0 0 0 4px rgba(185, 28, 28, 0.16);
 }
 
 .form-field-error {

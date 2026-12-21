@@ -13,11 +13,17 @@ export function FormField({
   label,
   id,
   error,
+  compact = false,
+  hideLabel = false,
+  className,
   children,
 }: {
   label: string
   id?: string
   error?: string
+  compact?: boolean
+  hideLabel?: boolean
+  className?: string
   children: (props: FormFieldControlProps) => ReactNode
 }) {
   const generatedId = useId()
@@ -27,9 +33,20 @@ export function FormField({
     ? { id: controlId, 'aria-invalid': true, 'aria-describedby': errorId }
     : { id: controlId }
 
+  const classes = [
+    'form-field',
+    compact ? 'form-field-compact' : '',
+    error ? 'form-field-invalid' : '',
+    className ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
   return (
-    <div className={error ? 'form-field form-field-invalid' : 'form-field'}>
-      <label htmlFor={controlId}>{label}</label>
+    <div className={classes}>
+      <label htmlFor={controlId} className={hideLabel ? 'sr-only' : undefined}>
+        {label}
+      </label>
       {children(controlProps)}
       {error && (
         <p id={errorId} className="form-field-error">

@@ -252,13 +252,13 @@ export function CategoryManagementPanel({
   const budgetByCategory = new Map(budgets.map(b => [b.categoryId, b]))
 
   const categoryErrors = useFieldErrors()
+  const editCategoryErrors = useFieldErrors()
   const ruleErrors = useFieldErrors()
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editColor, setEditColor] = useState<CategoryColorToken>('forest')
   const [editBudget, setEditBudget] = useState('')
   const [editRollover, setEditRollover] = useState(false)
-  const [inlineError, setInlineError] = useState('')
 
   function startEdit(cat: Category) {
     const budget = budgetByCategory.get(cat.id)
@@ -267,32 +267,38 @@ export function CategoryManagementPanel({
     setEditColor(cat.color ?? 'forest')
     setEditBudget(budget ? centsToInput(budget.monthlyLimitCents) : '')
     setEditRollover(Boolean(budget?.rollover))
-    setInlineError('')
+    editCategoryErrors.clearAll()
   }
 
   function cancelEdit() {
     setEditingCategoryId(null)
-    setInlineError('')
+    editCategoryErrors.clearAll()
   }
 
   async function saveCategoryEdit(catId: string) {
-    setInlineError('')
+    const nextErrors: FieldErrors = {}
+    const previewRename = renameCategory(ledger, catId, editName, editColor)
+    if (!previewRename.ok) {
+      nextErrors.name = previewRename.error
+    }
+
     let parsedBudgetCents: number | null = null
     if (editBudget.trim()) {
       const parsed = parsePositiveOrZeroCents(editBudget)
       if (!parsed.ok) {
-        setInlineError(parsed.error)
-        return
+        nextErrors.budget = parsed.error
+      } else {
+        parsedBudgetCents = parsed.value
       }
-      parsedBudgetCents = parsed.value
     }
 
-    const previewRename = renameCategory(ledger, catId, editName, editColor)
-    if (!previewRename.ok) {
-      setInlineError(previewRename.error)
+    if (Object.keys(nextErrors).length > 0) {
+      editCategoryErrors.setErrors(nextErrors)
+      queueMicrotask(() => editCategoryErrors.focusFirstInvalid(nextErrors))
       return
     }
 
+    editCategoryErrors.clearAll()
     await onUpdateLedger(current => {
       const renamed = renameCategory(current, catId, editName, editColor)
       if (!renamed.ok) throw new Error(renamed.error)
@@ -421,8 +427,6 @@ export function CategoryManagementPanel({
           </div>
         </form>
 
-        {inlineError && <p role="alert" className="csv-alert">{inlineError}</p>}
-
         {categories.length > 0 && (
           <div className="csv-table-scroll">
             <table className="csv-table">
@@ -443,36 +447,71 @@ export function CategoryManagementPanel({
                       <tr key={cat.id} className="editing-row">
                         <td>
                           <div className="inline-edit-group">
-                            <input
-                              type="text"
-                              aria-label="Nuovo nome categoria"
-                              value={editName}
-                              maxLength={60}
-                              onChange={e => setEditName(e.target.value)}
-                            />
-                            <select
-                              aria-label="Colore categoria"
-                              value={editColor}
-                              onChange={e => {
-                                if (isValidCategoryColor(e.target.value)) setEditColor(e.target.value)
-                              }}
+                            <FormField
+                              compact
+                              hideLabel
+                              label="Nuovo nome categoria"
+                              id={editCategoryErrors.fieldId('name')}
+                              error={editCategoryErrors.errors.name}
                             >
-                              {CATEGORY_COLORS.map(c => (
-                                <option key={c.token} value={c.token}>{c.label}</option>
-                              ))}
-                            </select>
+                              {props => (
+                                <input
+                                  {...props}
+                                  type="text"
+                                  value={editName}
+                                  maxLength={60}
+                                  onChange={e => {
+                                    setEditName(e.target.value)
+                                    editCategoryErrors.clearField('name')
+                                  }}
+                                />
+                              )}
+                            </FormField>
+                            <FormField
+                              compact
+                              hideLabel
+                              label="Colore categoria"
+                              id={editCategoryErrors.fieldId('color')}
+                            >
+                              {props => (
+                                <select
+                                  {...props}
+                                  value={editColor}
+                                  onChange={e => {
+                                    if (isValidCategoryColor(e.target.value)) setEditColor(e.target.value)
+                                  }}
+                                >
+                                  {CATEGORY_COLORS.map(c => (
+                                    <option key={c.token} value={c.token}>{c.label}</option>
+                                  ))}
+                                </select>
+                              )}
+                            </FormField>
                           </div>
                         </td>
                         <td className="num">
-                          <input
-                            type="text"
-                            className="inline-budget-input"
-                            aria-label={`Budget mensile in EUR per ${cat.name}`}
-                            inputMode="decimal"
-                            placeholder="Nessuno"
-                            value={editBudget}
-                            onChange={e => setEditBudget(e.target.value)}
-                          />
+                          <FormField
+                            compact
+                            hideLabel
+                            label={`Budget mensile in EUR per ${cat.name}`}
+                            id={editCategoryErrors.fieldId('budget')}
+                            error={editCategoryErrors.errors.budget}
+                          >
+                            {props => (
+                              <input
+                                {...props}
+                                type="text"
+                                className="inline-budget-input"
+                                inputMode="decimal"
+                                placeholder="Nessuno"
+                                value={editBudget}
+                                onChange={e => {
+                                  setEditBudget(e.target.value)
+                                  editCategoryErrors.clearField('budget')
+                                }}
+                              />
+                            )}
+                          </FormField>
                         </td>
                         <td>
                           <label className="csv-checkbox">
@@ -527,7 +566,10 @@ export function CategoryManagementPanel({
                             className="rollback-button small-btn"
                             disabled={busy}
                             onClick={() => {
-                              if (editingCategoryId === cat.id) setEditingCategoryId(null)
+                              if (editingCategoryId === cat.id) {
+                                setEditingCategoryId(null)
+                                editCategoryErrors.clearAll()
+                              }
                               void onUpdateLedger(
                                 current => deleteCategory(current, cat.id),
                                 `Categoria "${cat.name}" eliminata. I movimenti collegati sono ora senza categoria.`,

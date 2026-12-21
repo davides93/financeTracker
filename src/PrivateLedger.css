@@ -161,7 +161,11 @@
 
 .card-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.inline-edit-form { width: 100%; margin: 4px 0; padding: 10px; border-radius: 8px; background: #f5f7f4; border: 1px solid var(--line); align-items: end; }
+:is(.panel, .investment-panel) :is(.inline-actions, .row-actions, .recurring-button-group) .connect + .quiet-button { margin-top: 0; }
+:is(.panel, .investment-panel) form.inline-edit-form,
+.inline-edit-form { width: 100%; margin: 4px 0; padding: 12px; border-radius: 8px; background: #f3f6f4; border: 1px solid var(--line); align-items: start; }
+.inline-edit-form .inline-actions { padding-top: 20px; }
+.inline-edit-form .form-field-compact { flex: 0 1 auto; }
 .danger-button { color: #9c3428; border-color: #e2b8b2; }
 .danger-button:hover:not(:disabled) { background: #fbecea; }
 .quiet-button:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -389,12 +393,16 @@
 .mgmt-section-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
 .private-ledger form > label.category-rollover-check { display: inline-flex; align-items: center; gap: 8px; margin-top: 24px; }
 
-.inline-edit-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.inline-edit-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
+.inline-edit-group .form-field-compact { flex: 0 1 auto; }
 .inline-edit-group input, .inline-edit-group select, .inline-budget-input {
-  font: inherit; font-size: 13px; padding: 5px 8px;
+  font: inherit; font-size: 13px; padding: 5px 8px; min-height: 34px;
   border: 1px solid #cbd4d9; border-radius: 6px; background: white; color: #192329;
 }
 .inline-budget-input { width: 110px; text-align: right; font-variant-numeric: tabular-nums; }
+.editing-row td.num { white-space: normal; }
+.editing-row td.num .form-field-compact { justify-items: end; }
+.editing-row td.num .form-field-error { max-width: 200px; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .small-btn { padding: 5px 10px; font-size: 12px; }
 
@@ -438,10 +446,13 @@
 .recurring-row-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .recurring-row-info strong { font-size: 14px; font-weight: 600; color: var(--ink); }
 .recurring-row-info small { font-size: 12px; color: var(--muted); margin-top: 3px; }
-.recurring-row-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
-.recurring-row-actions b { font: 600 14px/1.2 'DM Sans', sans-serif; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.recurring-row-actions { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.recurring-row-actions b { font: 600 14px/1.2 'DM Sans', sans-serif; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; min-height: 34px; display: inline-flex; align-items: center; }
+.recurring-row-actions .form-field-compact { justify-items: end; max-width: 220px; }
+.recurring-row-actions .form-field-compact .form-field-error { max-width: 200px; }
 .recurring-amount-input {
   width: 86px;
+  min-height: 34px;
   font: 500 12.5px/1.2 inherit;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -483,7 +494,6 @@
   cursor: pointer;
 }
 .recurring-update-default input { accent-color: var(--green); }
-.recurring-row-error { margin: 5px 0 0; font-size: 12px; color: #9c3426; font-weight: 500; }
 .recurring-more-note { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); }
 .recurring-all-details { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .recurring-all-details summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: #47524b; }

@@ -1,4 +1,3 @@
-import type { FormEvent } from 'react'
 import { useMemo, useState } from 'react'
 import {
   assignMovementCategory,
@@ -314,6 +313,10 @@ export function PrivateLedger({
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
+  const editAccountErrors = useFieldErrors()
+  const editMovementErrors = useFieldErrors()
+  const editSpaceErrors = useFieldErrors()
+  const editExpenseErrors = useFieldErrors()
 
   const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
@@ -327,6 +330,10 @@ export function PrivateLedger({
     accountErrors.clearAll()
     movementErrors.clearAll()
     spaceErrors.clearAll()
+    editAccountErrors.clearAll()
+    editMovementErrors.clearAll()
+    editSpaceErrors.clearAll()
+    editExpenseErrors.clearAll()
   }
 
   function resetFilters() {
@@ -345,6 +352,10 @@ export function PrivateLedger({
     accountErrors.clearAll()
     movementErrors.clearAll()
     spaceErrors.clearAll()
+    editAccountErrors.clearAll()
+    editMovementErrors.clearAll()
+    editSpaceErrors.clearAll()
+    editExpenseErrors.clearAll()
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -467,21 +478,6 @@ export function PrivateLedger({
     void run(async () => {
       const next = deleteSchedule(vault.ledger, schedule.id)
       await onCommit(next, `Ricorrenza «${schedule.label}» eliminata.`)
-    })
-  }
-
-  function submitInline(
-    event: FormEvent<HTMLFormElement>,
-    label: string,
-    update: (data: FormData, current: Ledger) => Ledger,
-    onSuccess?: () => void,
-  ) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget)
-    void run(async () => {
-      const next = update(data, vault.ledger)
-      await onCommit(next, label)
-      onSuccess?.()
     })
   }
 
@@ -636,28 +632,75 @@ export function PrivateLedger({
           const isDeleting = deletingAccountId === a.id
           const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
           return <article className="panel investment-panel account-card" key={a.id}>
-            {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
-              e,
-              `Conto "${a.name}" aggiornato.`,
-              (d, current) => updateAccount(current, a.id, {
-                name: field(d, 'name'),
-                provider: field(d, 'provider'),
-                opening: parseCents(field(d, 'opening')),
-              }),
-              () => setEditingAccountId(null),
-            )}>
-              <label>Istituto<select name="provider" defaultValue={a.provider}>{providerOptions.map(p => <option key={p} value={p}>{p}</option>)}</select></label>
-              <label>Nome<input name="name" defaultValue={a.name} required maxLength={80} /></label>
-              <label>Saldo iniziale in EUR<input name="opening" defaultValue={formatCentsInput(a.opening)} required inputMode="decimal" /></label>
+            {isEditing ? <form noValidate className="inline-edit-form" onSubmit={event => {
+              event.preventDefault()
+              const d = new FormData(event.currentTarget)
+              const name = field(d, 'name')
+              const parsedOpening = parseCentsField(field(d, 'opening'))
+              const nextErrors: FieldErrors = {}
+              if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
+              if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
+              if (Object.keys(nextErrors).length > 0) {
+                clearError()
+                editAccountErrors.setErrors(nextErrors)
+                queueMicrotask(() => editAccountErrors.focusFirstInvalid(nextErrors))
+                return
+              }
+              const opening = parsedOpening.ok ? parsedOpening.value : 0
+              editAccountErrors.clearAll()
+              mutate(
+                `Conto "${a.name}" aggiornato.`,
+                current => updateAccount(current, a.id, {
+                  name,
+                  provider: field(d, 'provider'),
+                  opening,
+                }),
+                () => {
+                  editAccountErrors.clearAll()
+                  setEditingAccountId(null)
+                },
+              )
+            }}>
+              <FormField compact label="Istituto" id={editAccountErrors.fieldId('provider')}>
+                {props => (
+                  <select {...props} name="provider" defaultValue={a.provider}>
+                    {providerOptions.map(p => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                )}
+              </FormField>
+              <FormField compact label="Nome" id={editAccountErrors.fieldId('name')} error={editAccountErrors.errors.name}>
+                {props => (
+                  <input
+                    {...props}
+                    name="name"
+                    defaultValue={a.name}
+                    required
+                    maxLength={80}
+                    onChange={() => editAccountErrors.clearField('name')}
+                  />
+                )}
+              </FormField>
+              <FormField compact label="Saldo iniziale in EUR" id={editAccountErrors.fieldId('opening')} error={editAccountErrors.errors.opening}>
+                {props => (
+                  <input
+                    {...props}
+                    name="opening"
+                    defaultValue={formatCentsInput(a.opening)}
+                    required
+                    inputMode="decimal"
+                    onChange={() => editAccountErrors.clearField('opening')}
+                  />
+                )}
+              </FormField>
               <div className="inline-actions">
                 <button className="connect" disabled={busy}>Salva</button>
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingAccountId(null)}>Annulla</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editAccountErrors.clearAll(); setEditingAccountId(null) }}>Annulla</button>
               </div>
             </form> : <>
               <div className="card-header">
                 <h2>{a.name}</h2>
                 <div className="inline-actions">
-                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { setDeletingAccountId(null); setEditingAccountId(a.id) }}>Modifica</button>
+                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { editAccountErrors.clearAll(); setDeletingAccountId(null); setEditingAccountId(a.id) }}>Modifica</button>
                   <button
                     type="button"
                     className="quiet-button danger-button"
@@ -666,6 +709,7 @@ export function PrivateLedger({
                       if (movementCount === 0) {
                         mutate(`Conto "${a.name}" eliminato.`, current => deleteAccount(current, a.id, { mode: 'empty' }))
                       } else {
+                        editAccountErrors.clearAll()
                         setEditingAccountId(null)
                         setDeletingAccountId(a.id)
                         setReassignTargetId(otherAccounts[0]?.id ?? '')
@@ -1137,49 +1181,147 @@ export function PrivateLedger({
               const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
               const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
               return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
-                {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
-                  e,
-                  pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
-                  (d, current) => updateMovement(current, m.id, {
-                    account: field(d, 'account'),
-                    date: field(d, 'date'),
-                    label: field(d, 'label'),
-                    amount: parseCents(field(d, 'amount')),
-                    kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
-                    targetAccount: field(d, 'target') || undefined,
-                  }),
-                  () => setEditingMovementId(null),
-                )}>
-                  <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
-                  <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
-                  <label>{pair ? 'Conto origine' : 'Conto'}
-                    <select name="account" defaultValue={sourceAccount}>
-                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label>
-                  {pair ? <label>Conto destinazione
-                    <select name="target" defaultValue={targetAccount}>
-                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label> : <>
-                    <label>Tipo
-                      <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
-                        <option value="expense">Spesa</option>
-                        <option value="income">Entrata</option>
-                        <option value="transfer">Trasferimento</option>
-                      </select>
-                    </label>
-                    {editMovementKind === 'transfer' && <label>Destinazione
-                      <select name="target" defaultValue="">
-                        <option value="">Scegli conto</option>
+                {isEditing ? <form noValidate className="inline-edit-form" onSubmit={event => {
+                  event.preventDefault()
+                  const d = new FormData(event.currentTarget)
+                  const date = field(d, 'date')
+                  const label = field(d, 'label')
+                  const account = field(d, 'account')
+                  const kind = pair ? 'transfer' : (field(d, 'kind') as Movement['kind'])
+                  const target = field(d, 'target')
+                  const parsedAmount = parseCentsField(field(d, 'amount'))
+                  const nextErrors: FieldErrors = {}
+                  if (!date || !isValidIsoDate(date)) nextErrors.date = 'Inserisci una data valida.'
+                  if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
+                  if (pair && (!target || target === account)) {
+                    nextErrors.target = 'Scegli due conti diversi per il trasferimento.'
+                  } else if (!pair && kind === 'transfer' && target && target === account) {
+                    nextErrors.target = 'Scegli un conto di destinazione diverso.'
+                  }
+                  if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
+                  else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+                  if (Object.keys(nextErrors).length > 0) {
+                    clearError()
+                    editMovementErrors.setErrors(nextErrors)
+                    queueMicrotask(() => editMovementErrors.focusFirstInvalid(nextErrors))
+                    return
+                  }
+                  const amount = parsedAmount.ok ? parsedAmount.value : 0
+                  editMovementErrors.clearAll()
+                  mutate(
+                    pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
+                    current => updateMovement(current, m.id, {
+                      account,
+                      date,
+                      label,
+                      amount,
+                      kind,
+                      targetAccount: target || undefined,
+                    }),
+                    () => {
+                      editMovementErrors.clearAll()
+                      setEditingMovementId(null)
+                    },
+                  )
+                }}>
+                  <FormField compact label="Data" id={editMovementErrors.fieldId('date')} error={editMovementErrors.errors.date}>
+                    {props => (
+                      <input
+                        {...props}
+                        name="date"
+                        type="date"
+                        defaultValue={m.date}
+                        required
+                        onChange={() => editMovementErrors.clearField('date')}
+                      />
+                    )}
+                  </FormField>
+                  <FormField compact label="Descrizione" id={editMovementErrors.fieldId('label')} error={editMovementErrors.errors.label}>
+                    {props => (
+                      <input
+                        {...props}
+                        name="label"
+                        defaultValue={m.label}
+                        required
+                        maxLength={120}
+                        onChange={() => editMovementErrors.clearField('label')}
+                      />
+                    )}
+                  </FormField>
+                  <FormField compact label={pair ? 'Conto origine' : 'Conto'} id={editMovementErrors.fieldId('account')}>
+                    {props => (
+                      <select
+                        {...props}
+                        name="account"
+                        defaultValue={sourceAccount}
+                        onChange={() => editMovementErrors.clearField('target')}
+                      >
                         {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                       </select>
-                    </label>}
+                    )}
+                  </FormField>
+                  {pair ? (
+                    <FormField compact label="Conto destinazione" id={editMovementErrors.fieldId('target')} error={editMovementErrors.errors.target}>
+                      {props => (
+                        <select
+                          {...props}
+                          name="target"
+                          defaultValue={targetAccount}
+                          onChange={() => editMovementErrors.clearField('target')}
+                        >
+                          {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select>
+                      )}
+                    </FormField>
+                  ) : <>
+                    <FormField compact label="Tipo" id={editMovementErrors.fieldId('kind')}>
+                      {props => (
+                        <select
+                          {...props}
+                          name="kind"
+                          value={editMovementKind}
+                          onChange={e => {
+                            setEditMovementKind(e.target.value as Movement['kind'])
+                            editMovementErrors.clearField('target')
+                          }}
+                        >
+                          <option value="expense">Spesa</option>
+                          <option value="income">Entrata</option>
+                          <option value="transfer">Trasferimento</option>
+                        </select>
+                      )}
+                    </FormField>
+                    {editMovementKind === 'transfer' && (
+                      <FormField compact label="Destinazione" id={editMovementErrors.fieldId('target')} error={editMovementErrors.errors.target}>
+                        {props => (
+                          <select
+                            {...props}
+                            name="target"
+                            defaultValue=""
+                            onChange={() => editMovementErrors.clearField('target')}
+                          >
+                            <option value="">Scegli conto</option>
+                            {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                          </select>
+                        )}
+                      </FormField>
+                    )}
                   </>}
-                  <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
+                  <FormField compact label="Importo in EUR" id={editMovementErrors.fieldId('amount')} error={editMovementErrors.errors.amount}>
+                    {props => (
+                      <input
+                        {...props}
+                        name="amount"
+                        defaultValue={formatCentsInput(Math.abs(m.cents))}
+                        required
+                        inputMode="decimal"
+                        onChange={() => editMovementErrors.clearField('amount')}
+                      />
+                    )}
+                  </FormField>
                   <div className="inline-actions">
                     <button className="connect" disabled={busy}>Salva</button>
-                    <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
+                    <button type="button" className="quiet-button" disabled={busy} onClick={() => { editMovementErrors.clearAll(); setEditingMovementId(null) }}>Annulla</button>
                   </div>
                 </form> : <>
                   <div className="ledger-row-main">
@@ -1218,7 +1360,7 @@ export function PrivateLedger({
                       type="button"
                       className="quiet-button"
                       disabled={busy}
-                      onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
+                      onClick={() => { editMovementErrors.clearAll(); setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
                     >Modifica</button>
                     {pair && m.transferGroup && <button
                       type="button"
@@ -1314,17 +1456,57 @@ export function PrivateLedger({
           )
           const isEditingSpace = editingSpaceId === space.id
           return <article key={space.id} className="panel investment-panel">
-            {isEditingSpace ? <form className="inline-edit-form" onSubmit={e => submitInline(
-              e,
-              `Spazio "${space.name}" aggiornato.`,
-              (d, current) => updateSpace(current, space.id, { name: field(d, 'name'), member: field(d, 'member') }),
-              () => setEditingSpaceId(null),
-            )}>
-              <label>Spazio<input name="name" defaultValue={space.name} maxLength={80} required /></label>
-              <label>Partecipante<input name="member" defaultValue={space.member} maxLength={80} required /></label>
+            {isEditingSpace ? <form noValidate className="inline-edit-form" onSubmit={event => {
+              event.preventDefault()
+              const d = new FormData(event.currentTarget)
+              const name = field(d, 'name')
+              const member = field(d, 'member')
+              const nextErrors: FieldErrors = {}
+              if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
+              if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
+              if (Object.keys(nextErrors).length > 0) {
+                clearError()
+                editSpaceErrors.setErrors(nextErrors)
+                queueMicrotask(() => editSpaceErrors.focusFirstInvalid(nextErrors))
+                return
+              }
+              editSpaceErrors.clearAll()
+              mutate(
+                `Spazio "${space.name}" aggiornato.`,
+                current => updateSpace(current, space.id, { name, member }),
+                () => {
+                  editSpaceErrors.clearAll()
+                  setEditingSpaceId(null)
+                },
+              )
+            }}>
+              <FormField compact label="Spazio" id={editSpaceErrors.fieldId('name')} error={editSpaceErrors.errors.name}>
+                {props => (
+                  <input
+                    {...props}
+                    name="name"
+                    defaultValue={space.name}
+                    maxLength={80}
+                    required
+                    onChange={() => editSpaceErrors.clearField('name')}
+                  />
+                )}
+              </FormField>
+              <FormField compact label="Partecipante" id={editSpaceErrors.fieldId('member')} error={editSpaceErrors.errors.member}>
+                {props => (
+                  <input
+                    {...props}
+                    name="member"
+                    defaultValue={space.member}
+                    maxLength={80}
+                    required
+                    onChange={() => editSpaceErrors.clearField('member')}
+                  />
+                )}
+              </FormField>
               <div className="inline-actions">
                 <button className="connect" disabled={busy}>Salva</button>
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingSpaceId(null)}>Annulla</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearAll(); setEditingSpaceId(null) }}>Annulla</button>
               </div>
             </form> : <div className="card-header">
               <div>
@@ -1332,7 +1514,7 @@ export function PrivateLedger({
                 <p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
               </div>
               <div className="inline-actions">
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingSpaceId(space.id)}>Modifica spazio</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearAll(); setEditingSpaceId(space.id) }}>Modifica spazio</button>
                 <button
                   type="button"
                   className="quiet-button danger-button"
@@ -1372,32 +1554,76 @@ export function PrivateLedger({
                 const key = `${space.id}:${item.id}`
                 const isEditingExpense = editingExpenseKey === key
                 return <li key={item.id} className="ledger-row">
-                  {isEditingExpense ? <form className="inline-edit-form" onSubmit={e => submitInline(
-                    e,
-                    'Spesa condivisa aggiornata.',
-                    (d, current) => updateSharedExpense(current, space.id, item.id, {
-                      label: field(d, 'label'),
-                      cents: parseCents(field(d, 'amount')),
-                      payer: field(d, 'payer') === 'me' ? 'me' : 'other',
-                    }),
-                    () => setEditingExpenseKey(null),
-                  )}>
-                    <label>Spesa<input name="label" defaultValue={item.label} maxLength={120} required /></label>
-                    <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(item.cents)} required inputMode="decimal" /></label>
-                    <label>Pagato da
-                      <select name="payer" defaultValue={item.payer}>
-                        <option value="me">Io</option>
-                        <option value="other">{space.member}</option>
-                      </select>
-                    </label>
+                  {isEditingExpense ? <form noValidate className="inline-edit-form" onSubmit={event => {
+                    event.preventDefault()
+                    const d = new FormData(event.currentTarget)
+                    const label = field(d, 'label')
+                    const parsedAmount = parseCentsField(field(d, 'amount'))
+                    const nextErrors: FieldErrors = {}
+                    if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
+                    if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
+                    else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+                    if (Object.keys(nextErrors).length > 0) {
+                      clearError()
+                      editExpenseErrors.setErrors(nextErrors)
+                      queueMicrotask(() => editExpenseErrors.focusFirstInvalid(nextErrors))
+                      return
+                    }
+                    const cents = parsedAmount.ok ? parsedAmount.value : 0
+                    editExpenseErrors.clearAll()
+                    mutate(
+                      'Spesa condivisa aggiornata.',
+                      current => updateSharedExpense(current, space.id, item.id, {
+                        label,
+                        cents,
+                        payer: field(d, 'payer') === 'me' ? 'me' : 'other',
+                      }),
+                      () => {
+                        editExpenseErrors.clearAll()
+                        setEditingExpenseKey(null)
+                      },
+                    )
+                  }}>
+                    <FormField compact label="Spesa" id={editExpenseErrors.fieldId('label')} error={editExpenseErrors.errors.label}>
+                      {props => (
+                        <input
+                          {...props}
+                          name="label"
+                          defaultValue={item.label}
+                          maxLength={120}
+                          required
+                          onChange={() => editExpenseErrors.clearField('label')}
+                        />
+                      )}
+                    </FormField>
+                    <FormField compact label="Importo in EUR" id={editExpenseErrors.fieldId('amount')} error={editExpenseErrors.errors.amount}>
+                      {props => (
+                        <input
+                          {...props}
+                          name="amount"
+                          defaultValue={formatCentsInput(item.cents)}
+                          required
+                          inputMode="decimal"
+                          onChange={() => editExpenseErrors.clearField('amount')}
+                        />
+                      )}
+                    </FormField>
+                    <FormField compact label="Pagato da" id={editExpenseErrors.fieldId('payer')}>
+                      {props => (
+                        <select {...props} name="payer" defaultValue={item.payer}>
+                          <option value="me">Io</option>
+                          <option value="other">{space.member}</option>
+                        </select>
+                      )}
+                    </FormField>
                     <div className="inline-actions">
                       <button className="connect" disabled={busy}>Salva</button>
-                      <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingExpenseKey(null)}>Annulla</button>
+                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearAll(); setEditingExpenseKey(null) }}>Annulla</button>
                     </div>
                   </form> : <>
                     <span>{item.date ? `${item.date} · ` : ''}{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</span>
                     <div className="inline-actions">
-                      <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingExpenseKey(key)}>Modifica</button>
+                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearAll(); setEditingExpenseKey(key) }}>Modifica</button>
                       <button
                         type="button"
                         className="quiet-button danger-button"
