@@ -431,7 +431,15 @@
 }
 .recurring-empty { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
 .recurring-list { margin-top: 12px; }
-.recurring-queue-row { gap: 14px; flex-wrap: wrap; padding: 12px 0; }
+.recurring-queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
 .recurring-queue-row:first-child { border-top: 0; padding-top: 4px; }
 .recurring-queue-row.is-paused { opacity: 0.72; }
 .recurring-row-info { min-width: 0; flex: 1 1 220px; }
@@ -452,6 +460,7 @@
   color: var(--ink);
 }
 .recurring-button-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.recurring-button-group .connect + .quiet-button { margin-top: 0; }
 .recurring-btn-primary {
   height: auto;
   padding: 6px 12px;
@@ -533,4 +542,59 @@
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink);
+}
+.private-ledger .investment-panel form.recurring-edit-panel,
+.recurring-edit-panel {
+  flex: 1 0 100%;
+  display: grid;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 14px 16px;
+  background: #f3f7f4;
+  border: 1px solid #d6e0d9;
+  border-radius: 12px;
+  box-sizing: border-box;
+}
+.recurring-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.private-ledger .investment-panel form.recurring-edit-panel label.recurring-edit-field,
+.recurring-edit-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #4d5750;
+}
+.recurring-edit-field input,
+.recurring-edit-field select {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 400;
+  padding: 6px 9px;
+  border: 1px solid #d5dbd6;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1f2421;
+}
+.recurring-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@media (max-width: 900px) {
+  .recurring-edit-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .recurring-edit-grid {
+    grid-template-columns: 1fr;
+  }
 }

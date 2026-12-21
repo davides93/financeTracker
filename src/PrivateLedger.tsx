@@ -54,8 +54,9 @@ import {
   skipDueSchedule,
   todayIsoDate,
   togglePauseSchedule,
+  updateSchedule,
 } from './recurringSchedules'
-import type { UpcomingWindowDays } from './recurringSchedules'
+import type { UpcomingWindowDays, UpdateScheduleInput } from './recurringSchedules'
 import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
@@ -469,6 +470,23 @@ export function PrivateLedger({
       await onCommit(next, `Ricorrenza «${schedule.label}» eliminata.`)
     })
   }
+  function handleUpdateSchedule(
+    schedule: RecurringSchedule,
+    updates: UpdateScheduleInput,
+    onSuccess: () => void,
+  ) {
+    void run(async () => {
+      const result = updateSchedule(vault.ledger, schedule.id, updates)
+      if (!result.ok) {
+        throw new Error(result.error)
+      }
+      await onCommit(
+        result.ledger,
+        `Ricorrenza «${result.schedule.label}» salvata (prossima scadenza: ${formatIsoDateIt(result.schedule.nextDueDate)}).`,
+      )
+      onSuccess()
+    })
+  }
 
   function submitInline(
     event: FormEvent<HTMLFormElement>,
@@ -617,6 +635,7 @@ export function PrivateLedger({
         onWindowDaysChange={setWindowDays}
         today={today}
         accountName={accountName}
+        categoryMap={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
@@ -830,6 +849,9 @@ export function PrivateLedger({
         onWindowDaysChange={setWindowDays}
         today={today}
         accountName={accountName}
+        accounts={ledger.accounts}
+        categories={categories}
+        categoryMap={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
@@ -838,6 +860,7 @@ export function PrivateLedger({
         onSkip={handleSkipSchedule}
         onTogglePause={handleTogglePauseSchedule}
         onDelete={handleDeleteSchedule}
+        onUpdate={handleUpdateSchedule}
       />}
 
       {(page === 'Spese' || page === 'Panoramica') && monthlyBreakdown && (
@@ -952,6 +975,7 @@ export function PrivateLedger({
               kind,
               account,
               targetAccount: kind === 'transfer' ? target : undefined,
+              categoryId: kind !== 'transfer' ? categoryId : undefined,
               startDate: date,
               frequency: recFrequency,
               dayOfMonth: recDayOfMonth,
@@ -1362,6 +1386,7 @@ export function PrivateLedger({
                     onSkip={handleSkipSchedule}
                     onTogglePause={handleTogglePauseSchedule}
                     onDelete={handleDeleteSchedule}
+                    onUpdate={handleUpdateSchedule}
                   />
                 ))}
               </div>
