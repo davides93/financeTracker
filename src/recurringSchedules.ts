@@ -379,14 +379,6 @@ export function formatFrequencyLabel(frequency: RecurringFrequency): string {
   }
 }
 
-export function formatWeekendShiftLabel(shift: WeekendShift): string {
-  switch (shift) {
-    case 'none': return 'Nessuno spostamento'
-    case 'previous': return 'Giorno lavorativo precedente'
-    case 'next': return 'Giorno lavorativo successivo'
-  }
-}
-
 export function formatShortDateIt(iso: string): string {
   const { month, day } = parseIsoDateParts(iso)
   const monthLabel = SHORT_MONTHS_IT[month - 1] ?? String(month)
