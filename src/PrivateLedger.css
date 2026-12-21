@@ -269,7 +269,7 @@
 .csv-table tr:last-child td { border-bottom: 0; }
 .csv-table th.num, .csv-table td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .csv-row-header td { background: #eaf4ec; font-weight: 600; color: var(--green); }
-.csv-row-preamble td { color: #969b97; background: #faf9f5; }
+.csv-row-preamble td { color: #5a605d; background: #faf9f5; font-style: italic; }
 .csv-row-select {
   display: inline-flex; align-items: center; padding: 4px 8px;
   border: 1px solid #cbd4d9; border-radius: 6px; background: white;

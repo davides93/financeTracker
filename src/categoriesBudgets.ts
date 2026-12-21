@@ -18,8 +18,8 @@ export type CategoryColorMeta = {
 
 export const CATEGORY_COLORS: readonly CategoryColorMeta[] = [
   { token: 'forest', label: 'Verde bosco', accent: '#1e5b42', softBg: '#e8f3ec' },
-  { token: 'sage', label: 'Salvia', accent: '#517a61', softBg: '#edf4ef' },
-  { token: 'amber', label: 'Ambra', accent: '#9a6312', softBg: '#fbf1de' },
+  { token: 'sage', label: 'Salvia', accent: '#446a52', softBg: '#edf4ef' },
+  { token: 'amber', label: 'Ambra', accent: '#996212', softBg: '#fbf1de' },
   { token: 'terracotta', label: 'Terracotta', accent: '#a8422b', softBg: '#faeae5' },
   { token: 'slate', label: 'Ardesia', accent: '#42596b', softBg: '#eaeff3' },
   { token: 'plum', label: 'Prugna', accent: '#73426c', softBg: '#f4eaf2' },
