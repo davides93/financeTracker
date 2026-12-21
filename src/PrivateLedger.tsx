@@ -41,7 +41,7 @@ import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, We
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
-import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { buildAccountMovementStats, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
@@ -360,7 +360,10 @@ export function PrivateLedger({
   const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
-  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
+  const { totals: accountMovementTotals, counts: accountMovementCounts } = useMemo(
+    () => buildAccountMovementStats(ledger.movements),
+    [ledger.movements],
+  )
   const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
   const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
@@ -368,7 +371,10 @@ export function PrivateLedger({
     page === 'Spese' && categoryFilter && (categoryFilter === UNCATEGORIZED_FILTER || validCategoryIds.has(categoryFilter))
       ? categoryFilter
       : ''
-  const activeBudgetMonth = selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through)
+  const activeBudgetMonth = useMemo(
+    () => selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through),
+    [selectedBudgetMonth, ledger.movements, from, through],
+  )
   const monthlyBreakdown = useMemo(
     () => computeMonthlyCategoryBreakdown(ledger, activeBudgetMonth),
     [ledger, activeBudgetMonth],
@@ -630,7 +636,7 @@ export function PrivateLedger({
       />}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
-          const movementCount = ledger.movements.filter(m => m.account === a.id).length
+          const movementCount = accountMovementCounts.get(a.id) ?? 0
           const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
           const isEditing = editingAccountId === a.id
           const isDeleting = deletingAccountId === a.id
