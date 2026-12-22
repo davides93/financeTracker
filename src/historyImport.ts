@@ -39,6 +39,7 @@ export type CsvRowError = {
 }
 
 export type CsvImportOptions = {
+  expenseTracker?: boolean
   delimiter?: CsvDelimiter
   headerRow?: number
   dateFormat?: CsvDateFormat
@@ -52,6 +53,7 @@ export type CsvImportOptions = {
 
 export type CsvImportResult = {
   movements: Movement[]
+  newCategories?: Category[]
   errors: CsvRowError[]
   nonEurCount: number
   malformedCount: number
@@ -508,6 +510,9 @@ export async function prepareHistoryWithOptions(
   }
 
   const header = rawRows[headerRowIndex].cells
+  if (options.expenseTracker && header.join(',') !== 'Date,Description,Category,Amount,Currency') {
+    throw new Error('Il formato del file non corrisponde a Expense Tracker.')
+  }
   const dataRows = rawRows.slice(headerRowIndex + 1)
   const guessed = guessColumnIndices(header)
   const cols: CsvColumnIndices = {
@@ -544,6 +549,8 @@ export async function prepareHistoryWithOptions(
     ? new Set(options.categories.map(c => c.id))
     : undefined
   const activeRules = options.payeeRules ?? []
+  const categoryByName = new Map((options.categories ?? []).map(category => [category.name.trim().toLowerCase(), category]))
+  const newCategories: Category[] = []
   const occurrences = new Map<string, number>()
   const movements: Movement[] = []
   const errors: CsvRowError[] = []
@@ -709,7 +716,8 @@ export async function prepareHistoryWithOptions(
       baseCents = creditCents - Math.abs(debitCents)
     }
 
-    const cents = baseCents - fee
+    const cents = options.expenseTracker ? -Math.abs(baseCents) : baseCents - fee
+    const category = options.expenseTracker ? cells[2]?.trim() : undefined
     if (!Number.isSafeInteger(cents)) {
       addError(
         lineNumber,
@@ -724,7 +732,7 @@ export async function prepareHistoryWithOptions(
     // Preserve exact SHA-256 duplicate detection hash logic
     const typeVal = cols.type >= 0 ? (cells[cols.type] ?? '') : ''
     const extId = cols.externalId >= 0 ? (cells[cols.externalId] ?? '') : ''
-    const fingerprint = JSON.stringify([rawDateCell, label, cents, typeVal])
+    const fingerprint = JSON.stringify([rawDateCell, label, cents, category || typeVal])
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
@@ -735,9 +743,17 @@ export async function prepareHistoryWithOptions(
       continue
     }
     known.add(id)
-    const matchedCategoryId = activeRules.length > 0
-      ? matchPayeeRule(label, activeRules, validCategoryIds)
-      : undefined
+    let categoryId = activeRules.length > 0 ? matchPayeeRule(label, activeRules, validCategoryIds) : undefined
+    if (category && category.length <= 60) {
+      const key = category.toLowerCase()
+      let match = categoryByName.get(key)
+      if (!match) {
+        match = { id: crypto.randomUUID(), name: category }
+        categoryByName.set(key, match)
+        newCategories.push(match)
+      }
+      categoryId = match.id
+    }
     const movement: Movement = {
       id,
       account,
@@ -745,7 +761,7 @@ export async function prepareHistoryWithOptions(
       label,
       cents,
       kind: cents < 0 ? 'expense' : 'income',
-      ...(matchedCategoryId ? { categoryId: matchedCategoryId } : {}),
+      ...(categoryId ? { categoryId } : {}),
     }
     movements.push(movement)
   }
@@ -758,6 +774,7 @@ export async function prepareHistoryWithOptions(
 
   return {
     movements,
+    ...(newCategories.length > 0 ? { newCategories } : {}),
     errors,
     nonEurCount,
     malformedCount,
@@ -780,13 +797,35 @@ export function applyImportBatch(
     fileName: string
     movements: Movement[]
     profile: SavedImportProfile
+    newCategories?: Category[]
+    saveMapping?: boolean
     batchId?: string
     importedAt?: string
   },
 ): Ledger {
   const batchId = params.batchId ?? crypto.randomUUID()
   const importedAt = params.importedAt ?? new Date().toISOString()
-  const taggedMovements = params.movements.map(m => ({ ...m, importBatchId: batchId }))
+  const referenced = new Set(params.movements.map(m => m.categoryId))
+  const categories = [...(ledger.categories ?? [])]
+  const byName = new Map(categories.map(category => [category.name.trim().toLowerCase(), category.id]))
+  const categoryIds = new Map<string, string>()
+  for (const category of params.newCategories ?? []) {
+    if (!referenced.has(category.id)) continue
+    const name = category.name.trim().toLowerCase()
+    const existing = byName.get(name)
+    if (existing) {
+      categoryIds.set(category.id, existing)
+    } else {
+      byName.set(name, category.id)
+      categories.push(category)
+    }
+  }
+
+  const taggedMovements = params.movements.map(m => ({
+    ...m,
+    ...(m.categoryId && categoryIds.has(m.categoryId) ? { categoryId: categoryIds.get(m.categoryId) } : {}),
+    importBatchId: batchId,
+  }))
   const netCents = taggedMovements.reduce((sum, m) => sum + m.cents, 0)
   const batch: ImportBatch = {
     id: batchId,
@@ -799,10 +838,10 @@ export function applyImportBatch(
   return {
     ...ledger,
     movements: [...ledger.movements, ...taggedMovements],
-    importMappings: {
-      ...(ledger.importMappings ?? {}),
-      [params.account]: params.profile,
-    },
+    ...(categories.length > (ledger.categories?.length ?? 0) ? { categories } : {}),
+    ...(params.saveMapping !== false ? {
+      importMappings: { ...(ledger.importMappings ?? {}), [params.account]: params.profile },
+    } : {}),
     importBatches: [batch, ...(ledger.importBatches ?? [])],
   }
 }

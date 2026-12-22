@@ -2,7 +2,7 @@ import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
 import { PaginatedList } from './PaginatedList'
 import { useRef, useState } from 'react'
-import { formatCents, formatEur, formatIsoDateIt } from './formatters'
+import { formatCents, formatEur, formatIsoDateIt, formatPac } from './formatters'
 import { parsePortfolioReport, portfolioTotalCents } from './portfolioReport'
 import type { Report } from './portfolioReport'
 import { DestructiveConfirm } from './DestructiveConfirm'
@@ -110,7 +110,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
     <p role="status" aria-live="polite" className={notice ? 'status-notice' : 'sr-only-status'}>{notice}</p>
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
-      <p>Carica il rapporto JSON generato dal monitor Directa e Revolut. Se esiste già un rapporto salvato, potrai verificare il nuovo totale prima di sostituirlo.</p>
+      <p>Carica il file JSON esportato dal programma desktop Directa e Revolut. Se esiste già un rapporto salvato, potrai verificare il nuovo totale prima di sostituirlo.</p>
       <form ref={fileFormRef} noValidate onSubmit={event => {
         event.preventDefault()
         const form = event.currentTarget
@@ -173,9 +173,9 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
       </form>
       <button ref={monitorButtonRef} type="button" className="quiet-button" disabled={busy || nativeStorage} onClick={() => void importReport(async () => {
         const response = await fetch('/api/portfolio')
-        if (!response.ok) throw new Error('Rapporto sul server locale indisponibile.')
+        if (!response.ok) throw new Error('Sincronizzazione dal computer non disponibile. Verifica che il programma desktop sia avviato.')
         return response.text()
-      }, { confirmIfExists: true, source: 'monitor' })}>Importa dal monitor locale</button>
+      }, { confirmIfExists: true, source: 'monitor' })}>Sincronizza dal computer</button>
       {pendingReplace && report && (
         <DestructiveConfirm
           focusKey={pendingReplace.requestId}
@@ -183,7 +183,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           description={
             <>
               <p>
-                Origine: {pendingReplace.source === 'file' && pendingReplace.fileName ? pendingReplace.fileName : 'monitor locale'}.
+                Origine: {pendingReplace.source === 'file' && pendingReplace.fileName ? pendingReplace.fileName : 'sincronizzazione dal computer'}.
               </p>
               <p>
                 Totale investimenti attuale: <strong>{formatEur(initial)}</strong> · Nuovo totale: <strong>{formatEur(pendingTotalCents / 100)}</strong> (variazione {signedPendingDelta}).
@@ -200,8 +200,8 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
       )}
     </article>}
     {!showForecast && <article className="panel investment-panel">
-      <h2>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>Motore CSV non ancora incluso nel pacchetto. Puoi importare il rapporto JSON e il backup cifrato dal browser.</p>}
-      <p>Usa l’export PatrimonioTotale. L’anteprima aggiorna Directa e usa la stima Revolut e i PAC del monitor locale.</p>
+      <h2>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>L’analisi diretta del CSV Directa è disponibile solo nella versione browser collegata al computer. Da qui puoi importare il rapporto JSON o un backup cifrato.</p>}
+      <p>Usa il file PatrimonioTotale esportato da Directa. L’anteprima aggiorna Directa mantenendo la stima Revolut e i piani di accumulo salvati.</p>
       <form noValidate onSubmit={event => {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('directa')
@@ -221,7 +221,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           const response = await fetch('/api/directa-preview', {
             method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await file.arrayBuffer(),
           })
-          if (!response.ok) throw new Error('Verifica il formato PatrimonioTotale e la disponibilità del monitor locale.')
+          if (!response.ok) throw new Error('Verifica il formato del file PatrimonioTotale e che il servizio sul computer sia attivo.')
           return response.text()
         }, { previewOnly: true })
       }}>
@@ -269,7 +269,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
         <div className="investment-accounts">{accounts.map(([key, account]) => <article className="panel investment-panel" key={key}>
           <h2>{labels[key] ?? key}</h2><strong className="investment-total">{formatEur(account.initial_eur)}</strong>
           <p>{key === 'revolut' ? 'Stima' : 'Valorizzazione'} al {formatIsoDateIt(account.as_of)}</p>
-          <p>PAC di {formatEur(account.monthly_eur ?? account.weekly_eur ?? 0)} {account.monthly_eur !== undefined ? 'al mese' : 'alla settimana'}</p>
+          <p>{formatPac(account)}</p>
         </article>)}</div>
         {report.directa_history && <details className="panel investment-panel" onToggle={event => setDirectaOpen(event.currentTarget.open)}>
           <summary>Storico Directa · {report.directa_history.movements.length} movimenti</summary>
