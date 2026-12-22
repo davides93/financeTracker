@@ -1,5 +1,5 @@
 import type { Ledger, Space } from './ledgerVault'
-import { computeSpaceBalances } from './sharedSpaces.ts'
+import { computeSpaceBalances, LOCAL_PARTICIPANT_ID, normalizeSpace } from './sharedSpaces.ts'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -23,6 +23,7 @@ export type NetWorthSummary = {
   bankCashCents: number
   investmentsCents: number
   sharedNetCents: number
+  offAccountSettlementCents: number
   totalNetWorthCents: number
   bankAccountCount: number
   sharedSpaceCount: number
@@ -42,6 +43,27 @@ export function accountBalanceCents(ledger: Ledger, accountId: string): number {
 
 export function spaceNetBalanceCents(space: Space): number {
   return computeSpaceBalances(space).myNetCents
+}
+
+// My settlements whose money is not visible in the account balances (positive: received).
+// An active settlement with no movement was paid outside the accounts; a voided one whose
+// movement was kept leaves cash on the account that no longer settles anything.
+function offAccountSettlements(ledger: Ledger): number {
+  let movementIds: Set<string> | undefined
+  let total = 0
+  for (const space of ledger.spaces) {
+    for (const settlement of normalizeSpace(space).settlements) {
+      const sign = settlement.toParticipantId === LOCAL_PARTICIPANT_ID
+        ? 1
+        : settlement.fromParticipantId === LOCAL_PARTICIPANT_ID ? -1 : 0
+      if (sign === 0) continue
+      const onAccount = settlement.linkedMovementId !== undefined &&
+        (movementIds ??= new Set(ledger.movements.map(m => m.id))).has(settlement.linkedMovementId)
+      if (!settlement.voidedAt && !onAccount) total += sign * settlement.cents
+      else if (settlement.voidedAt && onAccount) total -= sign * settlement.cents
+    }
+  }
+  return total
 }
 
 export function computeNetWorth(
@@ -82,11 +104,13 @@ export function computeNetWorth(
 
   const sharedNetCents = ledger.spaces.reduce((sum, space) => sum + spaceNetBalanceCents(space), 0)
 
-  const totalNetWorthCents = bankCashCents + investmentsCents + sharedNetCents
+  const offAccountSettlementCents = offAccountSettlements(ledger)
+
+  const totalNetWorthCents = bankCashCents + investmentsCents + sharedNetCents + offAccountSettlementCents
 
   const positiveBank = Math.max(0, bankCashCents)
   const positiveInvestments = Math.max(0, investmentsCents)
-  const positiveShared = Math.max(0, sharedNetCents)
+  const positiveShared = Math.max(0, sharedNetCents + offAccountSettlementCents)
   const positiveTotal = positiveBank + positiveInvestments + positiveShared
 
   const allocation: NetWorthAllocation = positiveTotal > 0
@@ -101,6 +125,7 @@ export function computeNetWorth(
     bankCashCents,
     investmentsCents,
     sharedNetCents,
+    offAccountSettlementCents,
     totalNetWorthCents,
     bankAccountCount: ledger.accounts.length,
     sharedSpaceCount: ledger.spaces.length,

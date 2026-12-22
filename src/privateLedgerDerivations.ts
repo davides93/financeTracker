@@ -156,6 +156,9 @@ export function buildPrivateLedgerCopilotContext({
             al: a.asOf,
           })),
           numeroSpaziCondivisi: netWorth.sharedSpaceCount,
+          ...(netWorth.offAccountSettlementCents !== 0 && {
+            rimborsiFuoriDaiConti: money(netWorth.offAccountSettlementCents),
+          }),
         },
       }),
       conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),

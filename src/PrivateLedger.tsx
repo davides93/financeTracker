@@ -460,7 +460,7 @@ export function PrivateLedger({
           {netWorth.allocation.sharedPct > 0 && <div
             className="net-worth-segment net-worth-segment-shared"
             style={{ width: `${netWorth.allocation.sharedPct}%` }}
-            title={`Spazi condivisi: ${signedMoney(netWorth.sharedNetCents)}`}
+            title={`Spazi condivisi${netWorth.offAccountSettlementCents !== 0 ? ' e rimborsi fuori dai conti' : ''}: ${signedMoney(netWorth.sharedNetCents + netWorth.offAccountSettlementCents)}`}
           />}
         </div>
         <div className="net-worth-pillars">
@@ -492,6 +492,9 @@ export function PrivateLedger({
                 ? `${netWorth.sharedSpaceCount} ${netWorth.sharedSpaceCount === 1 ? 'spazio attivo' : 'spazi attivi'}${netWorth.sharedNetCents < 0 ? ' · saldo da saldare' : ''}`
                 : <>Nessuno spazio attivo · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Condivisi')}>Crea in Condivisi</button> : 'crea in Condivisi'}</>}
             </p>
+            {netWorth.offAccountSettlementCents !== 0 && <p className="net-worth-pillar-detail">
+              Rimborsi fuori dai conti, inclusi nel totale: {signedMoney(netWorth.offAccountSettlementCents)}
+            </p>}
           </div>
         </div>
       </section>}
