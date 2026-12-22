@@ -153,13 +153,6 @@
 .vault-reset-link { border: 0; background: transparent; padding: 4px 0; color: #647069; font-size: 12.5px; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .vault-reset-link:hover:not(:disabled) { color: #be123c; }
 .vault-reset-link:disabled { opacity: 0.45; cursor: not-allowed; }
-.ledger-header-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.status-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 9px; font-size: 13px; border: 1px solid var(--line); }
-.status-notice { background: #eef6ef; border-color: #c7decb; color: #244b37; }
-.status-error { background: #fdf0ee; border-color: #ebc2bc; color: #8c2f24; }
-.status-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-
-.card-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .inline-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .inline-edit-form { width: 100%; margin: 4px 0; padding: 10px; border-radius: 8px; background: #f5f7f4; border: 1px solid var(--line); align-items: end; }
 .danger-button { color: #9c3428; border-color: #e2b8b2; }

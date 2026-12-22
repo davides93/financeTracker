@@ -86,7 +86,7 @@
   cursor: not-allowed;
 }
 
-.status-notice {
+p.status-notice {
   margin: 0;
   padding: 10px 14px;
   border: 1px solid #cfe0d0;
