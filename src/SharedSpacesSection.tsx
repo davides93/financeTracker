@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { formatCents } from './formatters'
+import type { ReactNode } from 'react'
+import { formatCents, formatIsoDateIt, isValidIsoDate } from './formatters'
 import { FormErrorSummary, FormField } from './FormField'
-import type { Account, Ledger, Movement, SharedExpense, Space, SplitMode } from './ledgerVault'
+import type { Account, Ledger, Movement, RecurringFrequency, SharedExpense, Space, SplitMode, WeekendShift } from './ledgerVault'
 import { deleteSpace } from './ledgerOperations'
+import { RecurringFields } from './RecurringQueue'
+import { addRecurringSchedule, createSharedSchedule } from './recurringSchedules'
 import {
   LEGACY_OTHER_PARTICIPANT_ID,
   LOCAL_PARTICIPANT_ID,
@@ -127,6 +130,7 @@ function SpaceCard({
   busy,
   onSaveLedger,
   onNotice,
+  renderSpaceSchedules,
 }: {
   space: Space
   accounts: readonly Account[]
@@ -134,6 +138,7 @@ function SpaceCard({
   busy: boolean
   onSaveLedger: SaveLedgerFn
   onNotice: (message: string) => void
+  renderSpaceSchedules?: (spaceId: string) => ReactNode
 }) {
   const normalized = useMemo(() => normalizeSpace(space), [space])
   const summary = useMemo(() => computeSpaceBalances(normalized), [normalized])
@@ -167,6 +172,10 @@ function SpaceCard({
   const [pctInputs, setPctInputs] = useState<Record<string, string>>({})
   const [linkExpMovement, setLinkExpMovement] = useState(false)
   const [expAccountId, setExpAccountId] = useState(accounts[0]?.id ?? '')
+  const [isRecurring, setIsRecurring] = useState(false)
+  const [frequency, setFrequency] = useState<RecurringFrequency>('monthly')
+  const [dayOfMonth, setDayOfMonth] = useState(() => Number(todayIsoDate().slice(8, 10)))
+  const [weekendShift, setWeekendShift] = useState<WeekendShift>('none')
 
   // Settlement form state
   const settlementErrors = useFieldErrors()
@@ -302,13 +311,21 @@ function SpaceCard({
     setPctInputs({})
     setEqualSelected({})
     setLinkExpMovement(false)
+    setIsRecurring(false)
     expenseErrors.clearAll()
+  }
+
+  function setExpenseDate(next: string) {
+    setExpDate(next)
+    if (isValidIsoDate(next)) setDayOfMonth(Number(next.slice(8, 10)))
+    expenseErrors.clearField('date')
   }
 
   function editExpense(expense: SharedExpense) {
     const splits = resolveExpenseSplits(expense, normalized.participants)
     const selectedIds = new Set(splits.map(s => s.participantId))
     setEditingExpenseId(expense.id)
+    setIsRecurring(false)
     setExpDate(expense.date ?? '')
     setExpLabel(expense.label)
     setExpAmount(centsToInputValue(expense.cents))
@@ -333,6 +350,31 @@ function SpaceCard({
     if (!expDate && (!editingExpense || editingExpense.date || linkExpMovement)) nextErrors.date = 'Seleziona una data.'
     if (!trimmedLabel) nextErrors.label = 'Inserisci una descrizione per la spesa.'
     if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
+
+    if (isRecurring) {
+      if (!isValidIsoDate(expDate)) nextErrors.date = 'Seleziona una data valida per la prima scadenza.'
+      if (Object.keys(nextErrors).length > 0 || !parsedAmount.ok) {
+        expenseErrors.setErrors(nextErrors)
+        return
+      }
+      const schedule = createSharedSchedule({
+        spaceId: normalized.id,
+        label: trimmedLabel,
+        cents: parsedAmount.value,
+        payer: expPayer,
+        startDate: expDate,
+        frequency,
+        dayOfMonth,
+        weekendShift,
+      })
+      expenseErrors.clearAll()
+      onSaveLedger(
+        current => addRecurringSchedule(current, schedule),
+        `Spesa ricorrente «${trimmedLabel}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
+        resetExpenseForm,
+      )
+      return
+    }
 
     let resolvedSplits = null as ReturnType<typeof calculateEqualSplits> | null
     if (parsedAmount.ok) {
@@ -605,17 +647,14 @@ function SpaceCard({
             submitCount={expenseErrors.submitCount}
           />
           <div className="space-form-grid">
-            <FormField label="Data" id={expenseErrors.fieldId('date')} error={expenseErrors.errors.date}>
+            <FormField label={isRecurring ? 'Prima scadenza' : 'Data'} id={expenseErrors.fieldId('date')} error={expenseErrors.errors.date}>
               {props => (
                 <input
                   {...props}
                   type="date"
                   value={expDate}
                   required={!editingExpense || Boolean(editingExpense.date) || linkExpMovement}
-                  onChange={e => {
-                    setExpDate(e.target.value)
-                    expenseErrors.clearField('date')
-                  }}
+                  onChange={e => setExpenseDate(e.target.value)}
                 />
               )}
             </FormField>
@@ -660,7 +699,7 @@ function SpaceCard({
                 </select>
               )}
             </FormField>
-            <FormField label="Modalità di divisione" id={expenseErrors.fieldId('splitMode')}>
+            {!isRecurring && <FormField label="Modalità di divisione" id={expenseErrors.fieldId('splitMode')}>
               {props => (
                 <select
                   {...props}
@@ -672,10 +711,12 @@ function SpaceCard({
                   <option value="percentage">Percentuali</option>
                 </select>
               )}
-            </FormField>
+            </FormField>}
           </div>
 
-          <div className="space-splits-box" id={expenseErrors.fieldId('splits')}>
+          {isRecurring ? (
+            <p className="space-muted">Le spese ricorrenti sono divise in parti uguali tra i partecipanti presenti alla registrazione di ogni scadenza.</p>
+          ) : <div className="space-splits-box" id={expenseErrors.fieldId('splits')}>
             <div className="space-splits-header">
               <strong>Ripartizione ({splitModeLabels[splitMode]})</strong>
               {splitMode === 'exact' && parsedExpTotal !== null && (
@@ -760,9 +801,9 @@ function SpaceCard({
             {expenseErrors.errors.splits && (
               <p role="alert" className="space-inline-error">{expenseErrors.errors.splits}</p>
             )}
-          </div>
+          </div>}
 
-          {accounts.length > 0 && (
+          {accounts.length > 0 && !isRecurring && (
             <div className="space-link-box">
               <label className="csv-checkbox">
                 <input
@@ -789,8 +830,25 @@ function SpaceCard({
             </div>
           )}
 
+          {!editingExpense && (
+            <RecurringFields
+              enabled={isRecurring}
+              onToggle={next => {
+                setIsRecurring(next)
+                expenseErrors.clearAll()
+              }}
+              frequency={frequency}
+              onFrequencyChange={setFrequency}
+              dayOfMonth={dayOfMonth}
+              onDayOfMonthChange={setDayOfMonth}
+              weekendShift={weekendShift}
+              onWeekendShiftChange={setWeekendShift}
+              idPrefix={`space-${normalized.id}`}
+            />
+          )}
+
           <div className="form-submit-slot">
-            <button type="submit" className="connect" disabled={busy}>{editingExpense ? 'Salva spesa' : 'Aggiungi spesa'}</button>
+            <button type="submit" className="connect" disabled={busy}>{editingExpense ? 'Salva spesa' : isRecurring ? 'Salva spesa ricorrente' : 'Aggiungi spesa'}</button>
             {editingExpense && <button type="button" className="quiet-button" disabled={busy} onClick={resetExpenseForm}>Annulla modifica</button>}
           </div>
         </form>
@@ -911,6 +969,8 @@ function SpaceCard({
           </div>
         </form>
       )}
+
+      {renderSpaceSchedules?.(normalized.id)}
 
       <div className="space-history-section">
         <h3>Spese condivise ({sortedExpenses.length})</h3>
@@ -1119,11 +1179,13 @@ export function SharedSpacesSection({
   busy,
   onSaveLedger,
   onNotice,
+  renderSpaceSchedules,
 }: {
   ledger: Ledger
   busy: boolean
   onSaveLedger: SaveLedgerFn
   onNotice: (message: string) => void
+  renderSpaceSchedules?: (spaceId: string) => ReactNode
 }) {
   const spaceErrors = useFieldErrors()
   const [spaceName, setSpaceName] = useState('')
@@ -1220,6 +1282,7 @@ export function SharedSpacesSection({
           busy={busy}
           onSaveLedger={onSaveLedger}
           onNotice={onNotice}
+          renderSpaceSchedules={renderSpaceSchedules}
         />
       ))}
     </>

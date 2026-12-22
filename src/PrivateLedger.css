@@ -453,6 +453,8 @@
   .net-worth-pillar:not(:last-child) { padding-right: 0; padding-bottom: 14px; }
   .net-worth-pillar + .net-worth-pillar { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: 14px; }
   .csv-steps { grid-template-columns: 1fr; }
+  .recurring-queue-row { flex-direction: column; align-items: stretch; }
+  .recurring-row-actions { justify-content: space-between; }
 }
 
 .budget-panel { display: grid; gap: 14px; }
@@ -529,4 +531,122 @@
   display: inline-block; padding: 1px 6px; border-radius: 999px;
   background: #edf5ef; color: #1e5b42; border: 1px solid #c9decb;
   font-size: 10px; font-weight: 600; white-space: nowrap;
+}
+.private-ledger .investment-panel svg.icon { width: auto; height: auto; flex: none; }
+.recurring-panel-heading { gap: 12px; flex-wrap: wrap; }
+.recurring-panel-heading h2 { font-size: 16px; white-space: nowrap; }
+.recurring-heading-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.recurring-window-select {
+  font: 500 12.5px/1.2 inherit;
+  color: var(--ink);
+  background: #ffffff;
+  border: 1px solid #d8d8d0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.recurring-empty { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+.recurring-list { margin-top: 12px; }
+.recurring-queue-row { gap: 14px; flex-wrap: wrap; padding: 12px 0; }
+.recurring-queue-row:first-child { border-top: 0; padding-top: 4px; }
+.recurring-queue-row.is-paused { opacity: 0.72; }
+.recurring-row-info { min-width: 0; flex: 1 1 220px; }
+.recurring-row-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.recurring-row-info strong { font-size: 14px; font-weight: 600; color: var(--ink); }
+.recurring-row-info small { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.recurring-row-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.recurring-row-actions b { font: 600 14px/1.2 'DM Sans', sans-serif; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.recurring-amount-input {
+  width: 86px;
+  font: 500 12.5px/1.2 inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding: 6px 8px;
+  border: 1px solid #d8d8d0;
+  border-radius: 7px;
+  background: #ffffff;
+  color: var(--ink);
+}
+.recurring-button-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.recurring-btn-primary {
+  height: auto;
+  padding: 6px 12px;
+  font-size: 12px;
+  border-radius: 7px;
+  box-shadow: none;
+}
+.recurring-btn-secondary { padding: 6px 11px; font-size: 12px; }
+.recurring-btn-subtle { padding: 6px 9px; font-size: 11.5px; color: var(--muted); }
+.recurring-btn-danger { padding: 6px 9px; font-size: 11.5px; color: #9c3426; border-color: #e6cbc6; }
+.recurring-btn-danger:hover:not(:disabled) { background: #fdf0ee; }
+.recurring-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.recurring-badge-overdue { background: #fbe3df; color: #8f2d20; }
+.recurring-badge-paused { background: #ecece6; color: #5b635e; }
+.recurring-update-default {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: #38423c;
+  cursor: pointer;
+}
+.recurring-update-default input { accent-color: var(--green); }
+.recurring-row-error { margin: 5px 0 0; font-size: 12px; color: #9c3426; font-weight: 500; }
+.recurring-more-note { margin: 8px 0 0; font-size: 12.5px; color: var(--muted); }
+.recurring-all-details { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.recurring-all-details summary { cursor: pointer; font-size: 12.5px; font-weight: 600; color: #47524b; }
+
+.recurring-form-row {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding-top: 4px;
+}
+.private-ledger .investment-panel form label.recurring-toggle-label,
+.recurring-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  min-height: 36px;
+}
+.recurring-toggle-label input { width: 16px; height: 16px; accent-color: var(--green); margin: 0; }
+.recurring-inline-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.recurring-inline-field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+.recurring-inline-field select,
+.recurring-inline-field input {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 9px;
+  border: 1px solid #cbd4d9;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #192329;
+}
+.space-recurring-block {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.space-recurring-block h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
 }

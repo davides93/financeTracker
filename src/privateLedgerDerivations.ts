@@ -8,6 +8,8 @@ import {
   getDefaultBudgetMonth,
   UNCATEGORIZED_FILTER,
 } from './categoriesBudgets.ts'
+import type { DueScheduleItem } from './recurringSchedules.ts'
+import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -93,6 +95,7 @@ export function buildPrivateLedgerCopilotContext({
   money,
   netWorth,
   budgetMonth,
+  dueSchedules,
 }: {
   page: string
   ledger: Ledger
@@ -106,6 +109,7 @@ export function buildPrivateLedgerCopilotContext({
   money: (cents: number) => string
   netWorth?: NetWorthSummary
   budgetMonth?: string
+  dueSchedules?: readonly DueScheduleItem[]
 }): string {
   const categories = ledger.categories ?? []
   const budgets = ledger.budgets ?? []
@@ -120,9 +124,25 @@ export function buildPrivateLedgerCopilotContext({
   const periodCategorySpending = hasCategoriesOrBudgets
     ? computePeriodCategorySpending(sortedPeriod, categories)
     : undefined
+  const spaceNames = new Map(ledger.spaces.map(s => [s.id, s.name]))
+  const formattedDueSchedules = dueSchedules && dueSchedules.length > 0
+    ? dueSchedules.slice(0, 12).map(({ schedule, status }) => ({
+        descrizione: schedule.label,
+        scadenza: schedule.nextDueDate,
+        stato: status === 'overdue' ? 'scaduta' : status === 'today' ? 'oggi' : 'in arrivo',
+        frequenza: formatFrequencyLabel(schedule.frequency),
+        importo: money(scheduleSignedCents(schedule)),
+        ambito: schedule.scope === 'personal'
+          ? accountName(schedule.account)
+          : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
+      }))
+    : undefined
 
   return JSON.stringify(page === 'Condivisi'
-    ? { spazi: ledger.spaces.map(space => buildSpaceCopilotSummary(space, money)) }
+    ? {
+      spazi: ledger.spaces.map(space => buildSpaceCopilotSummary(space, money)),
+      ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
+    }
     : {
       ...(page === 'Panoramica' && netWorth && {
         patrimonioNetto: {
@@ -176,6 +196,7 @@ export function buildPrivateLedgerCopilotContext({
             ...(categoryName ? { categoria: categoryName } : {}),
           }
         }),
+        ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
       }),
     })
 }

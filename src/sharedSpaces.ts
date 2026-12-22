@@ -484,6 +484,18 @@ export function computeSpaceBalances(space: Space): SpaceBalanceSummary {
   return { balances, myNetCents, simplifiedTransfers }
 }
 
+/**
+ * Finds who pays a recurring shared expense. A two-person schedule stores 'other': it maps to
+ * that participant, or to the only non-local one. With several candidates it stays unresolved.
+ */
+export function resolveSchedulePayer(space: Space, payer: string): SpaceParticipant | undefined {
+  const { participants } = normalizeSpace(space)
+  const exact = participants.find(p => p.id === payer)
+  if (exact || payer !== LEGACY_OTHER_PARTICIPANT_ID) return exact
+  const others = participants.filter(p => p.id !== LOCAL_PARTICIPANT_ID)
+  return others.length === 1 ? others[0] : undefined
+}
+
 export function participantNameById(space: NormalizedSpace, participantId: string): string {
   return space.participants.find(p => p.id === participantId)?.name ?? 'Partecipante'
 }
@@ -554,6 +566,8 @@ export function recordSharedExpense(
     splitMode: params.splitMode,
     splits: params.splits,
     ...(linkedMovement && { linkedMovementId: linkedMovement.id, linkedAccountId: linkedMovement.account }),
+    ...(existing?.scheduleId && { scheduleId: existing.scheduleId }),
+    ...(existing?.scheduleCycleDate && { scheduleCycleDate: existing.scheduleCycleDate }),
   }
   const expenses = existing
     ? normalized.expenses.map(e => e.id === existing.id ? expense : e)

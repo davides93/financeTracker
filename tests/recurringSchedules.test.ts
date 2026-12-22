@@ -1,0 +1,499 @@
+import { beforeEach, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { initializeStorage } from '../src/vaultStorage.ts'
+import { unlockVault } from '../src/ledgerVault.ts'
+import type { Ledger } from '../src/ledgerVault.ts'
+import { accountBalanceCents, computeNetWorth, spaceNetBalanceCents } from '../src/netWorth.ts'
+import { buildPrivateLedgerCopilotContext } from '../src/privateLedgerDerivations.ts'
+import {
+  addRecurringSchedule,
+  advanceScheduleCycle,
+  applyWeekendShift,
+  createPersonalSchedule,
+  createSharedSchedule,
+  deleteSchedule,
+  deriveDueSchedules,
+  getRecurringSchedules,
+  postDueSchedule,
+  skipDueSchedule,
+  togglePauseSchedule,
+} from '../src/recurringSchedules.ts'
+import { addSpaceParticipant, computeSpaceBalances, createSpace, recordSharedExpense } from '../src/sharedSpaces.ts'
+
+const store = new Map<string, string>()
+
+Object.defineProperty(globalThis, 'localStorage', {
+  value: {
+    getItem: (key: string) => (store.has(key) ? store.get(key)! : null),
+    setItem: (key: string, value: string) => { store.set(key, String(value)) },
+    removeItem: (key: string) => { store.delete(key) },
+    clear: () => { store.clear() },
+    key: (index: number) => [...store.keys()][index] ?? null,
+    get length() { return store.size },
+  },
+  configurable: true,
+})
+
+await initializeStorage()
+
+beforeEach(async () => {
+  store.clear()
+  await initializeStorage()
+})
+
+test('rolls monthly day 31 safely across shorter months and leap years without losing anchor day', () => {
+  // Non-leap year 2026: Jan 31 -> Feb 28 -> Mar 31 -> Apr 30 -> May 31
+  let schedule = createPersonalSchedule({
+    id: 'sched-31',
+    label: 'Affitto',
+    cents: 95_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-01-31',
+    frequency: 'monthly',
+    dayOfMonth: 31,
+    weekendShift: 'none',
+  })
+  assert.equal(schedule.nextDueDate, '2026-01-31')
+
+  const expected2026 = ['2026-02-28', '2026-03-31', '2026-04-30', '2026-05-31']
+  for (const expected of expected2026) {
+    const next = advanceScheduleCycle(schedule)
+    assert.equal(next.nextDueDate, expected)
+    schedule = { ...schedule, ...next }
+  }
+
+  // Leap year 2028: Jan 31 -> Feb 29 -> Mar 31
+  let leapSchedule = createPersonalSchedule({
+    id: 'sched-leap',
+    label: 'Abbonamento',
+    cents: 2_990,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2028-01-31',
+    frequency: 'monthly',
+    dayOfMonth: 31,
+    weekendShift: 'none',
+  })
+  const febLeap = advanceScheduleCycle(leapSchedule)
+  assert.equal(febLeap.nextDueDate, '2028-02-29')
+  leapSchedule = { ...leapSchedule, ...febLeap }
+  const marLeap = advanceScheduleCycle(leapSchedule)
+  assert.equal(marLeap.nextDueDate, '2028-03-31')
+})
+
+test('supports weekly, bi-weekly, monthly-last, quarterly, and yearly (including Feb 29) cadences', () => {
+  const weekly = createPersonalSchedule({
+    id: 'w1',
+    label: 'Spesa',
+    cents: 8_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-03-02',
+    frequency: 'weekly',
+    weekendShift: 'none',
+  })
+  assert.equal(advanceScheduleCycle(weekly).nextDueDate, '2026-03-09')
+
+  const biweekly = createPersonalSchedule({
+    id: 'bw1',
+    label: 'Pulizie',
+    cents: 5_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-03-02',
+    frequency: 'biweekly',
+    weekendShift: 'none',
+  })
+  assert.equal(advanceScheduleCycle(biweekly).nextDueDate, '2026-03-16')
+
+  let monthlyLast = createPersonalSchedule({
+    id: 'ml1',
+    label: 'Stipendio',
+    cents: 245_000,
+    kind: 'income',
+    account: 'acc-1',
+    startDate: '2026-01-15',
+    frequency: 'monthly-last',
+    weekendShift: 'none',
+  })
+  assert.equal(monthlyLast.nextDueDate, '2026-01-31')
+  for (const expected of ['2026-02-28', '2026-03-31', '2026-04-30']) {
+    const next = advanceScheduleCycle(monthlyLast)
+    assert.equal(next.nextDueDate, expected)
+    monthlyLast = { ...monthlyLast, ...next }
+  }
+
+  const quarterly = createPersonalSchedule({
+    id: 'q1',
+    label: 'Condominio',
+    cents: 30_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-01-31',
+    frequency: 'quarterly',
+    dayOfMonth: 31,
+    weekendShift: 'none',
+  })
+  const q2 = advanceScheduleCycle(quarterly)
+  assert.equal(q2.nextDueDate, '2026-04-30')
+  const q3 = advanceScheduleCycle({ ...quarterly, ...q2 })
+  assert.equal(q3.nextDueDate, '2026-07-31')
+
+  // Yearly on Feb 29 (2028 leap -> 2029 Feb 28 -> ... -> 2032 Feb 29)
+  let yearly = createPersonalSchedule({
+    id: 'y1',
+    label: 'Assicurazione',
+    cents: 60_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2028-02-29',
+    frequency: 'yearly',
+    dayOfMonth: 29,
+    weekendShift: 'none',
+  })
+  assert.equal(yearly.nextDueDate, '2028-02-29')
+  for (const expected of ['2029-02-28', '2030-02-28', '2031-02-28', '2032-02-29']) {
+    const next = advanceScheduleCycle(yearly)
+    assert.equal(next.nextDueDate, expected)
+    yearly = { ...yearly, ...next }
+  }
+})
+
+test('applies previous and next business day weekend shifts without drifting across month/year boundaries', () => {
+  // 2026-01-31 is Saturday, 2026-02-01 is Sunday, 2026-02-02 is Monday
+  assert.equal(applyWeekendShift('2026-01-31', 'none'), '2026-01-31')
+  assert.equal(applyWeekendShift('2026-01-31', 'previous'), '2026-01-30')
+  assert.equal(applyWeekendShift('2026-01-31', 'next'), '2026-02-02')
+  assert.equal(applyWeekendShift('2026-02-01', 'previous'), '2026-01-30')
+  assert.equal(applyWeekendShift('2026-02-01', 'next'), '2026-02-02')
+  assert.equal(applyWeekendShift('2026-02-02', 'previous'), '2026-02-02')
+
+  // 2028-01-01 is Saturday; shifting previous moves effective date to 2027-12-31,
+  // yet the next monthly cycle must still be 2028-02-01 (not 2028-01-31).
+  const crossYear = createPersonalSchedule({
+    id: 'cy-1',
+    label: 'Affitto',
+    cents: 90_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2028-01-01',
+    frequency: 'monthly',
+    dayOfMonth: 1,
+    weekendShift: 'previous',
+  })
+  assert.equal(crossYear.baseDueDate, '2028-01-01')
+  assert.equal(crossYear.nextDueDate, '2027-12-31')
+  const feb = advanceScheduleCycle(crossYear)
+  assert.equal(feb.baseDueDate, '2028-02-01')
+  assert.equal(feb.nextDueDate, '2028-02-01')
+})
+
+test('posts personal schedules (expense, income, transfer), supports inline amount overrides, and guards against duplicate clicks', () => {
+  let ledger: Ledger = {
+    accounts: [
+      { id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 300_000 },
+      { id: 'acc-2', name: 'Risparmio', provider: 'Revolut', opening: 50_000 },
+    ],
+    movements: [],
+    spaces: [],
+  }
+
+  const rent = createPersonalSchedule({
+    id: 'rent-1',
+    label: 'Affitto casa',
+    cents: 95_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-12-17',
+    frequency: 'monthly',
+    dayOfMonth: 17,
+    weekendShift: 'none',
+  })
+  const electricity = createPersonalSchedule({
+    id: 'elec-1',
+    label: 'Bolletta luce',
+    cents: 8_450,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-12-20',
+    frequency: 'monthly',
+    dayOfMonth: 20,
+    weekendShift: 'none',
+  })
+  const savingsTransfer = createPersonalSchedule({
+    id: 'tr-1',
+    label: 'Accantonamento mensile',
+    cents: 20_000,
+    kind: 'transfer',
+    account: 'acc-1',
+    targetAccount: 'acc-2',
+    startDate: '2026-12-22',
+    frequency: 'monthly',
+    dayOfMonth: 22,
+    weekendShift: 'none',
+  })
+
+  ledger = addRecurringSchedule(ledger, rent)
+  ledger = addRecurringSchedule(ledger, electricity)
+  ledger = addRecurringSchedule(ledger, savingsTransfer)
+
+  // Creating schedules never mutates balances before explicit Registra.
+  assert.equal(accountBalanceCents(ledger, 'acc-1'), 300_000)
+  assert.equal(computeNetWorth(ledger).totalNetWorthCents, 350_000)
+
+  // Post rent with default amount
+  const postedRent = postDueSchedule(ledger, 'rent-1')
+  assert.equal(postedRent.posted, true)
+  if (postedRent.posted) {
+    ledger = postedRent.ledger
+    assert.equal(postedRent.nextDueDate, '2027-01-17')
+  }
+  assert.equal(ledger.movements.length, 1)
+  assert.equal(ledger.movements[0].cents, -95_000)
+  assert.equal(ledger.movements[0].scheduleId, 'rent-1')
+  assert.equal(ledger.movements[0].scheduleCycleDate, '2026-12-17')
+  assert.equal(accountBalanceCents(ledger, 'acc-1'), 205_000)
+  assert.equal(computeNetWorth(ledger).totalNetWorthCents, 255_000)
+
+  // Duplicate-click guard: even if schedule were still pointing at 2026-12-17, it cannot post twice.
+  const staleDuplicateLedger: Ledger = {
+    ...ledger,
+    recurringSchedules: getRecurringSchedules(ledger).map(s =>
+      s.id === 'rent-1' ? { ...s, nextDueDate: '2026-12-17', baseDueDate: '2026-12-17', lastPostedCycleDate: undefined } : s,
+    ),
+  }
+  const dupAttempt = postDueSchedule(staleDuplicateLedger, 'rent-1')
+  assert.equal(dupAttempt.posted, false)
+  if (!dupAttempt.posted) assert.equal(dupAttempt.reason, 'already-posted')
+  assert.equal(dupAttempt.ledger.movements.length, 1)
+
+  // Inline amount override for variable utility bill WITHOUT overwriting saved default
+  const postedElec = postDueSchedule(ledger, 'elec-1', { amountCents: 9_120, updateDefaultAmount: false })
+  assert.equal(postedElec.posted, true)
+  if (postedElec.posted) ledger = postedElec.ledger
+  const elecMovement = ledger.movements.find(m => m.scheduleId === 'elec-1')
+  assert.equal(elecMovement?.cents, -9_120)
+  assert.equal(getRecurringSchedules(ledger).find(s => s.id === 'elec-1')?.cents, 8_450)
+
+  // Post transfer: creates debit and credit pair, leaving total net worth unchanged
+  const netBeforeTransfer = computeNetWorth(ledger).totalNetWorthCents
+  const postedTransfer = postDueSchedule(ledger, 'tr-1', { amountCents: 25_000, updateDefaultAmount: true })
+  assert.equal(postedTransfer.posted, true)
+  if (postedTransfer.posted) ledger = postedTransfer.ledger
+  assert.equal(accountBalanceCents(ledger, 'acc-1'), 205_000 - 9_120 - 25_000)
+  assert.equal(accountBalanceCents(ledger, 'acc-2'), 50_000 + 25_000)
+  assert.equal(computeNetWorth(ledger).totalNetWorthCents, netBeforeTransfer)
+  assert.equal(getRecurringSchedules(ledger).find(s => s.id === 'tr-1')?.cents, 25_000)
+})
+
+test('skips, pauses, resumes, deletes schedules, and filters due windows (7, 14, 30 days)', () => {
+  let ledger: Ledger = {
+    accounts: [{ id: 'acc-1', name: 'Conto', provider: 'ING', opening: 100_000 }],
+    movements: [],
+    spaces: [],
+  }
+  ledger = addRecurringSchedule(ledger, createPersonalSchedule({
+    id: 's-overdue',
+    label: 'Bolletta gas',
+    cents: 6_000,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-12-10',
+    frequency: 'monthly',
+    dayOfMonth: 10,
+    weekendShift: 'none',
+  }))
+  ledger = addRecurringSchedule(ledger, createPersonalSchedule({
+    id: 's-10d',
+    label: 'Fibra',
+    cents: 2_990,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-12-27',
+    frequency: 'monthly',
+    dayOfMonth: 27,
+    weekendShift: 'none',
+  }))
+  ledger = addRecurringSchedule(ledger, createPersonalSchedule({
+    id: 's-25d',
+    label: 'Palestra',
+    cents: 4_500,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2027-01-11',
+    frequency: 'monthly',
+    dayOfMonth: 11,
+    weekendShift: 'none',
+  }))
+
+  const today = '2026-12-17'
+  assert.deepEqual(deriveDueSchedules(ledger.recurringSchedules, today, 7).map(i => i.schedule.id), ['s-overdue'])
+  assert.deepEqual(deriveDueSchedules(ledger.recurringSchedules, today, 14).map(i => i.schedule.id), ['s-overdue', 's-10d'])
+  assert.deepEqual(deriveDueSchedules(ledger.recurringSchedules, today, 30).map(i => i.schedule.id), ['s-overdue', 's-10d', 's-25d'])
+  assert.equal(deriveDueSchedules(ledger.recurringSchedules, today, 7)[0].status, 'overdue')
+
+  // Skip overdue schedule: advances date without adding movement or mutating balance
+  ledger = skipDueSchedule(ledger, 's-overdue')
+  assert.equal(ledger.movements.length, 0)
+  assert.equal(accountBalanceCents(ledger, 'acc-1'), 100_000)
+  assert.equal(getRecurringSchedules(ledger).find(s => s.id === 's-overdue')?.nextDueDate, '2027-01-10')
+
+  // Pause hides schedule from active due queue; resume brings it back
+  ledger = togglePauseSchedule(ledger, 's-10d')
+  assert.deepEqual(deriveDueSchedules(ledger.recurringSchedules, today, 14).map(i => i.schedule.id), [])
+  ledger = togglePauseSchedule(ledger, 's-10d')
+  assert.deepEqual(deriveDueSchedules(ledger.recurringSchedules, today, 14).map(i => i.schedule.id), ['s-10d'])
+
+  // Delete removes schedule permanently
+  ledger = deleteSchedule(ledger, 's-10d')
+  assert.equal(getRecurringSchedules(ledger).some(s => s.id === 's-10d'), false)
+})
+
+test('posts recurring shared expenses in Condivisi and updates spaceNetBalanceCents accurately', () => {
+  let ledger: Ledger = {
+    accounts: [],
+    movements: [],
+    spaces: [{ id: 'sp-casa', name: 'Casa', member: 'Giulia', expenses: [] }],
+  }
+
+  const sharedRent = createSharedSchedule({
+    id: 'sh-rent',
+    spaceId: 'sp-casa',
+    label: 'Affitto condiviso',
+    cents: 120_000,
+    payer: 'me',
+    startDate: '2026-12-17',
+    frequency: 'monthly',
+    dayOfMonth: 17,
+    weekendShift: 'none',
+  })
+  const sharedInternet = createSharedSchedule({
+    id: 'sh-net',
+    spaceId: 'sp-casa',
+    label: 'Fibra casa',
+    cents: 3_001,
+    payer: 'other',
+    startDate: '2026-12-18',
+    frequency: 'monthly',
+    dayOfMonth: 18,
+    weekendShift: 'none',
+  })
+
+  ledger = addRecurringSchedule(ledger, sharedRent)
+  ledger = addRecurringSchedule(ledger, sharedInternet)
+  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), 0)
+
+  const post1 = postDueSchedule(ledger, 'sh-rent')
+  assert.equal(post1.posted, true)
+  if (post1.posted) ledger = post1.ledger
+  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), 60_000)
+
+  const post2 = postDueSchedule(ledger, 'sh-net')
+  assert.equal(post2.posted, true)
+  if (post2.posted) ledger = post2.ledger
+  // Other paid 30.01 EUR: the payer carries the odd cent (1501), I owe 1500 (main charged me 1501).
+  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), 60_000 - 1_500)
+  assert.deepEqual(ledger.spaces[0].expenses[1].splits, [
+    { participantId: 'me', cents: 1_500 },
+    { participantId: 'other', cents: 1_501 },
+  ])
+  assert.equal(ledger.spaces[0].expenses.length, 2)
+  assert.equal(ledger.spaces[0].expenses[0].scheduleId, 'sh-rent')
+  assert.equal(ledger.spaces[0].expenses[0].scheduleCycleDate, '2026-12-17')
+
+  // Copilot context includes upcoming schedules when due
+  const due = deriveDueSchedules(ledger.recurringSchedules, '2027-01-15', 14, { scope: 'shared' })
+  const copilotJson = JSON.parse(buildPrivateLedgerCopilotContext({
+    page: 'Condivisi',
+    ledger,
+    from: '',
+    through: '',
+    periodCount: 0,
+    periodExpenses: 0,
+    sortedPeriod: [],
+    accountName: () => 'Conto',
+    balance: () => 0,
+    money: c => `${(c / 100).toFixed(2)} €`,
+    dueSchedules: due,
+  })) as { scadenzeInArrivo?: Array<{ descrizione: string; scadenza: string }> }
+  assert.equal(copilotJson.scadenzeInArrivo?.length, 2)
+  assert.equal(copilotJson.scadenzeInArrivo?.[0].descrizione, 'Affitto condiviso')
+})
+
+test('unlocks existing encrypted vaults without recurringSchedules and preserves all prior data', async () => {
+  const passphrase = 'passphrase-compatibilita-2026'
+  const created = await unlockVault(passphrase)
+  const legacyLedger: Ledger = {
+    accounts: [{ id: 'a1', name: 'Conto Storico', provider: 'ING', opening: 150_000 }],
+    movements: [{ id: 'm1', account: 'a1', date: '2026-11-01', label: 'Stipendio', cents: 200_000, kind: 'income' }],
+    spaces: [{ id: 's1', name: 'Casa', member: 'Alex', expenses: [{ id: 'e1', label: 'Spesa', cents: 4_000, payer: 'me' }] }],
+  }
+  await created.save(legacyLedger, created.ledger)
+
+  const reopened = await unlockVault(passphrase)
+  assert.equal(reopened.ledger.recurringSchedules, undefined)
+  assert.deepEqual(getRecurringSchedules(reopened.ledger), [])
+  assert.deepEqual(deriveDueSchedules(reopened.ledger.recurringSchedules, '2026-12-17', 14), [])
+  assert.equal(reopened.ledger.accounts[0].name, 'Conto Storico')
+  assert.equal(reopened.ledger.movements.length, 1)
+  assert.equal(reopened.ledger.spaces[0].expenses.length, 1)
+})
+
+test('a recurring expense in a space with more than two members charges a real participant and balances to zero', () => {
+  const schedule = (spaceId: string, payer: string) => createSharedSchedule({
+    id: `sh-${spaceId}-${payer}`,
+    spaceId,
+    label: 'Affitto',
+    cents: 10_000,
+    payer,
+    startDate: '2026-12-17',
+    frequency: 'monthly',
+    weekendShift: 'none',
+  })
+  const balances = (ledger: Ledger) => computeSpaceBalances(ledger.spaces[0]).balances
+
+  // A two-person space that later gained a member keeps 'other' as a real participant.
+  const added = addSpaceParticipant({ id: 'sp-old', name: 'Casa', member: 'Giulia', expenses: [] }, 'Marco')
+  assert.ok(added.ok)
+  let migrated: Ledger = { accounts: [], movements: [], spaces: [added.space] }
+  migrated = addRecurringSchedule(migrated, schedule('sp-old', 'other'))
+  const posted = postDueSchedule(migrated, 'sh-sp-old-other')
+  assert.equal(posted.posted, true)
+  assert.equal(posted.ledger.spaces[0].expenses[0].payer, 'other')
+  assert.equal(balances(posted.ledger).reduce((sum, b) => sum + b.cents, 0), 0)
+  assert.deepEqual(balances(posted.ledger).map(b => b.cents), [-3_333, 6_666, -3_333])
+
+  // A space born with three members has no 'other': refuse instead of inventing a payer.
+  const space = createSpace('Viaggio', ['Alex', 'Sam'])
+  let native: Ledger = { accounts: [], movements: [], spaces: [space] }
+  native = addRecurringSchedule(native, schedule(space.id, 'other'))
+  const refused = postDueSchedule(native, `sh-${space.id}-other`)
+  assert.equal(refused.posted, false)
+  assert.equal(!refused.posted && refused.reason, 'invalid-payer')
+  assert.equal(refused.ledger, native)
+
+  // Choosing a real member works, and the saved schedule survives validation by id.
+  const sam = space.participants[2].id
+  native = addRecurringSchedule(native, schedule(space.id, sam))
+  const bySam = postDueSchedule(native, `sh-${space.id}-${sam}`)
+  assert.equal(bySam.posted, true)
+  assert.equal(bySam.ledger.spaces[0].expenses[0].payer, sam)
+  assert.equal(balances(bySam.ledger).reduce((sum, b) => sum + b.cents, 0), 0)
+  assert.deepEqual(balances(bySam.ledger).map(b => b.cents), [-3_333, -3_333, 6_666])
+
+  // Editing the posted expense keeps the link to its cycle, so it cannot be posted twice.
+  const expense = bySam.ledger.spaces[0].expenses[0]
+  const edited = recordSharedExpense(bySam.ledger, {
+    spaceId: space.id,
+    expenseId: expense.id,
+    date: expense.date,
+    label: 'Affitto corretto',
+    cents: expense.cents,
+    payer: sam,
+    splitMode: 'equal',
+    splits: expense.splits!,
+  })
+  assert.equal(edited.spaces[0].expenses[0].scheduleId, `sh-${space.id}-${sam}`)
+  assert.equal(edited.spaces[0].expenses[0].scheduleCycleDate, '2026-12-17')
+})
