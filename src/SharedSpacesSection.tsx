@@ -154,6 +154,8 @@ function SpaceCard({
     if (editingExpenseId && activeTab === 'expense') expenseLabelRef.current?.focus()
   }, [editingExpenseId, activeTab])
   const editingLinkedMovement = movements.find(m => m.id === editingExpense?.linkedMovementId)
+  const hasLinkedMovements = [...normalized.expenses, ...normalized.settlements]
+    .some(entry => entry.linkedMovementId && movementIdSet.has(entry.linkedMovementId))
   const legacyParticipant = normalized.participants.find(p => p.id === LEGACY_OTHER_PARTICIPANT_ID)
 
   // Add participant state
@@ -348,6 +350,7 @@ function SpaceCard({
     const parsedAmount = parsePositiveCents(expAmount)
 
     if (!expDate && (!editingExpense || editingExpense.date || linkExpMovement)) nextErrors.date = 'Seleziona una data.'
+    else if (expDate && !isValidIsoDate(expDate)) nextErrors.date = 'Inserisci una data valida.'
     if (!trimmedLabel) nextErrors.label = 'Inserisci una descrizione per la spesa.'
     if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
 
@@ -444,6 +447,7 @@ function SpaceCard({
     const nextErrors: FieldErrors = {}
     const parsedAmount = parsePositiveCents(setAmount)
     if (!setDate) nextErrors.date = 'Seleziona una data.'
+    else if (!isValidIsoDate(setDate)) nextErrors.date = 'Inserisci una data valida.'
     if (setFrom === setTo) nextErrors.parties = 'Chi paga e chi riceve devono essere due partecipanti diversi.'
     if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
 
@@ -549,7 +553,9 @@ function SpaceCard({
       ) : <div className="inline-actions">
         <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingSpace(true)}>Modifica spazio</button>
         <button type="button" className="quiet-button danger-button" disabled={busy}
-          onClick={() => onSaveLedger(current => deleteSpace(current, normalized.id), 'Spazio condiviso eliminato.')}>
+          onClick={() => onSaveLedger(current => deleteSpace(current, normalized.id), hasLinkedMovements
+            ? 'Spazio condiviso eliminato. I movimenti collegati restano in Spese come movimenti normali; quelli a 0,00 € sono stati rimossi.'
+            : 'Spazio condiviso eliminato.')}>
           Elimina spazio
         </button>
       </div>}
@@ -982,6 +988,7 @@ function SpaceCard({
               const payerName = participantNameById(normalized, expense.payer)
               const splits = resolveExpenseSplits(expense, normalized.participants)
               const hasActiveLink = Boolean(expense.linkedMovementId && movementIdSet.has(expense.linkedMovementId))
+              const onlyMyShare = hasActiveLink && movements.find(m => m.id === expense.linkedMovementId)?.cents === 0
               const linkedAccName = expense.linkedAccountId ? accountNameById.get(expense.linkedAccountId) : undefined
               const mode = expense.splitMode ?? 'equal'
               return (
@@ -1026,7 +1033,9 @@ function SpaceCard({
                   </div>
                   {confirmExpenseId === expense.id && (
                     <div className="space-confirm-bar" role="alert">
-                      <p>Questa spesa è collegata a un movimento personale in Spese. Vuoi rimuovere anche il movimento collegato?</p>
+                      <p>{onlyMyShare
+                        ? 'Ha pagato un altro: il movimento collegato in Spese è a 0,00 € e contiene solo la tua quota. Eliminando la spesa viene rimosso anche il movimento.'
+                        : 'Questa spesa è collegata a un movimento personale in Spese. Vuoi rimuovere anche il movimento collegato? Se lo mantieni diventa un movimento normale, contato per intero.'}</p>
                       <div className="space-confirm-actions">
                         <button
                           type="button"
@@ -1042,7 +1051,7 @@ function SpaceCard({
                         >
                           Elimina entrambi
                         </button>
-                        <button
+                        {!onlyMyShare && <button
                           type="button"
                           className="quiet-button"
                           disabled={busy}
@@ -1055,7 +1064,7 @@ function SpaceCard({
                           }}
                         >
                           Mantieni movimento personale
-                        </button>
+                        </button>}
                         <button
                           type="button"
                           className="quiet-button"
@@ -1124,7 +1133,7 @@ function SpaceCard({
                   )}
                   {confirmSettlementId === settlement.id && (
                     <div className="space-confirm-bar" role="alert">
-                      <p>Questo regolamento è collegato a un movimento personale in Spese. Vuoi rimuovere anche il movimento collegato?</p>
+                      <p>Questo regolamento è collegato a un movimento personale in Spese. Vuoi rimuovere anche il movimento collegato? Se lo mantieni diventa un movimento normale, contato per intero.</p>
                       <div className="space-confirm-actions">
                         <button
                           type="button"

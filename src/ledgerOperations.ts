@@ -1,4 +1,5 @@
 import type { Account, Ledger, Movement, SharedExpense, Space } from './ledgerVault'
+import { findMovementLink, linkedMovementMessage, releaseSharedMovements, withoutShare } from './movementLinks.ts'
 
 export const MAX_HISTORY = 30
 
@@ -144,7 +145,15 @@ export function deleteAccount(
       throw new Error('Scegli un altro conto valido su cui spostare i movimenti.')
     }
     const reassigned = ledger.movements.map(m => (m.account === accountId ? { ...m, account: target } : m))
-    return { ...ledger, accounts: remainingAccounts, movements: cleanupOrphanTransfers(reassigned) }
+    const moved = new Set(referencing.map(m => m.id))
+    const follow = <T extends { linkedMovementId?: string }>(entry: T): T =>
+      entry.linkedMovementId && moved.has(entry.linkedMovementId) ? { ...entry, linkedAccountId: target } : entry
+    const spaces = ledger.spaces.map(s => ({
+      ...s,
+      expenses: s.expenses.map(follow),
+      ...(s.settlements && { settlements: s.settlements.map(follow) }),
+    }))
+    return { ...ledger, accounts: remainingAccounts, movements: cleanupOrphanTransfers(reassigned), spaces }
   }
   if (options.mode === 'cascade') {
     const kept = ledger.movements.filter(m => m.account !== accountId)
@@ -226,11 +235,34 @@ export function updateMovement(
   const existing = ledger.movements.find(m => m.id === movementId)
   if (!existing) throw new Error('Movimento non trovato.')
   const label = input.label.trim()
-  if (!label || input.amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
+  const pair = findTransferPair(ledger.movements, existing)
+  const link = findMovementLink(ledger, existing.id)
+    ?? (pair && existing.transferGroup ? findMovementLink(ledger, pair.id) : undefined)
+
+  // Linked movements: amount, account and kind belong to the shared space; only text and date change here.
+  if (link) {
+    if (!label) throw new Error('Inserisci una descrizione.')
+    if (!validDate(input.date)) throw new Error('Inserisci una data valida.')
+    const legs = pair && existing.transferGroup ? [existing, pair] : [existing]
+    const source = legs.length === 2 && existing.cents >= 0 ? legs[1] : existing
+    const destination = legs.length === 2 ? legs.find(m => m !== source) : undefined
+    const changed = input.amount !== Math.abs(existing.cents)
+      || input.account !== source.account
+      || input.kind !== existing.kind
+      || (input.targetAccount !== undefined && input.targetAccount !== destination?.account)
+    if (changed) throw new Error(linkedMovementMessage(link))
+    return {
+      ...ledger,
+      movements: ledger.movements.map(m => (legs.some(leg => leg.id === m.id) ? { ...m, date: input.date, label } : m)),
+    }
+  }
+
+  // A movement saved at 0.00 stays editable as long as its amount is not touched.
+  const keepsZero = input.amount === 0 && existing.cents === 0
+  if (!label || (input.amount <= 0 && !keepsZero)) throw new Error('Inserisci descrizione e importo positivo.')
   if (!validDate(input.date)) throw new Error('Inserisci una data valida.')
   if (!ledger.accounts.some(a => a.id === input.account)) throw new Error('Conto non valido.')
 
-  const pair = findTransferPair(ledger.movements, existing)
   if (pair && existing.transferGroup) {
     const target = input.targetAccount ?? (existing.cents < 0 ? pair.account : existing.account)
     const source = input.account
@@ -299,7 +331,8 @@ export function updateMovement(
     ...ledger,
     movements: ledger.movements.map(m =>
       m.id === movementId
-        ? { ...m, account: input.account, date: input.date, label, kind: input.kind, cents: input.kind === 'income' ? input.amount : -input.amount }
+        // Without a link there is no shared quota: a leftover one is dropped when the movement is saved.
+        ? { ...withoutShare(m), account: input.account, date: input.date, label, kind: input.kind, cents: input.kind === 'income' ? input.amount : -input.amount || 0 }
         : m,
     ),
   }
@@ -336,6 +369,8 @@ export function linkMovementsAsTransfer(
   const b = ledger.movements.find(m => m.id === idB)
   if (!a || !b || a.id === b.id) throw new Error('Seleziona due movimenti distinti.')
   if (a.transferGroup || b.transferGroup) throw new Error('Uno dei movimenti è già collegato a un trasferimento.')
+  const link = findMovementLink(ledger, a.id) ?? findMovementLink(ledger, b.id)
+  if (link) throw new Error(linkedMovementMessage(link))
   if (a.account === b.account) throw new Error('I due movimenti devono appartenere a conti diversi.')
   if (!((a.cents < 0 && b.cents > 0) || (a.cents > 0 && b.cents < 0))) {
     throw new Error('I due movimenti devono avere segno opposto.')
@@ -385,6 +420,13 @@ export function bulkUpdateMovements(
   if (!nextAccount && !nextDate) throw new Error('Scegli almeno un campo da aggiornare (conto o data).')
   if (nextAccount && !ledger.accounts.some(a => a.id === nextAccount)) throw new Error('Conto non valido.')
   if (nextDate && !validDate(nextDate)) throw new Error('Inserisci una data valida.')
+  if (nextAccount) {
+    for (const m of ledger.movements) {
+      if (!selected.has(m.id) || m.account === nextAccount) continue
+      const link = findMovementLink(ledger, m.id)
+      if (link) throw new Error(linkedMovementMessage(link))
+    }
+  }
 
   const dateSyncGroups = new Set<string>()
   if (nextDate) {
@@ -483,8 +525,14 @@ export function updateSpace(ledger: Ledger, spaceId: string, input: { name: stri
 }
 
 export function deleteSpace(ledger: Ledger, spaceId: string): Ledger {
-  if (!ledger.spaces.some(s => s.id === spaceId)) throw new Error('Spazio non trovato.')
-  return { ...ledger, spaces: ledger.spaces.filter(s => s.id !== spaceId) }
+  const space = ledger.spaces.find(s => s.id === spaceId)
+  if (!space) throw new Error('Spazio non trovato.')
+  const linked = new Set([...space.expenses, ...(space.settlements ?? [])].flatMap(e => e.linkedMovementId ?? []))
+  return {
+    ...ledger,
+    movements: releaseSharedMovements(ledger.movements, linked),
+    spaces: ledger.spaces.filter(s => s.id !== spaceId),
+  }
 }
 
 export function addSharedExpense(

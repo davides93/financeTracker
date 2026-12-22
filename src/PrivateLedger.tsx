@@ -30,6 +30,7 @@ import {
   updateAccount,
   updateMovement,
 } from './ledgerOperations'
+import { findMovementLink } from './movementLinks'
 import { encryptedBackup } from './ledgerVault'
 import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, WeekendShift, unlockVault } from './ledgerVault'
 import { computeNetWorth } from './netWorth'
@@ -1024,47 +1025,51 @@ export function PrivateLedger({
               const isSelected = visibleSelectedIds.includes(m.id)
               const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
               const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
+              const link = findMovementLink(ledger, m.id) ?? (pair ? findMovementLink(ledger, pair.id) : undefined)
               return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
                 {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
                   e,
                   pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
                   (d, current) => updateMovement(current, m.id, {
-                    account: field(d, 'account'),
+                    // A linked movement has no inputs for these: they keep their current values.
+                    account: link ? sourceAccount : field(d, 'account'),
                     date: field(d, 'date'),
                     label: field(d, 'label'),
-                    amount: parseCents(field(d, 'amount')),
-                    kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
-                    targetAccount: field(d, 'target') || undefined,
+                    amount: link ? Math.abs(m.cents) : parseCents(field(d, 'amount')),
+                    kind: link ? m.kind : pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
+                    targetAccount: link ? undefined : field(d, 'target') || undefined,
                   }),
                   () => setEditingMovementId(null),
                 )}>
                   <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
                   <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
-                  <label>{pair ? 'Conto origine' : 'Conto'}
-                    <select name="account" defaultValue={sourceAccount}>
-                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label>
-                  {pair ? <label>Conto destinazione
-                    <select name="target" defaultValue={targetAccount}>
-                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label> : <>
-                    <label>Tipo
-                      <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
-                        <option value="expense">Spesa</option>
-                        <option value="income">Entrata</option>
-                        <option value="transfer">Trasferimento</option>
-                      </select>
-                    </label>
-                    {editMovementKind === 'transfer' && <label>Destinazione
-                      <select name="target" defaultValue="">
-                        <option value="">Scegli conto</option>
+                  {link ? <p>Importo ({money(Math.abs(m.cents))}), conto ({accountName(sourceAccount)}) e tipo si modificano nello spazio condiviso «{link.spaceName}».</p> : <>
+                    <label>{pair ? 'Conto origine' : 'Conto'}
+                      <select name="account" defaultValue={sourceAccount}>
                         {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                       </select>
-                    </label>}
+                    </label>
+                    {pair ? <label>Conto destinazione
+                      <select name="target" defaultValue={targetAccount}>
+                        {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                    </label> : <>
+                      <label>Tipo
+                        <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
+                          <option value="expense">Spesa</option>
+                          <option value="income">Entrata</option>
+                          <option value="transfer">Trasferimento</option>
+                        </select>
+                      </label>
+                      {editMovementKind === 'transfer' && <label>Destinazione
+                        <select name="target" defaultValue="">
+                          <option value="">Scegli conto</option>
+                          {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                        </select>
+                      </label>}
+                    </>}
+                    <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
                   </>}
-                  <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
                   <div className="inline-actions">
                     <button className="connect" disabled={busy}>Salva</button>
                     <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>

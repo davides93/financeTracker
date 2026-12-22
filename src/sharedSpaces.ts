@@ -8,6 +8,8 @@ import type {
   SpaceSettlement,
   SplitMode,
 } from './ledgerVault.ts'
+import { isValidIsoDate } from './formatters.ts'
+import { releaseSharedMovements } from './movementLinks.ts'
 
 export const LOCAL_PARTICIPANT_ID = 'me'
 export const LOCAL_PARTICIPANT_NAME = 'Io'
@@ -540,6 +542,10 @@ export function recordSharedExpense(
   const existing = normalized.expenses.find(e => e.id === params.expenseId)
   if (params.expenseId && !existing) return ledger
   const existingMovement = ledger.movements.find(m => m.id === existing?.linkedMovementId)
+  // No date is allowed only for undated expenses with no movement in Spese.
+  if (params.date !== undefined ? !isValidIsoDate(params.date) : Boolean(existingMovement)) {
+    throw new Error('Inserisci una data valida.')
+  }
   const accountId = existingMovement?.account ?? params.linkAccountId
   const myShare = params.splits.find(s => s.participantId === LOCAL_PARTICIPANT_ID)?.cents ?? 0
   const cashCents = params.payer === LOCAL_PARTICIPANT_ID ? -params.cents : 0
@@ -601,9 +607,12 @@ export function deleteSharedExpense(
     expenses: normalized.expenses.filter(e => e.id !== expenseId),
   }
 
-  const movements = removeLinkedMovement && expense.linkedMovementId
-    ? ledger.movements.filter(m => m.id !== expense.linkedMovementId)
-    : ledger.movements
+  let movements = ledger.movements
+  if (expense.linkedMovementId) {
+    movements = removeLinkedMovement
+      ? movements.filter(m => m.id !== expense.linkedMovementId)
+      : releaseSharedMovements(movements, new Set([expense.linkedMovementId]))
+  }
 
   return {
     ...ledger,
@@ -627,6 +636,7 @@ export function recordSettlement(
   const targetSpace = ledger.spaces.find(s => s.id === params.spaceId)
   if (!targetSpace) return ledger
   if (params.fromParticipantId === params.toParticipantId || params.cents <= 0) return ledger
+  if (!isValidIsoDate(params.date)) throw new Error('Inserisci una data valida.')
   const normalized = normalizeSpace(targetSpace)
 
   let linkedMovement: Movement | undefined
@@ -697,9 +707,12 @@ export function voidSettlement(
     ),
   }
 
-  const movements = removeLinkedMovement && target.linkedMovementId
-    ? ledger.movements.filter(m => m.id !== target.linkedMovementId)
-    : ledger.movements
+  let movements = ledger.movements
+  if (target.linkedMovementId) {
+    movements = removeLinkedMovement
+      ? movements.filter(m => m.id !== target.linkedMovementId)
+      : releaseSharedMovements(movements, new Set([target.linkedMovementId]))
+  }
 
   return {
     ...ledger,
