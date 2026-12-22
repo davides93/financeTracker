@@ -163,7 +163,10 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
               type="file"
               accept=".json,application/json"
               required
-              onChange={() => reportErrors.clearField('report')}
+              onChange={() => {
+                reportErrors.clearField('report')
+                setPendingReplace(undefined)
+              }}
             />
           )}
         </FormField>
