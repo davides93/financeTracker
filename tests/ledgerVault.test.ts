@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { initializeStorage } from '../src/vaultStorage.ts'
 import { emptyLedger, encryptedBackup, hasVault, resetVault, unlockVault, VaultError } from '../src/ledgerVault.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
+import { addRecurringSchedule, createSharedSchedule, postDueSchedule } from '../src/recurringSchedules.ts'
+import { calculateEqualSplits, createSpace, recordSharedExpense, recordSettlement, voidSettlement } from '../src/sharedSpaces.ts'
 
 const STORAGE_KEY = 'orizzonte.private-ledger.v1' // Public localStorage identifier, not a credential. gitleaks:allow
 const PASSPHRASE = 'passphrase-di-test-molto-lunga'
@@ -401,4 +403,47 @@ test('rejects stale-writer CAS conflict on resetVault without mutating storage',
   )
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
   assert.notEqual(store.get(STORAGE_KEY), originalRaw)
+})
+
+test('round-trips a three-person space, its recurring payer and its settlements through the vault', async () => {
+  const space = createSpace('Casa di prova', ['Anna', 'Sam'])
+  const [me, anna, sam] = space.participants.map((participant) => participant.id)
+  const splits = calculateEqualSplits(10_000, [me, anna, sam], me)
+  assert.ok(splits.ok)
+  let ledger: Ledger = {
+    ...emptyLedger,
+    accounts: [{ id: 'a1', name: 'Conto prova', provider: 'ING', opening: 100_000 }],
+    spaces: [space],
+  }
+  ledger = recordSharedExpense(ledger, {
+    spaceId: space.id, date: '2026-12-01', label: 'Spesa prova', cents: 10_000, payer: me,
+    splitMode: 'equal', splits: splits.splits, linkAccountId: 'a1',
+  })
+  ledger = recordSettlement(ledger, { spaceId: space.id, date: '2026-12-02', fromParticipantId: anna, toParticipantId: me, cents: 3_333 })
+  ledger = recordSettlement(ledger, {
+    spaceId: space.id, date: '2026-12-03', fromParticipantId: sam, toParticipantId: me, cents: 3_333, linkAccountId: 'a1',
+  })
+  const voidedId = ledger.spaces[0].settlements?.at(-1)?.id
+  assert.ok(voidedId)
+  ledger = voidSettlement(ledger, space.id, voidedId, false, '2026-12-04T10:00:00.000Z')
+  ledger = addRecurringSchedule(ledger, createSharedSchedule({
+    spaceId: space.id, label: 'Affitto prova', cents: 9_000, payer: sam,
+    startDate: '2026-12-05', frequency: 'monthly', weekendShift: 'none',
+  }))
+
+  const created = await unlockVault('passphrase-di-prova-123')
+  await created.save(ledger, created.ledger)
+  const reopened = await unlockVault('passphrase-di-prova-123')
+  assert.deepEqual(reopened.ledger, JSON.parse(JSON.stringify(ledger)))
+
+  const posted = postDueSchedule(reopened.ledger, reopened.ledger.recurringSchedules![0].id)
+  assert.equal(posted.posted, true)
+  await reopened.save(posted.ledger, reopened.ledger)
+  const afterPosting = await unlockVault('passphrase-di-prova-123')
+  assert.deepEqual(afterPosting.ledger, JSON.parse(JSON.stringify(posted.ledger)))
+  const expense = afterPosting.ledger.spaces[0].expenses.at(-1)
+  assert.equal(expense?.payer, sam)
+  assert.equal(expense?.scheduleCycleDate, '2026-12-05')
+  assert.equal(expense?.splits?.reduce((sum, share) => sum + share.cents, 0), 9_000)
+  assert.equal(afterPosting.ledger.spaces[0].settlements?.length, 2)
 })
