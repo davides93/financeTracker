@@ -13,7 +13,7 @@ import { DestructiveConfirm } from './DestructiveConfirm'
 import { FormErrorSummary, FormField } from './FormField'
 import { LocalCopilot } from './LocalCopilot'
 import { formatCents, formatIsoDateIt } from './formatters'
-import { applyImportBatch, rollbackImportBatch } from './historyImport'
+import { applyImportBatch, confirmImportRollback, describeImportRollbacks } from './historyImport'
 import {
   addAccount,
   addMovement,
@@ -220,7 +220,7 @@ export function PrivateLedger({
   const { busy: localBusy, error, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
-  const [pendingRollbackBatchId, setPendingRollbackBatchId] = useState<string | null>(null)
+  const [pendingRollback, setPendingRollback] = useState<{ batchId: string; key: string } | null>(null)
   const restoreRollbackFocusIdRef = useRef<string | null>(null)
   const focusAfterRollbackRef = useRef(false)
   const rollbackButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
@@ -252,7 +252,7 @@ export function PrivateLedger({
   if (prevPage !== page) {
     setPrevPage(page)
     clearError()
-    setPendingRollbackBatchId(null)
+    setPendingRollback(null)
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -265,23 +265,23 @@ export function PrivateLedger({
   const batchCount = vault.ledger.importBatches?.length ?? 0
   useEffect(() => {
     const targetId = restoreRollbackFocusIdRef.current
-    if (targetId && pendingRollbackBatchId === null) {
+    if (targetId && pendingRollback === null) {
       const button = rollbackButtonRefs.current.get(targetId)
       if (button) {
         button.focus()
         restoreRollbackFocusIdRef.current = null
       }
     }
-  }, [pendingRollbackBatchId, batchCount])
+  }, [pendingRollback, batchCount])
   useEffect(() => {
-    if (!focusAfterRollbackRef.current || pendingRollbackBatchId !== null) return
+    if (!focusAfterRollbackRef.current || pendingRollback !== null) return
     focusAfterRollbackRef.current = false
     if (batchesHeadingRef.current) {
       batchesHeadingRef.current.focus()
     } else {
       statusRef.current?.focus()
     }
-  }, [pendingRollbackBatchId, batchCount])
+  }, [pendingRollback, batchCount])
 
   function resetFilters() {
     setSearchQuery('')
@@ -296,7 +296,7 @@ export function PrivateLedger({
   function handleLock() {
     clearError()
     resetFilters()
-    setPendingRollbackBatchId(null)
+    setPendingRollback(null)
     accountErrors.clearAll()
     movementErrors.clearAll()
     spaceErrors.clearAll()
@@ -314,6 +314,10 @@ export function PrivateLedger({
 
   const busy = localBusy || saving
   const ledger = vault.ledger
+  const rollbackPreviews = useMemo(() => describeImportRollbacks(ledger), [ledger])
+  if (pendingRollback && rollbackPreviews.get(pendingRollback.batchId)?.key !== pendingRollback.key) {
+    setPendingRollback(null)
+  }
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
   const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
@@ -680,8 +684,10 @@ export function PrivateLedger({
         categories={categories}
         payeeRules={ledger.payeeRules}
         busy={busy}
+        onFileChange={() => setPendingRollback(null)}
         onConfirmImport={params => run(async () => {
-                const next = applyImportBatch(vault.ledger, params)
+          setPendingRollback(null)
+          const next = applyImportBatch(vault.ledger, params)
           await onCommit(next, `Importati ${params.movements.length} movimenti da ${params.fileName}.`)
         })}
       />}
@@ -691,13 +697,17 @@ export function PrivateLedger({
         <p>Ogni importazione CSV è tracciata come batch cifrato. Prima di annullare un batch puoi verificare i movimenti e la variazione di saldo che verranno rimossi.</p>
         <ul className="batch-list">
           {(ledger.importBatches ?? []).map(batch => {
-            const confirming = pendingRollbackBatchId === batch.id
+            const preview = rollbackPreviews.get(batch.id)
+            if (!preview) return null
+            const confirming = pendingRollback?.batchId === batch.id && pendingRollback.key === preview.key
+            const accountChanges = [...preview.centsByAccount].map(([account, cents]) => `${accountName(account)}: ${signedMoney(cents)}`)
+            const balanceChange = [...preview.centsByAccount.values()].reduce((sum, cents) => sum + cents, 0)
             return (
               <li key={batch.id} className={confirming ? 'batch-item batch-item-confirming' : 'batch-item'}>
                 <div className="batch-meta">
                   <strong>{batch.fileName}</strong>
                   <span>
-                    {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} {batch.rowCount === 1 ? 'movimento' : 'movimenti'} · variazione {money(batch.netCents)}
+                    {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {preview.count} {preview.count === 1 ? 'movimento' : 'movimenti'} · variazione all’annullamento {signedMoney(balanceChange)}
                   </span>
                 </div>
                 {!confirming && (
@@ -713,7 +723,7 @@ export function PrivateLedger({
                     onClick={() => {
                       clearError()
                       onDismissStatus()
-                      setPendingRollbackBatchId(batch.id)
+                      setPendingRollback({ batchId: batch.id, key: preview.key })
                     }}
                   >
                     Annulla importazione
@@ -725,7 +735,9 @@ export function PrivateLedger({
                     title={`Confermare l’annullamento di ${batch.fileName}?`}
                     description={
                       <p>
-                        Verranno rimossi {batch.rowCount} {batch.rowCount === 1 ? 'movimento' : 'movimenti'} da {accountName(batch.account)} (variazione {money(batch.netCents)}) e ripristinato il saldo precedente.
+                        {preview.count === 0
+                          ? 'Non restano movimenti da rimuovere. Verrà rimossa solo la voce di importazione.'
+                          : `Verranno rimossi ${preview.count} ${preview.count === 1 ? 'movimento' : 'movimenti'}. ${accountChanges.join(' · ')}`}
                       </p>
                     }
                     confirmLabel="Conferma annullamento"
@@ -733,14 +745,14 @@ export function PrivateLedger({
                     busy={busy}
                     onCancel={() => {
                       restoreRollbackFocusIdRef.current = batch.id
-                      setPendingRollbackBatchId(null)
+                      setPendingRollback(null)
                     }}
                     onConfirm={() => mutate(
-                      `Importazione "${batch.fileName}" annullata (${batch.rowCount} ${batch.rowCount === 1 ? 'movimento rimosso' : 'movimenti rimossi'}).`,
-                      current => rollbackImportBatch(current, batch.id),
+                      `Importazione "${batch.fileName}" annullata (${preview.count} ${preview.count === 1 ? 'movimento rimosso' : 'movimenti rimossi'}).`,
+                      current => confirmImportRollback(current, batch.id, pendingRollback.key),
                       () => {
                         focusAfterRollbackRef.current = true
-                        setPendingRollbackBatchId(null)
+                        setPendingRollback(null)
                       },
                     )}
                   />

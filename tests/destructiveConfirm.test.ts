@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { confirmImportRollback, describeImportRollbacks } from '../src/historyImport.ts'
 import { portfolioTotalCents } from '../src/portfolioReport.ts'
 import type { Report } from '../src/portfolioReport.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
@@ -138,4 +139,28 @@ describe('DestructiveConfirm and accessible confirmation markup', async () => {
     assert.match(html, /role="status"/)
     assert.match(html, /potrai verificare il nuovo totale prima di sostituirlo/)
   })
+})
+
+
+test('rollback uses the live movements and rejects a previously reviewed snapshot after edits', () => {
+  const ledger: Ledger = {
+    accounts: [], spaces: [],
+    importBatches: [{ id: 'b', account: 'original', importedAt: '', fileName: 'estratto.csv', rowCount: 9, netCents: 90_000 }],
+    movements: [
+      { id: 'm1', account: 'original', date: '2026-12-01', label: 'Acquisto', cents: -500, kind: 'expense', importBatchId: 'b' },
+      { id: 'm2', account: 'reassigned', date: '2026-12-02', label: 'Bonifico', cents: 250, kind: 'income', importBatchId: 'b' },
+      { id: 'manual', account: 'original', date: '2026-12-03', label: 'Manuale', cents: -50, kind: 'expense' },
+    ],
+  }
+  const reviewed = describeImportRollbacks(ledger).get('b')!
+  assert.equal(reviewed.count, 2)
+  assert.deepEqual([...reviewed.centsByAccount], [['original', 500], ['reassigned', -250]])
+  const edited = { ...ledger, movements: [{ ...ledger.movements[0], cents: -900 }, ledger.movements[2]] }
+  assert.throws(() => confirmImportRollback(edited, 'b', reviewed.key), /movimenti dell’importazione sono cambiati/)
+  const current = describeImportRollbacks(edited).get('b')!
+  assert.equal(current.count, 1)
+  assert.deepEqual([...current.centsByAccount], [['original', 900]])
+  const result = confirmImportRollback(edited, 'b', current.key)
+  assert.deepEqual(result.movements.map(m => m.id), ['manual'])
+  assert.deepEqual(result.importBatches, [])
 })
