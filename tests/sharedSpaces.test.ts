@@ -19,11 +19,13 @@ import {
   parsePercentageBps,
   recordSettlement,
   recordSharedExpense,
+  updateSharedSpace,
   validateExactSplits,
   voidSettlement,
 } from '../src/sharedSpaces.ts'
 import { formatCents } from '../src/formatters.ts'
-import { spaceNetBalanceCents } from '../src/netWorth.ts'
+import { computeNetWorth, spaceNetBalanceCents } from '../src/netWorth.ts'
+import { computePeriodCategorySpending } from '../src/categoriesBudgets.ts'
 
 const STORAGE_KEY = 'orizzonte.private-ledger.v1' // Public localStorage identifier, not a credential. gitleaks:allow
 const PASSPHRASE = 'passphrase-condivisi-test-1234'
@@ -252,12 +254,15 @@ test('records settlements, updates balances, and voids settlements while preserv
     linkAccountId: 'acc-1',
   })
 
-  // Linked personal movement created for user's 30 EUR share
+  // The account reflects the full payment; spending reflects the personal share.
   assert.equal(ledger.movements.length, 1)
   assert.equal(ledger.movements[0].account, 'acc-1')
   assert.equal(ledger.movements[0].date, '2026-12-05')
   assert.equal(ledger.movements[0].kind, 'expense')
-  assert.equal(ledger.movements[0].cents, -3_000)
+  assert.equal(ledger.movements[0].cents, -9_000)
+  assert.equal(ledger.movements[0].personalExpenseCents, 3_000)
+  assert.equal(computeNetWorth(ledger).bankCashCents, 91_000)
+  assert.equal(computeNetWorth(ledger).totalNetWorthCents, 97_000)
 
   assert.equal(computeSpaceBalances(ledger.spaces[0]).myNetCents, 6_000)
 
@@ -276,6 +281,8 @@ test('records settlements, updates balances, and voids settlements while preserv
   assert.equal(ledger.movements.length, 2)
   assert.equal(ledger.movements[1].kind, 'income')
   assert.equal(ledger.movements[1].cents, 3_000)
+  assert.equal(computeNetWorth(ledger).bankCashCents, 94_000)
+  assert.equal(computeNetWorth(ledger).totalNetWorthCents, 97_000)
 
   // Void the settlement and remove linked personal movement
   const settlementId = ledger.spaces[0].settlements![0].id
@@ -442,4 +449,47 @@ test('LocalCopilot space summary excludes all raw internal IDs', () => {
   assert.ok(!serialized.includes('secret-account-uuid-555'))
   assert.ok(!serialized.includes('secret-settlement-uuid-444'))
   assert.ok(!serialized.includes('secret-movement-uuid-333'))
+})
+
+
+test('a partner payment affects personal spending and debt before it affects bank cash', () => {
+  const space = createSpace('Casa', ['Alex'])
+  const partnerId = space.participants[1].id
+  const account = { id: 'bank', name: 'Banco', provider: '', opening: 100_000 }
+  let ledger = recordSharedExpense({ accounts: [account], movements: [], spaces: [space] }, {
+    spaceId: space.id, date: '2026-12-01', label: 'Cena', cents: 6_000, payer: partnerId,
+    splitMode: 'exact', splits: [{ participantId: 'me', cents: 2_000 }, { participantId: partnerId, cents: 4_000 }],
+    linkAccountId: account.id,
+  })
+  assert.equal(computeNetWorth(ledger).bankCashCents, 100_000)
+  assert.equal(computeNetWorth(ledger).sharedNetCents, -2_000)
+  assert.equal(computeNetWorth(ledger).totalNetWorthCents, 98_000)
+  assert.equal(computePeriodCategorySpending(ledger.movements)[0]?.spentCents, 2_000)
+
+  ledger = recordSettlement(ledger, {
+    spaceId: space.id, date: '2026-12-03', fromParticipantId: 'me', toParticipantId: partnerId,
+    cents: 2_000, linkAccountId: account.id,
+  })
+  assert.equal(computeNetWorth(ledger).bankCashCents, 98_000)
+  assert.equal(computeNetWorth(ledger).sharedNetCents, 0)
+  assert.equal(computeNetWorth(ledger).totalNetWorthCents, 98_000)
+  assert.equal(computePeriodCategorySpending(ledger.movements)[0]?.spentCents, 2_000)
+})
+
+test('editing a legacy space and expense preserves IDs, original participants and an absent date', () => {
+  const legacy: Ledger = { accounts: [], movements: [], spaces: [{
+    id: 'space', name: 'Casa', member: 'Alex', expenses: [{ id: 'dinner', label: 'Cena', cents: 4_000, payer: 'other' }],
+  }] }
+  const renamed = updateSharedSpace(legacy, 'space', { name: 'Casa nuova', legacyMember: 'Alessio' })
+  const edited = recordSharedExpense(renamed, {
+    spaceId: 'space', expenseId: 'dinner', label: 'Pranzo', payer: 'me', cents: 5_000, splitMode: 'equal',
+    splits: [{ participantId: 'me', cents: 2_500 }, { participantId: 'other', cents: 2_500 }],
+  })
+  const normalized = normalizeSpace(edited.spaces[0])
+  assert.equal(normalized.name, 'Casa nuova')
+  assert.deepEqual(normalized.participants.map(({ id, name }) => [id, name]), [['me', 'Io'], ['other', 'Alessio']])
+  assert.equal(normalized.expenses.length, 1)
+  assert.equal(normalized.expenses[0].id, 'dinner')
+  assert.equal(normalized.expenses[0].date, undefined)
+  assert.equal(computeSpaceBalances(normalized).myNetCents, 2_500)
 })

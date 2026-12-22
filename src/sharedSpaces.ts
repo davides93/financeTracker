@@ -488,11 +488,32 @@ export function participantNameById(space: NormalizedSpace, participantId: strin
   return space.participants.find(p => p.id === participantId)?.name ?? 'Partecipante'
 }
 
+export function updateSharedSpace(
+  ledger: Ledger,
+  spaceId: string,
+  input: { name: string; legacyMember?: string },
+): Ledger {
+  const space = ledger.spaces.find(s => s.id === spaceId)
+  if (!space) throw new Error('Spazio non trovato.')
+  const name = input.name.trim()
+  if (!name) throw new Error('Inserisci il nome dello spazio.')
+  const normalized = normalizeSpace(space)
+  const participant = normalized.participants.find(p => p.id === LEGACY_OTHER_PARTICIPANT_ID)
+  const legacyMember = input.legacyMember?.trim()
+  if (participant && input.legacyMember !== undefined && !legacyMember) throw new Error('Inserisci il nome del partecipante.')
+  if (legacyMember && normalized.participants.some(p => p !== participant && p.name.toLowerCase() === legacyMember.toLowerCase())) {
+    throw new Error('Il nome è già usato da un altro partecipante.')
+  }
+  const participants = normalized.participants.map(p => p === participant && legacyMember ? { ...p, name: legacyMember } : p)
+  return { ...ledger, spaces: ledger.spaces.map(s => s.id === spaceId ? { ...normalized, name, participants } : s) }
+}
+
 export function recordSharedExpense(
   ledger: Ledger,
   params: {
     spaceId: string
-    date: string
+    expenseId?: string
+    date?: string
     label: string
     cents: number
     payer: string
@@ -504,44 +525,49 @@ export function recordSharedExpense(
   const targetSpace = ledger.spaces.find(s => s.id === params.spaceId)
   if (!targetSpace) return ledger
   const normalized = normalizeSpace(targetSpace)
-
+  const existing = normalized.expenses.find(e => e.id === params.expenseId)
+  if (params.expenseId && !existing) return ledger
+  const existingMovement = ledger.movements.find(m => m.id === existing?.linkedMovementId)
+  const accountId = existingMovement?.account ?? params.linkAccountId
   const myShare = params.splits.find(s => s.participantId === LOCAL_PARTICIPANT_ID)?.cents ?? 0
+  const cashCents = params.payer === LOCAL_PARTICIPANT_ID ? -params.cents : 0
   let linkedMovement: Movement | undefined
-  if (params.linkAccountId && myShare > 0) {
+  if (accountId && params.date && (existingMovement || cashCents !== 0 || myShare > 0)) {
     linkedMovement = {
-      id: crypto.randomUUID(),
-      account: params.linkAccountId,
+      ...existingMovement,
+      id: existingMovement?.id ?? crypto.randomUUID(),
+      account: accountId,
       date: params.date,
       label: `${params.label} (${normalized.name})`,
-      cents: -myShare,
+      cents: cashCents,
       kind: 'expense',
+      personalExpenseCents: myShare,
     }
   }
 
   const expense: SharedExpense = {
-    id: crypto.randomUUID(),
-    date: params.date,
+    id: existing?.id ?? crypto.randomUUID(),
+    ...(params.date && { date: params.date }),
     label: params.label,
     cents: params.cents,
     payer: params.payer,
     splitMode: params.splitMode,
     splits: params.splits,
-    ...(linkedMovement && {
-      linkedMovementId: linkedMovement.id,
-      linkedAccountId: params.linkAccountId,
-    }),
+    ...(linkedMovement && { linkedMovementId: linkedMovement.id, linkedAccountId: linkedMovement.account }),
   }
+  const expenses = existing
+    ? normalized.expenses.map(e => e.id === existing.id ? expense : e)
+    : [...normalized.expenses, expense]
+  const updatedSpace = { ...normalized, expenses }
 
-  const updatedSpace: NormalizedSpace = {
-    ...normalized,
-    expenses: [...normalized.expenses, expense],
+  let movements = ledger.movements
+  if (linkedMovement) {
+    const movement = linkedMovement
+    movements = existingMovement
+      ? movements.map(m => m.id === movement.id ? movement : m)
+      : [...movements, movement]
   }
-
-  return {
-    ...ledger,
-    movements: linkedMovement ? [...ledger.movements, linkedMovement] : ledger.movements,
-    spaces: ledger.spaces.map(s => (s.id === params.spaceId ? updatedSpace : s)),
-  }
+  return { ...ledger, movements, spaces: ledger.spaces.map(s => s.id === params.spaceId ? updatedSpace : s) }
 }
 
 export function deleteSharedExpense(
@@ -608,6 +634,7 @@ export function recordSettlement(
         : `Regolamento a ${counterpartyName} (${normalized.name})`,
       cents: isReceiving ? params.cents : -params.cents,
       kind: isReceiving ? 'income' : 'expense',
+      personalExpenseCents: 0,
     }
   }
 

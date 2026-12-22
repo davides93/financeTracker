@@ -74,7 +74,7 @@ export function derivePeriodMovements(
       }
     }
     period.push(movement)
-    if (movement.kind === 'expense') periodExpenses -= movement.cents
+    if (movement.kind === 'expense') periodExpenses += movement.personalExpenseCents ?? -movement.cents
   }
   const sortedPeriod = [...period].sort((a, b) => b.date.localeCompare(a.date))
   return { period, periodExpenses, sortedPeriod }

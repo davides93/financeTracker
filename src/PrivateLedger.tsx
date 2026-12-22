@@ -891,6 +891,7 @@ export function PrivateLedger({
                     />
                     <span className="ledger-row-text">
                       {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
+                      {m.personalExpenseCents !== undefined && m.personalExpenseCents > 0 && m.personalExpenseCents !== -m.cents && ` · Quota personale ${money(m.personalExpenseCents)}`}
                       {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
                       {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
                       {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (

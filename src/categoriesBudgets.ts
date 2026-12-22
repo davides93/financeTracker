@@ -401,7 +401,7 @@ export function computeMonthlyCategoryBreakdown(
     if (m.kind !== 'expense') continue
     const ym = m.date.slice(0, 7)
     if (!isValidYearMonth(ym)) continue
-    const expenseCents = -m.cents
+    const expenseCents = m.personalExpenseCents ?? -m.cents
     const validCategoryId = m.categoryId && categoryIds.has(m.categoryId) ? m.categoryId : undefined
 
     if (!validCategoryId) {
@@ -511,7 +511,7 @@ export function computePeriodCategorySpending(
   for (const m of movements) {
     if (m.kind !== 'expense') continue
     const key = m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : null
-    totals.set(key, (totals.get(key) ?? 0) - m.cents)
+    totals.set(key, (totals.get(key) ?? 0) + (m.personalExpenseCents ?? -m.cents))
   }
   const result: PeriodCategoryTotal[] = []
   for (const cat of categories) {

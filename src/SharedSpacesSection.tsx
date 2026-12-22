@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatCents } from './formatters'
 import { FormErrorSummary, FormField } from './FormField'
-import type { Account, Ledger, Movement, Space, SplitMode } from './ledgerVault'
+import type { Account, Ledger, Movement, SharedExpense, Space, SplitMode } from './ledgerVault'
+import { deleteSpace } from './ledgerOperations'
 import {
+  LEGACY_OTHER_PARTICIPANT_ID,
   LOCAL_PARTICIPANT_ID,
   addSpaceParticipant,
   calculateEqualSplits,
@@ -20,6 +22,7 @@ import {
   recordSharedExpense,
   resolveExpenseSplits,
   todayIsoDate,
+  updateSharedSpace,
   validateExactSplits,
   voidSettlement,
 } from './sharedSpaces'
@@ -137,7 +140,16 @@ function SpaceCard({
   const movementIdSet = useMemo(() => new Set(movements.map(m => m.id)), [movements])
   const accountNameById = useMemo(() => new Map(accounts.map(a => [a.id, a.name])), [accounts])
 
+  const [editingSpace, setEditingSpace] = useState(false)
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null)
+  const editingExpense = normalized.expenses.find(e => e.id === editingExpenseId)
   const [activeTab, setActiveTab] = useState<'expense' | 'settlement'>('expense')
+  const expenseLabelRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (editingExpenseId && activeTab === 'expense') expenseLabelRef.current?.focus()
+  }, [editingExpenseId, activeTab])
+  const editingLinkedMovement = movements.find(m => m.id === editingExpense?.linkedMovementId)
+  const legacyParticipant = normalized.participants.find(p => p.id === LEGACY_OTHER_PARTICIPANT_ID)
 
   // Add participant state
   const [newParticipant, setNewParticipant] = useState('')
@@ -279,13 +291,46 @@ function SpaceCard({
     )
   }
 
-  function handleAddExpense(event: React.FormEvent) {
+  function resetExpenseForm() {
+    setEditingExpenseId(null)
+    setExpDate(todayIsoDate())
+    setExpLabel('')
+    setExpAmount('')
+    setExpPayer(LOCAL_PARTICIPANT_ID)
+    setSplitMode('equal')
+    setExactInputs({})
+    setPctInputs({})
+    setEqualSelected({})
+    setLinkExpMovement(false)
+    expenseErrors.clearAll()
+  }
+
+  function editExpense(expense: SharedExpense) {
+    const splits = resolveExpenseSplits(expense, normalized.participants)
+    const selectedIds = new Set(splits.map(s => s.participantId))
+    setEditingExpenseId(expense.id)
+    setExpDate(expense.date ?? '')
+    setExpLabel(expense.label)
+    setExpAmount(centsToInputValue(expense.cents))
+    setExpPayer(expense.payer)
+    setSplitMode(expense.splitMode ?? 'equal')
+    setEqualSelected(Object.fromEntries(normalized.participants.map(p => [p.id, selectedIds.has(p.id)])))
+    setExactInputs(Object.fromEntries(splits.map(s => [s.participantId, centsToInputValue(s.cents)])))
+    setPctInputs(expense.splitMode === 'percentage'
+      ? Object.fromEntries(splits.map(s => [s.participantId, ((s.percentageBps ?? 0) / 100).toFixed(2)])) : {})
+    setLinkExpMovement(Boolean(expense.linkedMovementId && movementIdSet.has(expense.linkedMovementId)))
+    setConfirmExpenseId(null)
+    expenseErrors.clearAll()
+    setActiveTab('expense')
+  }
+
+  function handleSaveExpense(event: React.FormEvent) {
     event.preventDefault()
     const nextErrors: FieldErrors = {}
     const trimmedLabel = expLabel.trim()
     const parsedAmount = parsePositiveCents(expAmount)
 
-    if (!expDate) nextErrors.date = 'Seleziona una data.'
+    if (!expDate && (!editingExpense || editingExpense.date || linkExpMovement)) nextErrors.date = 'Seleziona una data.'
     if (!trimmedLabel) nextErrors.label = 'Inserisci una descrizione per la spesa.'
     if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
 
@@ -331,12 +376,14 @@ function SpaceCard({
     }
 
     const finalSplits = resolvedSplits.splits
-    const shouldLink = linkExpMovement && Boolean(effectiveExpAccountId)
+    const shouldLink = linkExpMovement && Boolean(effectiveExpAccountId) &&
+      (expPayer === LOCAL_PARTICIPANT_ID || finalSplits.some(s => s.participantId === LOCAL_PARTICIPANT_ID && s.cents > 0))
     expenseErrors.clearAll()
     onSaveLedger(
       current => recordSharedExpense(current, {
         spaceId: normalized.id,
-        date: expDate,
+        expenseId: editingExpenseId ?? undefined,
+        date: expDate || undefined,
         label: trimmedLabel,
         cents: parsedAmount.value,
         payer: expPayer,
@@ -344,16 +391,9 @@ function SpaceCard({
         splits: finalSplits,
         linkAccountId: shouldLink ? effectiveExpAccountId : undefined,
       }),
-      shouldLink ? 'Spesa condivisa salvata e collegata ai movimenti personali.' : 'Spesa condivisa salvata.',
-      () => {
-        setExpLabel('')
-        setExpAmount('')
-        setExactInputs({})
-        setPctInputs({})
-        setEqualSelected({})
-        setLinkExpMovement(false)
-        expenseErrors.clearAll()
-      },
+      editingExpense ? 'Spesa condivisa aggiornata.'
+        : shouldLink ? 'Spesa condivisa salvata e collegata ai movimenti personali.' : 'Spesa condivisa salvata.',
+      resetExpenseForm,
     )
   }
 
@@ -444,6 +484,34 @@ function SpaceCard({
         </div>
       </div>
 
+      {editingSpace ? (
+        <form className="inline-edit-form" onSubmit={event => {
+          event.preventDefault()
+          const data = new FormData(event.currentTarget)
+          onSaveLedger(
+            current => updateSharedSpace(current, normalized.id, {
+              name: String(data.get('name') ?? ''),
+              legacyMember: legacyParticipant ? String(data.get('member') ?? '') : undefined,
+            }),
+            'Spazio condiviso aggiornato.',
+            () => setEditingSpace(false),
+          )
+        }}>
+          <label>Spazio<input name="name" defaultValue={normalized.name} maxLength={80} required /></label>
+          {legacyParticipant && <label>Partecipante<input name="member" defaultValue={legacyParticipant.name} maxLength={80} required /></label>}
+          <div className="inline-actions">
+            <button type="submit" className="connect" disabled={busy}>Salva spazio</button>
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingSpace(false)}>Annulla</button>
+          </div>
+        </form>
+      ) : <div className="inline-actions">
+        <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingSpace(true)}>Modifica spazio</button>
+        <button type="button" className="quiet-button danger-button" disabled={busy}
+          onClick={() => onSaveLedger(current => deleteSpace(current, normalized.id), 'Spazio condiviso eliminato.')}>
+          Elimina spazio
+        </button>
+      </div>}
+
       <form className="space-add-member-form" noValidate onSubmit={handleAddParticipant}>
         <label className="space-inline-label">
           <span>Aggiungi partecipante</span>
@@ -529,7 +597,7 @@ function SpaceCard({
       </div>
 
       {activeTab === 'expense' && (
-        <form className="space-entry-form" noValidate onSubmit={handleAddExpense}>
+        <form className="space-entry-form" noValidate onSubmit={handleSaveExpense}>
           <FormErrorSummary
             errors={expenseErrors.errors}
             fieldLabels={expenseFieldLabels}
@@ -543,7 +611,7 @@ function SpaceCard({
                   {...props}
                   type="date"
                   value={expDate}
-                  required
+                  required={!editingExpense || Boolean(editingExpense.date) || linkExpMovement}
                   onChange={e => {
                     setExpDate(e.target.value)
                     expenseErrors.clearField('date')
@@ -555,6 +623,7 @@ function SpaceCard({
               {props => (
                 <input
                   {...props}
+                  ref={expenseLabelRef}
                   value={expLabel}
                   maxLength={120}
                   required
@@ -699,15 +768,15 @@ function SpaceCard({
                 <input
                   type="checkbox"
                   checked={linkExpMovement}
-                  disabled={myPreviewShareCents === 0}
+                  disabled={Boolean(editingLinkedMovement) || (expPayer !== LOCAL_PARTICIPANT_ID && myPreviewShareCents === 0)}
                   onChange={e => setLinkExpMovement(e.target.checked)}
                 />
                 <span>
-                  Collega la mia quota a un movimento personale in Spese
-                  {myPreviewShareCents !== null && myPreviewShareCents > 0 ? ` (${money(myPreviewShareCents)})` : ''}
+                  Registra il movimento in Spese
+                  {myPreviewShareCents !== null ? ` (quota personale ${money(myPreviewShareCents)})` : ''}
                 </span>
               </label>
-              {linkExpMovement && (
+              {linkExpMovement && !editingLinkedMovement && (
                 <label className="space-account-select">
                   <span>Conto personale</span>
                   <select value={effectiveExpAccountId} onChange={e => setExpAccountId(e.target.value)}>
@@ -721,7 +790,8 @@ function SpaceCard({
           )}
 
           <div className="form-submit-slot">
-            <button type="submit" className="connect" disabled={busy}>Aggiungi spesa</button>
+            <button type="submit" className="connect" disabled={busy}>{editingExpense ? 'Salva spesa' : 'Aggiungi spesa'}</button>
+            {editingExpense && <button type="button" className="quiet-button" disabled={busy} onClick={resetExpenseForm}>Annulla modifica</button>}
           </div>
         </form>
       )}
@@ -874,6 +944,8 @@ function SpaceCard({
                     </div>
                   </div>
                   <div className="space-entry-actions">
+                    <button type="button" className="quiet-button" disabled={busy}
+                      aria-label={`Modifica spesa ${expense.label}`} onClick={() => editExpense(expense)}>Modifica</button>
                     <button
                       type="button"
                       className="rollback-button"
