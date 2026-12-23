@@ -440,7 +440,7 @@ export function PrivateLedger({
     () => deriveDueSchedules(allSchedules, today, windowDays, { scope: 'shared' }),
     [allSchedules, today, windowDays],
   )
-  const { period, periodExpenses, sortedPeriod } = useMemo(
+  const { period, periodExpenses, periodExpensesCurrency, unpricedCurrencies, sortedPeriod } = useMemo(
     () => derivePeriodMovements(ledger.movements, from, through, {
       query: searchQuery,
       accountId: accountFilter,
@@ -448,8 +448,9 @@ export function PrivateLedger({
       accountNames,
       categoryId: effectiveCategoryFilter,
       validCategoryIds,
+      eur: ledger,
     }),
-    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds],
+    [ledger, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds],
   )
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
@@ -819,7 +820,12 @@ export function PrivateLedger({
           const nextRates: Record<string, number> = {}
           for (const cur of foreignCurrencies) {
             const stored = ledger.fxRatesToEur?.[cur]
-            const rawVal = fxRateDrafts[cur] ?? (stored ? formatFxRate(stored.rate) : '')
+            // An untouched field keeps the stored number as it is, without re-reading the text.
+            if (stored && fxRateDrafts[cur] === undefined) {
+              nextRates[cur] = stored.rate
+              continue
+            }
+            const rawVal = fxRateDrafts[cur] ?? ''
             if (!rawVal.trim()) {
               setFxRateError(`Inserisci il tasso di cambio verso EUR per ${cur}.`)
               return
@@ -1025,7 +1031,8 @@ export function PrivateLedger({
       )}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
         <p className="movements-summary">
-          Uscite nel periodo {formatCents(periodExpenses, accountFilter ? accountCurrencyById(accountFilter) : DEFAULT_CURRENCY)} · {movementPage.hasMore
+          Uscite nel periodo {formatCents(periodExpenses, periodExpensesCurrency)}
+          {unpricedCurrencies.length > 0 && ` (senza le spese in ${unpricedCurrencies.join(', ')}: manca il tasso di cambio verso EUR)`} · {movementPage.hasMore
             ? `Mostrati ${movementPage.shown} di ${movementPage.total} movimenti`
             : `${movementPage.total} movimenti`}
         </p>
@@ -1625,6 +1632,8 @@ export function PrivateLedger({
         through,
         periodCount: period.length,
         periodExpenses,
+        periodExpensesCurrency,
+        unpricedCurrencies,
         sortedPeriod,
         accountName,
         balance,

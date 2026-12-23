@@ -39,7 +39,9 @@ currencyFormatters.set(DEFAULT_CURRENCY, eurFormatter)
 
 const fxRateFormatter = new Intl.NumberFormat('it-IT', {
   minimumFractionDigits: 4,
-  maximumFractionDigits: 4,
+  // The rate field is filled with this text: rounding here would change the rate on the next save.
+  maximumFractionDigits: 10,
+  useGrouping: false,
 })
 
 function getCurrencyFormatter(currency: string): Intl.NumberFormat | null {

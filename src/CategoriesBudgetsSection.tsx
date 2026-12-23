@@ -104,6 +104,12 @@ export function MonthlyBudgetPanel({
         </div>
       </div>
 
+      {breakdown.unpricedCurrencies.length > 0 && (
+        <p className="account-fx-missing" role="status">
+          Tasso di cambio verso EUR mancante per {breakdown.unpricedCurrencies.join(', ')}: le spese in questa valuta non sono comprese in speso, riporto e residuo.
+        </p>
+      )}
+
       {!hasCategories && breakdown.uncategorizedSpentCents === 0 ? (
         <p className="budget-empty-hint">
           Nessuna categoria definita.{' '}

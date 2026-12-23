@@ -490,6 +490,18 @@ export function parseFormattedMoney(raw: string, format: CsvNumberFormat): numbe
   return Number.isSafeInteger(cents) ? cents : NaN
 }
 
+const SYMBOL_CURRENCIES: Record<string, readonly string[]> = {
+  '€': ['EUR'],
+  '$': ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN', 'ARS', 'CLP', 'COP'],
+  '£': ['GBP'],
+  '¥': ['JPY', 'CNY'],
+}
+
+/** The currency symbol written in an amount that cannot belong to an account in `currency`. */
+function foreignCurrencySymbol(raw: string, currency: string): string | undefined {
+  return raw.match(/[€$£¥]/g)?.find(symbol => !SYMBOL_CURRENCIES[symbol].includes(currency))
+}
+
 export function headerLabel(headers: string[], index: number, fallback: string): string {
   if (index >= 0 && index < headers.length && headers[index].trim()) {
     return headers[index].trim()
@@ -621,6 +633,20 @@ export async function prepareHistoryWithOptions(
         )
         continue
       }
+    }
+
+    const symbolColumn = [cols.amount, cols.debit, cols.credit, cols.fee]
+      .find(index => index >= 0 && foreignCurrencySymbol(cells[index], targetCurrency))
+    if (symbolColumn !== undefined) {
+      const symbol = foreignCurrencySymbol(cells[symbolColumn], targetCurrency)
+      addError(
+        lineNumber,
+        headerLabel(header, symbolColumn, 'Importo'),
+        `Importo in "${symbol}" su un conto in ${targetCurrency}.`,
+        'non_eur',
+        cells[symbolColumn],
+      )
+      continue
     }
 
     // Date validation
