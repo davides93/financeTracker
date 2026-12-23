@@ -274,7 +274,7 @@ function App() {
               await commitLedger({ ...vault.ledger, portfolio: report, ...(manualPortfolio && { manualPortfolio }) }, 'Report portafoglio aggiornato.')
             }}
             saveManualPortfolio={async (manualPortfolio, portfolio) => {
-              await commitLedger({ ...vault.ledger, manualPortfolio, portfolio }, 'Portafoglio manuale aggiornato.')
+              await commitLedger({ ...vault.ledger, manualPortfolio, portfolio }, 'Portafoglio aggiornato.')
             }}
           />
           {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {

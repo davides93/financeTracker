@@ -96,3 +96,34 @@ test('a Revolut valuation does not overwrite a manual account called Revolut', (
   assert.notEqual(next.manualAccounts[0].id, 'revolut')
   assert.equal(next.previousReport, undefined)
 })
+
+test('an imported account missing from later reports can be removed', () => {
+  const accounts = [manual('mio-broker', 'Mio broker')]
+  const first = manualPortfolio.mergeImportedReport(imported({ directa: 4000, revolut: 2000 }), undefined, accounts)
+  const later = manualPortfolio.mergeImportedReport(imported({ revolut: 2500 }), first.report, first.manualAccounts)
+  assert.equal(total(later.report), 16500)
+
+  const stored: Report = {
+    ...later.report,
+    directa_history: { valuations: 1, from: '2026-11-01', through: '2026-11-01', movements: [] },
+    audit: { snapshot_cash_difference_eur: 3 },
+  }
+  const withoutDirecta = manualPortfolio.removeImportedAccount('directa', stored, later.manualAccounts)
+  assert.deepEqual(values(withoutDirecta.report!), [':2500', 'Mio broker:10000'])
+  assert.deepEqual(withoutDirecta.manualAccounts, accounts)
+  assert.equal(withoutDirecta.report!.directa_history, undefined)
+  assert.equal(withoutDirecta.report!.audit.snapshot_cash_difference_eur, null)
+  assert.equal(Object.hasOwn(withoutDirecta.report!.results.esempio.rates, 'directa'), false)
+
+  const withoutRevolut = manualPortfolio.removeImportedAccount('revolut', stored, later.manualAccounts)
+  assert.deepEqual(withoutRevolut.report!.directa_history, stored.directa_history)
+  assert.equal(withoutRevolut.report!.audit.snapshot_cash_difference_eur, 3)
+  assert.equal(manualPortfolio.removeImportedAccount('directa', imported({ directa: 5000 }), []).report, undefined)
+})
+
+test('removing an imported account keeps a manual one saved under the same key', () => {
+  const accounts = [manual('directa', 'Directa')]
+  const next = manualPortfolio.removeImportedAccount('directa', imported({ directa: 5000 }), accounts)
+  assert.deepEqual(values(next.report!), ['Directa:10000'])
+  assert.notEqual(next.manualAccounts[0].id, 'directa')
+})

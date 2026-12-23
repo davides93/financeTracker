@@ -252,6 +252,26 @@ export function updateManualAccounts(
   return { manualAccounts, report: syncManualPortfolioToReport(manualAccounts, ownedIds, report) }
 }
 
+// Imports leave out-of-report accounts in place, so a closed one can only go away on request.
+export function removeImportedAccount(
+  key: string,
+  report: Report,
+  manualAccounts: ManualPortfolioAccount[],
+): { manualAccounts: ManualPortfolioAccount[]; report: Report | undefined } {
+  const { directa_history, ...rest } = report
+  const base: Report = {
+    ...rest,
+    config: { accounts: Object.fromEntries(Object.entries(report.config.accounts).filter(([id]) => id !== key)) },
+    ...(key === 'directa'
+      ? { audit: { snapshot_cash_difference_eur: null } }
+      : directa_history && { directa_history }),
+  }
+  // Separate the manual keys against the report that still holds the removed account.
+  const separated = separateManualAccounts(manualAccounts, report)
+  const ownedIds = manualAccounts.filter((manual, i) => separated[i].id === manual.id).map(manual => manual.id)
+  return { manualAccounts: separated, report: syncManualPortfolioToReport(separated, ownedIds, base) }
+}
+
 // An imported report replaces the accounts it contains and leaves every other one in place.
 export function mergeImportedReport(
   imported: Report,

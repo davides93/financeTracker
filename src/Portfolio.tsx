@@ -11,6 +11,7 @@ import {
   mergeImportedReport,
   newManualAccountId,
   ownsReportEntry,
+  removeImportedAccount,
   updateManualAccounts,
   validateManualAccountInput,
   validateManualHoldingInput,
@@ -272,6 +273,15 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
   function confirmDelete() {
     if (!pendingDelete) return
     const target = pendingDelete
+    if (report && target.kind === 'account' && !manualById.has(target.accountId)) {
+      if (!saveManualPortfolio) return
+      void run(async () => {
+        const next = removeImportedAccount(target.accountId, report, manualAccounts)
+        await saveManualPortfolio(next.manualAccounts, next.report)
+        setPendingDelete(null)
+      }, { fallbackError: 'Eliminazione del conto non riuscita.' })
+      return
+    }
     const nextManualAccounts = target.kind === 'account'
       ? manualAccounts.filter(account => account.id !== target.accountId)
       : manualAccounts.map(account =>
@@ -533,6 +543,22 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
                   </button>
                 </div>
               )}
+              {!manual && saveManualPortfolio && (
+                <div className="manual-actions">
+                  <button
+                    type="button"
+                    className="quiet-button danger-button"
+                    disabled={busy}
+                    onClick={() => {
+                      setAccountDraft(null)
+                      setHoldingDraft(null)
+                      setPendingDelete({ kind: 'account', accountId: key, label: accountTitle })
+                    }}
+                  >
+                    Elimina
+                  </button>
+                </div>
+              )}
             </div>
 
             <p>{key === 'revolut' ? 'Stima' : 'Valorizzazione'} al {formatIsoDateIt(account.as_of)} · {pacText}</p>
@@ -547,7 +573,9 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
             {deleteTargetHere && (
               <div role="alert" className="delete-confirm-box">
                 <p>
-                  {deleteTargetHere.kind === 'account'
+                  {deleteTargetHere.kind === 'account' && !manual
+                    ? `Confermi l’eliminazione del conto «${deleteTargetHere.label}» dal portafoglio? Tornerà se importi un rapporto che lo contiene.`
+                    : deleteTargetHere.kind === 'account'
                     ? `Confermi l’eliminazione del conto «${deleteTargetHere.label}» e di tutti i suoi titoli?`
                     : `Confermi l’eliminazione del titolo «${deleteTargetHere.label}»?`}
                 </p>
