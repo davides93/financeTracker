@@ -19,6 +19,12 @@ export function pushHistory(history: LedgerHistory, previousLedger: Ledger, labe
   return { past, future: [] }
 }
 
+/** Applies a change that is not an undoable step (such as preferences) to every saved snapshot, so undo and redo keep it. */
+export function updateHistorySnapshots(history: LedgerHistory, updater: (ledger: Ledger) => Ledger): LedgerHistory {
+  const apply = (snapshot: HistorySnapshot) => ({ ...snapshot, ledger: updater(snapshot.ledger) })
+  return { past: history.past.map(apply), future: history.future.map(apply) }
+}
+
 export function popUndo(history: LedgerHistory, currentLedger: Ledger): { target: HistorySnapshot; history: LedgerHistory } | null {
   if (history.past.length === 0) return null
   const target = history.past[history.past.length - 1]

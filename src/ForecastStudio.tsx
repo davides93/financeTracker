@@ -78,7 +78,7 @@ export function ForecastStudio({
   save,
 }: {
   ledger: Ledger
-  save: (updater: (current: Ledger) => Ledger) => Promise<void>
+  save: (updater: (current: Ledger) => Ledger, label?: string) => Promise<void>
 }) {
   const [todayIso] = useState(() => new Date().toISOString().slice(0, 10))
   const netWorth = useMemo(() => computeNetWorth(ledger), [ledger])
@@ -365,7 +365,7 @@ export function ForecastStudio({
           ? existing.map(item => (item.id === editingGoalId ? nextGoal : item))
           : [...existing, nextGoal]
         return { ...latest, goals: updatedGoals }
-      })
+      }, editingGoalId ? 'Obiettivo aggiornato.' : 'Obiettivo aggiunto.')
       setGoalFormOpen(false)
       setEditingGoalId(null)
     } catch (err) {
@@ -383,7 +383,7 @@ export function ForecastStudio({
       await save(latest => ({
         ...latest,
         goals: (latest.goals ?? []).filter(item => item.id !== goalId),
-      }))
+      }), 'Obiettivo eliminato.')
       if (editingGoalId === goalId) {
         setGoalFormOpen(false)
         setEditingGoalId(null)

@@ -9,7 +9,7 @@ import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
 import type { Ledger, unlockVault } from './ledgerVault'
-import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
+import { emptyHistory, popRedo, popUndo, pushHistory, updateHistorySnapshots } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
 import { formatDocumentTitle } from './documentTitle'
 import { Icon } from './Icon'
@@ -45,7 +45,8 @@ function App() {
   const workspaceRef = useRef<HTMLElement>(null)
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
 
-  const saveLedgerUpdate = useCallback((updater: (current: Ledger) => Ledger) => {
+  // With a label the change is an undoable step; without one it is a preference that undo and redo must keep.
+  const saveLedgerUpdate = useCallback((updater: (current: Ledger) => Ledger, label?: string) => {
     const task = saveQueueRef.current.then(async () => {
       const currentVault = vaultRef.current
       if (!currentVault) return
@@ -53,7 +54,12 @@ function App() {
       await currentVault.save(nextLedger, currentVault.ledger)
       if (vaultRef.current?.save !== currentVault.save) return
       const nextVault = { ...currentVault, ledger: nextLedger }
+      const nextHistory = label
+        ? pushHistory(historyRef.current, currentVault.ledger, label)
+        : updateHistorySnapshots(historyRef.current, updater)
       vaultRef.current = nextVault
+      historyRef.current = nextHistory
+      setHistory(nextHistory)
       setVault(current => (current?.save === currentVault.save ? nextVault : current))
     })
     saveQueueRef.current = task.catch(() => {})
