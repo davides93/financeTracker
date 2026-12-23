@@ -8,8 +8,10 @@ import type { Report } from './portfolioReport'
 import {
   computeHoldingMetrics,
   parseDecimalInput,
-  slugifyAccountId,
-  syncManualPortfolioToReport,
+  mergeImportedReport,
+  newManualAccountId,
+  ownsReportEntry,
+  updateManualAccounts,
   validateManualAccountInput,
   validateManualHoldingInput,
 } from './manualPortfolio'
@@ -132,7 +134,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
   showForecast: boolean
   report?: Report
   manualAccounts?: ManualPortfolioAccount[]
-  save: (report: Report) => Promise<void>
+  save: (report: Report, manualAccounts?: ManualPortfolioAccount[]) => Promise<void>
   saveManualPortfolio?: (manualAccounts: ManualPortfolioAccount[], report: Report | undefined) => Promise<void>
   onNavigate?: (page: string) => void
 }) {
@@ -157,20 +159,24 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
   const accountErrors = useFieldErrors()
   const holdingErrors = useFieldErrors()
 
+  function saveImported(imported: Report) {
+    const merged = mergeImportedReport(imported, report, manualAccounts)
+    return save(merged.report, merged.manualAccounts.length ? merged.manualAccounts : undefined)
+  }
+
   function importReport(read: () => Promise<string>, previewOnly = false) {
     return run(async () => {
       const next = parsePortfolioReport(await read())
       if (previewOnly) setPreview(next)
-      else { await save(next); setPreview(undefined) }
+      else { await saveImported(next); setPreview(undefined) }
     })
   }
 
   function persistManual(nextManualAccounts: ManualPortfolioAccount[], onSuccess: () => void) {
     if (!saveManualPortfolio) return
     void run(async () => {
-      const previousIds = manualAccounts.map(account => account.id)
-      const nextReport = syncManualPortfolioToReport(nextManualAccounts, previousIds, report)
-      await saveManualPortfolio(nextManualAccounts, nextReport)
+      const next = updateManualAccounts(manualAccounts, nextManualAccounts, report)
+      await saveManualPortfolio(next.manualAccounts, next.report)
       onSuccess()
     }, { fallbackError: 'Salvataggio del portafoglio manuale non riuscito.' })
   }
@@ -194,15 +200,11 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
       return
     }
     accountErrors.clearErrors()
-    const existingKeys = new Set<string>([
-      ...Object.keys(report?.config.accounts ?? {}),
-      ...manualAccounts.map(account => account.id),
-    ])
     const nextManualAccounts = accountDraft.mode === 'create'
       ? [
           ...manualAccounts,
           {
-            id: slugifyAccountId(input.name, existingKeys),
+            id: newManualAccountId(),
             name: input.name,
             as_of: input.as_of,
             cash_eur: roundCents(input.cash_eur),
@@ -286,7 +288,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
     })
   }
 
-  const manualById = new Map(manualAccounts.map(account => [account.id, account]))
+  const manualById = new Map(manualAccounts.filter(account => ownsReportEntry(report, account)).map(account => [account.id, account]))
   const accounts = Object.entries(report?.config.accounts ?? {})
   const scenarioKey = report && Object.hasOwn(report.results, selected) ? selected : Object.keys(report?.results ?? {})[0]
   const scenario = report?.results[scenarioKey]
@@ -875,7 +877,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
 
     {!showForecast && <article className="panel investment-panel">
       <h2>Importa rapporto investimenti</h2>
-      <p>Carica il file JSON esportato dal programma desktop Directa e Revolut. Il nuovo file sostituisce il rapporto precedente.</p>
+      <p>Carica il file JSON esportato dal programma desktop Directa e Revolut. Il nuovo file aggiorna i conti che contiene; i conti manuali e gli altri conti restano.</p>
       <form noValidate onSubmit={event => {
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('report')
@@ -898,7 +900,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
             reportErrors.setFieldError('report', err instanceof Error ? err.message : 'Rapporto JSON non valido.')
             return
           }
-          await save(next)
+          await saveImported(next)
           setPreview(undefined)
           reportErrors.clearAll()
         })

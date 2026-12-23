@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   computeHoldingMetrics,
   computeManualAccountSummary,
-  slugifyAccountId,
+  newManualAccountId,
   syncManualPortfolioToReport,
   validateManualAccountInput,
   validateManualHoldingInput,
@@ -126,7 +126,7 @@ test('validation rejects negative quantities, negative prices, non-finite number
 })
 
 test('manual portfolio CRUD syncs totals, P&L, and five-year scenarios while preserving imported accounts', () => {
-  const id = slugifyAccountId('Conto Directa ETF!', ['directa'])
+  const id = newManualAccountId()
   assert.match(id, /^[a-z][a-z0-9_-]{0,39}$/)
 
   const account: ManualPortfolioAccount = {

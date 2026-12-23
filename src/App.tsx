@@ -270,8 +270,8 @@ function App() {
             report={vault.ledger.portfolio}
             manualAccounts={vault.ledger.manualPortfolio ?? []}
             onNavigate={setActiveNav}
-            save={async report => {
-              await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
+            save={async (report, manualPortfolio) => {
+              await commitLedger({ ...vault.ledger, portfolio: report, ...(manualPortfolio && { manualPortfolio }) }, 'Report portafoglio aggiornato.')
             }}
             saveManualPortfolio={async (manualPortfolio, portfolio) => {
               await commitLedger({ ...vault.ledger, manualPortfolio, portfolio }, 'Portafoglio manuale aggiornato.')
@@ -280,8 +280,8 @@ function App() {
           {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
             await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
           }} />}
-          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-            await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
+          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} manualAccounts={vault.ledger.manualPortfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation, manualPortfolio) => {
+            await commitLedger({ ...vault.ledger, portfolio, revolutValuation, ...(manualPortfolio && { manualPortfolio }) }, 'Valorizzazione Revolut salvata.')
           }} />}
         </>
         : <PrivateLedger

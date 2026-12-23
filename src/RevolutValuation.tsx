@@ -2,7 +2,9 @@ import { useState } from 'react'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatEur } from './formatters'
-import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
+import { parseQuotes, valueRevolut } from './revolutPricing'
+import { applyRevolutValuation } from './manualPortfolio'
+import type { ManualPortfolioAccount } from './manualPortfolio'
 import type { Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
@@ -10,9 +12,9 @@ import { useFieldErrors } from './useFieldErrors'
 export type SavedValuation = { value: Valuation; previousReport?: Report; snapshot: RevolutSnapshot; confirmedAt: string }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
 const returnPercent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' })
-export function RevolutValuation({ snapshot, report, saved, save }: {
-  snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
-  save: (report: Report, saved: SavedValuation) => Promise<void>
+export function RevolutValuation({ snapshot, report, manualAccounts, saved, save }: {
+  snapshot?: RevolutSnapshot; report?: Report; manualAccounts?: ManualPortfolioAccount[]; saved?: SavedValuation
+  save: (report: Report, saved: SavedValuation, manualAccounts?: ManualPortfolioAccount[]) => Promise<void>
 }) {
   const [preview, setPreview] = useState<{ value: Valuation; snapshot: RevolutSnapshot; report?: Report }>()
   const [checked, setChecked] = useState(false)
@@ -88,8 +90,8 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
       <button className="connect" disabled={busy || !checked || !!stale || !!preview.value.blockers.length} onClick={() => {
         void run(async () => {
           // Compute only after explicit confirmation; persist report and evidence atomically.
-          const next = applyValuation(preview.report, preview.value)
-          await save(next, { value: preview.value, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
+          const next = applyRevolutValuation(preview.report, manualAccounts ?? [], preview.value)
+          await save(next.report, { value: preview.value, previousReport: next.previousReport, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() }, manualAccounts && next.manualAccounts)
           setPreview(undefined); setChecked(false)
         })
       }}>Conferma valorizzazione e ricalcola scenari</button>
