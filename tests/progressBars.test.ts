@@ -7,8 +7,8 @@ import {
   formatAllocationAriaLabel,
   formatAllocationPct,
   formatBudgetValueText,
-} from '../src/progressBars.ts'
-import type { AllocationSegment } from '../src/progressBars.ts'
+} from '../src/progressBarFormat.ts'
+import type { AllocationSegment } from '../src/progressBarFormat.ts'
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace('#', '')

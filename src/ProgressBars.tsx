@@ -2,8 +2,8 @@ import {
   clampProgressPct,
   formatAllocationAriaLabel,
   formatBudgetValueText,
-} from './progressBars.ts'
-import type { AllocationSegment } from './progressBars.ts'
+} from './progressBarFormat.ts'
+import type { AllocationSegment } from './progressBarFormat.ts'
 import './ProgressBars.css'
 
 export type AllocationBarProps = {
