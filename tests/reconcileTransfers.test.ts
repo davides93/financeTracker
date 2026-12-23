@@ -111,7 +111,7 @@ test('an earlier statement does not count the same missing expense twice', () =>
   const later = derivations.reconcileAccountBalance(start, { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-20' })
   const earlier = derivations.reconcileAccountBalance(later.ledger, { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-10' })
   assert.equal(earlier.diffCents, -5_000)
-  assert.equal(earlier.keptVerifiedAt, '2026-12-20')
+  assert.equal(earlier.later?.date, '2026-12-20')
   assert.equal(operations.accountBalance(earlier.ledger, 'a'), 95_000)
   assert.deepEqual(earlier.ledger.movements.map(m => [m.date, m.cents]), [['2026-12-10', -5_000]])
   assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-20')
@@ -135,7 +135,7 @@ test('a later check that no longer matches does not hold back an earlier one', (
   const later = derivations.reconcileAccountBalance(ledgerWith(), { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-20' })
   const removed = operations.deleteMovement(later.ledger, later.adjustmentMovement!.id)
   const earlier = derivations.reconcileAccountBalance(removed, { accountId: 'a', statementBalanceCents: 99_000, statementDate: '2026-12-10' })
-  assert.equal(earlier.keptVerifiedAt, null)
+  assert.equal(earlier.later, null)
   assert.equal(operations.accountBalance(earlier.ledger, 'a'), 99_000)
   assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-10')
 })
@@ -148,9 +148,25 @@ test('an expense added after a later check does not make an earlier check count 
     assert.equal(derivations.accountBalanceAt(earlier.ledger, 'a', '2026-12-10'), 95_000)
     assert.equal(operations.accountBalance(earlier.ledger, 'a'), 94_000)
     assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-20')
+    assert.deepEqual(earlier.later, { date: '2026-12-20', balanceCents: 95_000, effect: 'stale' })
     const confirmed = derivations.reconcileAccountBalance(added, { accountId: 'a', statementBalanceCents: 100_000, statementDate: '2026-12-10' })
     assert.equal(confirmed.diffCents, 0)
     assert.equal(confirmed.ledger.accounts[0].lastReconciledAt, '2026-12-20')
+  }
+})
+
+test('undoing a mistake made after a later check gives back the later verified balance', () => {
+  for (const [opening, paid] of [[95_000, 100_000], [100_000, 100_000]]) {
+    const start = ledgerWith(row('rent', 'a', '2026-12-05', -10_000, 'expense', 'Affitto finto'))
+    const later = derivations.reconcileAccountBalance(start, { accountId: 'a', statementBalanceCents: opening - 10_000, statementDate: '2026-12-20' }).ledger
+    const extra = operations.addMovement(later, { account: 'a', date: '2026-12-05', label: 'Riga doppia', amount: 10_000, kind: 'expense' })
+    for (const wrong of [extra, operations.deleteMovement(later, 'rent')]) {
+      const earlier = derivations.reconcileAccountBalance(wrong, { accountId: 'a', statementBalanceCents: paid - 10_000, statementDate: '2026-12-10' })
+      assert.equal(earlier.later?.effect, 'restored')
+      assert.equal(derivations.accountBalanceAt(earlier.ledger, 'a', '2026-12-10'), paid - 10_000)
+      assert.equal(derivations.accountBalanceAt(earlier.ledger, 'a', '2026-12-20'), opening - 10_000)
+      assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-20')
+    }
   }
 })
 

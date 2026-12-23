@@ -90,15 +90,24 @@ export function accountBalanceAt(ledger: Ledger, accountId: string, date: string
   )
 }
 
-// A later statement that an earlier check must not change: its balance still matches, or its adjustment is
-// still there and may already include the difference found now, even if movements were added afterwards.
-export function laterVerifiedDate(ledger: Ledger, accountId: string, statementDate: string): string | null {
+export type LaterCheck = { date: string; balanceCents: number; effect: 'kept' | 'restored' | 'stale' }
+
+// What an earlier check, off by diffCents, means for a later statement:
+// - kept: the later balance still matches, so it must not move;
+// - restored: rows changed after the later check, and this difference alone brings its balance back;
+// - stale: rows changed, but its adjustment is still there and may already include this difference. The balance
+//   does not move, and the user has to check that statement again.
+export function laterCheck(ledger: Ledger, accountId: string, statementDate: string, diffCents: number): LaterCheck | null {
   const account = ledger.accounts.find(a => a.id === accountId)
   if (!account?.lastReconciledAt || account.lastReconciledAt <= statementDate) return null
-  const verifiedAt = account.lastReconciledAt
-  return accountBalanceAt(ledger, accountId, verifiedAt) === account.lastReconciledBalanceCents
-    || laterAdjustments(ledger, accountId, statementDate, verifiedAt).length > 0
-    ? verifiedAt
+  const date = account.lastReconciledAt
+  const balanceCents = account.lastReconciledBalanceCents
+  if (balanceCents === undefined) return null
+  const current = accountBalanceAt(ledger, accountId, date)
+  if (current === balanceCents) return { date, balanceCents, effect: 'kept' }
+  if (current + diffCents === balanceCents) return { date, balanceCents, effect: 'restored' }
+  return laterAdjustments(ledger, accountId, statementDate, date).length > 0
+    ? { date, balanceCents, effect: 'stale' }
     : null
 }
 
@@ -116,7 +125,7 @@ export function reconcileAccountBalance(
     statementDate: string
     adjustmentId?: string
   },
-): { ledger: Ledger; diffCents: number; adjustmentMovement: Movement | null; keptVerifiedAt: string | null } {
+): { ledger: Ledger; diffCents: number; adjustmentMovement: Movement | null; later: LaterCheck | null } {
   const account = ledger.accounts.find(a => a.id === params.accountId)
   if (!account) {
     throw new Error('Conto non trovato per la riconciliazione.')
@@ -133,20 +142,20 @@ export function reconcileAccountBalance(
       cents: diffCents,
       kind: 'adjustment',
     }
-  const keptVerifiedAt = laterVerifiedDate(ledger, account.id, params.statementDate)
+  const later = laterCheck(ledger, account.id, params.statementDate, diffCents)
   let movements = ledger.movements
-  if (adjustmentMovement && keptVerifiedAt) {
+  if (adjustmentMovement && later && later.effect !== 'restored') {
     // The difference was already inside the later balance: move it here instead of counting it twice.
-    const [later] = laterAdjustments(ledger, account.id, params.statementDate, keptVerifiedAt)
-    movements = later
+    const [included] = laterAdjustments(ledger, account.id, params.statementDate, later.date)
+    movements = included
       ? movements.flatMap(m => {
-        if (m.id !== later.id) return [m]
+        if (m.id !== included.id) return [m]
         return m.cents === diffCents ? [] : [{ ...m, cents: m.cents - diffCents }]
       })
       : [...movements, {
         ...adjustmentMovement,
         id: crypto.randomUUID(),
-        date: keptVerifiedAt,
+        date: later.date,
         cents: -diffCents,
       }]
   }
@@ -154,7 +163,7 @@ export function reconcileAccountBalance(
   const nextLedger: Ledger = {
     ...ledger,
     accounts: ledger.accounts.map(a =>
-      a.id === account.id && !keptVerifiedAt
+      a.id === account.id && !later
         ? {
           ...a,
           lastReconciledAt: params.statementDate,
@@ -164,7 +173,7 @@ export function reconcileAccountBalance(
     ),
     movements: adjustmentMovement ? [...movements, adjustmentMovement] : movements,
   }
-  return { ledger: nextLedger, diffCents, adjustmentMovement, keptVerifiedAt }
+  return { ledger: nextLedger, diffCents, adjustmentMovement, later }
 }
 
 export function buildPrivateLedgerCopilotContext({

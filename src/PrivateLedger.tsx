@@ -43,7 +43,7 @@ import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, We
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
-import { accountBalanceAt, buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements, laterVerifiedDate, reconcileAccountBalance } from './privateLedgerDerivations'
+import { accountBalanceAt, buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements, laterCheck, reconcileAccountBalance, type LaterCheck } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
@@ -75,6 +75,13 @@ const formatTimestamp = (iso: string) => {
 }
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 const PROVIDERS = ['ING', 'Revolut', 'American Express', 'Altro']
+
+function laterCheckNote({ date, balanceCents, effect }: LaterCheck): string {
+  const day = formatIsoDateIt(date)
+  if (effect === 'kept') return `Il saldo al ${day} non cambia.`
+  if (effect === 'restored') return `Il saldo al ${day} torna a ${money(balanceCents)}, come verificato.`
+  return `Il saldo al ${day} non coincide più con i ${money(balanceCents)} verificati: ricontrolla quell’estratto.`
+}
 
 function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
   if (accounts.length === 0) return ''
@@ -682,7 +689,7 @@ export function PrivateLedger({
             : currentBalance
           const liveDiff = parsedStatement && parsedStatement.ok ? parsedStatement.value - statementBalance : null
           const laterVerified = isReconciling && reconcileDateInput && liveDiff
-            ? laterVerifiedDate(ledger, a.id, reconcileDateInput)
+            ? laterCheck(ledger, a.id, reconcileDateInput, liveDiff)
             : null
           const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
           return <article className="panel investment-panel account-card" key={a.id}>
@@ -785,14 +792,14 @@ export function PrivateLedger({
                       }
                       setReconcileError('')
                       void run(async () => {
-                        const { ledger: next, diffCents, keptVerifiedAt } = reconcileAccountBalance(vault.ledger, {
+                        const { ledger: next, diffCents, later } = reconcileAccountBalance(vault.ledger, {
                           accountId: a.id,
                           statementBalanceCents: parsed.value,
                           statementDate: reconcileDateInput,
                         })
                         const label = diffCents === 0
                           ? `Saldo di ${a.name} verificato al ${formatIsoDateIt(reconcileDateInput)}.`
-                          : `Saldo di ${a.name} riconciliato con rettifica di ${signedMoney(diffCents)}.${keptVerifiedAt ? ` Il saldo al ${formatIsoDateIt(keptVerifiedAt)} non cambia.` : ''}`
+                          : `Saldo di ${a.name} riconciliato con rettifica di ${signedMoney(diffCents)}.${later ? ` ${laterCheckNote(later)}` : ''}`
                         await onCommit(next, label)
                         setReconcilingAccountId(null)
                       })
@@ -838,7 +845,7 @@ export function PrivateLedger({
                         </span>
                       )}
                       {laterVerified && (
-                        <small> Il saldo al {formatIsoDateIt(laterVerified)} non cambia.</small>
+                        <small> {laterCheckNote(laterVerified)}</small>
                       )}
                     </div>
                     <div className="reconcile-actions">
