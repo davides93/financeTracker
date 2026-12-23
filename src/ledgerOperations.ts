@@ -1,4 +1,4 @@
-import type { Account, Ledger, Movement, SharedExpense, Space } from './ledgerVault'
+import type { Account, Ledger, Movement, SavingsGoal, SharedExpense, Space } from './ledgerVault'
 
 export const MAX_HISTORY = 30
 
@@ -538,5 +538,16 @@ export function deleteSharedExpense(ledger: Ledger, spaceId: string, expenseId: 
     spaces: ledger.spaces.map(s =>
       s.id === spaceId ? { ...s, expenses: s.expenses.filter(e => e.id !== expenseId) } : s,
     ),
+  }
+}
+
+// An undo can remove the goal while its form is open: saving then puts it back instead of losing the edit.
+export function saveGoal(ledger: Ledger, goal: SavingsGoal): Ledger {
+  const goals = ledger.goals ?? []
+  return {
+    ...ledger,
+    goals: goals.some(item => item.id === goal.id)
+      ? goals.map(item => (item.id === goal.id ? goal : item))
+      : [...goals, goal],
   }
 }

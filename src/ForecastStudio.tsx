@@ -3,6 +3,7 @@ import { LocalCopilot } from './LocalCopilot'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
 import { formatCents, formatEur, formatIsoDateIt, isValidIsoDate, parseEurCents } from './formatters'
+import { saveGoal } from './ledgerOperations'
 import { computeNetWorth } from './netWorth'
 import {
   DEFAULT_FORECAST_SETTINGS,
@@ -359,13 +360,7 @@ export function ForecastStudio({
         targetDate: goalDateInput,
         ...(parsedMonthlyCents !== undefined ? { monthlyTargetCents: parsedMonthlyCents } : {}),
       }
-      await save(latest => {
-        const existing = latest.goals ?? []
-        const updatedGoals = editingGoalId
-          ? existing.map(item => (item.id === editingGoalId ? nextGoal : item))
-          : [...existing, nextGoal]
-        return { ...latest, goals: updatedGoals }
-      }, editingGoalId ? 'Obiettivo aggiornato.' : 'Obiettivo aggiunto.')
+      await save(latest => saveGoal(latest, nextGoal), editingGoalId ? 'Obiettivo aggiornato.' : 'Obiettivo aggiunto.')
       setGoalFormOpen(false)
       setEditingGoalId(null)
     } catch (err) {

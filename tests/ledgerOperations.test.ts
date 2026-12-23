@@ -25,6 +25,7 @@ import {
   popRedo,
   popUndo,
   pushHistory,
+  saveGoal,
   sharedSpaceNet,
   tagImportBatch,
   unlinkTransfer,
@@ -311,4 +312,20 @@ test('backward compatibility with legacy vaults lacking optional metadata fields
   assert.equal(parseCents('12,34'), 1234)
   assert.equal(formatCentsInput(1234), '12.34')
   assert.equal(formatCentsInput(1200), '12')
+})
+
+test('saving a goal that an undo removed puts it back, with its undo step', () => {
+  const goal = { id: 'g-1', title: 'Fondo', targetCents: 1_000_00, targetDate: '2028-01-01' }
+  const empty: Ledger = { accounts: [], movements: [], spaces: [] }
+  const added = saveGoal(empty, goal)
+  assert.deepEqual(added.goals, [goal])
+
+  // The form stays open on g-1 while the undo removes it.
+  const undone = popUndo(pushHistory(emptyHistory(), empty, 'Obiettivo aggiunto.'), added)!.target.ledger
+  assert.equal(undone.goals, undefined)
+  const edited = { ...goal, title: 'Fondo nuovo' }
+  assert.deepEqual(saveGoal(undone, edited).goals, [edited])
+
+  const other = { ...goal, id: 'g-2' }
+  assert.deepEqual(saveGoal({ ...empty, goals: [goal, other] }, edited).goals, [edited, other])
 })

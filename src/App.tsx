@@ -61,6 +61,11 @@ function App() {
       historyRef.current = nextHistory
       setHistory(nextHistory)
       setVault(current => (current?.save === currentVault.save ? nextVault : current))
+      // "Annulla" next to the notice undoes the last step, so the notice must name that step.
+      if (label) {
+        setStatusNotice(label)
+        setStatusError('')
+      }
     })
     saveQueueRef.current = task.catch(() => {})
     return task
