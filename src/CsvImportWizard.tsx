@@ -12,6 +12,7 @@ import {
   indicesToColumnMapping,
   parseCsvRows,
   prepareHistoryWithOptions,
+  previewKindOptions,
 } from './historyImport'
 import type { CsvColumnIndices, CsvImportResult, CsvRowError, RawCsvRow } from './historyImport'
 import type {
@@ -28,6 +29,13 @@ import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pa
 
 const MAX_CSV_BYTES = 5_000_000
 const PAGE_SIZE = 20
+
+const PREVIEW_KIND_LABELS: Record<Movement['kind'], string> = {
+  transfer: 'Trasferimento',
+  expense: 'Spesa',
+  income: 'Entrata',
+  adjustment: 'Rettifica',
+}
 
 const DELIMITER_LABELS: Record<CsvDelimiter, string> = {
   ',': 'Virgola (,)',
@@ -793,6 +801,12 @@ export function CsvImportWizard({
             </p>
           )}
 
+          {preview.suggestedTransferIds.length > 0 && (
+            <p className="csv-info-banner">
+              Alcune righe potrebbero essere giroconti: restano spese o entrate finché non scegli «Trasferimento» nella riga.
+            </p>
+          )}
+
           <p className="csv-helper">
             Conto di destinazione: <strong>{selectedAccountName}</strong>
             {preview.dateRange && (
@@ -899,10 +913,13 @@ export function CsvImportWizard({
                                 setKindOverrides(prev => ({ ...prev, [m.id]: nextKind }))
                               }}
                             >
-                              <option value="transfer">Trasferimento</option>
-                              <option value="expense">Spesa</option>
-                              <option value="income">Entrata</option>
+                              {previewKindOptions(m.cents).map(kind => (
+                                <option key={kind} value={kind}>{PREVIEW_KIND_LABELS[kind]}</option>
+                              ))}
                             </select>
+                            {m.kind !== 'transfer' && preview.suggestedTransferIds.includes(m.id) && (
+                              <small className="csv-transfer-hint">Possibile giroconto</small>
+                            )}
                           </td>
                           {previewCategories.length > 0 && (
                             <td>

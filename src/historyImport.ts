@@ -11,6 +11,7 @@ import type {
   SavedImportProfile,
 } from './ledgerVault'
 import { matchPayeeRule } from './categoriesBudgets.ts'
+import { isOppositeLeg } from './ledgerOperations.ts'
 
 export type RawCsvRow = {
   lineNumber: number
@@ -60,6 +61,7 @@ export type CsvImportResult = {
   skipped: number
   duplicates: number
   transferCount: number
+  suggestedTransferIds: string[]
   rows: number
   netCents: number
   dateRange: { from: string; to: string } | null
@@ -67,13 +69,25 @@ export type CsvImportResult = {
 
 const TRANSFER_KEYWORD_PATTERN = /\b(?:transfers?|trasferiment[oi]|girocont[oi]|top[\s_-]?up|ricaric[ae]|bonifico\s+interno)\b/i
 
+// Words used only for moving one's own money.
+const OWN_TRANSFER_PATTERN = /\b(?:girocont[oi]|girofond[oi])\b/i
+
+// Looks like a transfer: enough to propose it, not to decide it (rent or a phone top-up use the same words).
 export function isTransferCsvRow(typeVal: string, label: string): boolean {
   return TRANSFER_KEYWORD_PATTERN.test(typeVal) || TRANSFER_KEYWORD_PATTERN.test(label)
 }
 
-export function classifyCsvMovementKind(cents: number, typeVal: string, label: string): Movement['kind'] {
-  if (isTransferCsvRow(typeVal, label)) return 'transfer'
+export function classifyCsvMovementKind(cents: number, typeVal: string, label: string, hasCounterpart = false): Movement['kind'] {
+  if (OWN_TRANSFER_PATTERN.test(typeVal) || OWN_TRANSFER_PATTERN.test(label)) return 'transfer'
+  if (hasCounterpart && isTransferCsvRow(typeVal, label)) return 'transfer'
   return cents < 0 ? 'expense' : 'income'
+}
+
+// The sign is the bank's: a type that contradicts it is not offered.
+export function previewKindOptions(cents: number): Movement['kind'][] {
+  if (cents > 0) return ['transfer', 'income']
+  if (cents < 0) return ['transfer', 'expense']
+  return ['transfer', 'expense', 'income']
 }
 
 export const DATE_SAMPLE_LIMIT = 30
@@ -565,6 +579,14 @@ export async function prepareHistoryWithOptions(
   const newCategories: Category[] = []
   const occurrences = new Map<string, number>()
   const movements: Movement[] = []
+  const suggestedTransferIds: string[] = []
+  // Other accounts' transfers still waiting for their other side; each one can prove a single row.
+  const counterparts = existing.filter(m => m.kind === 'transfer' && !m.transferGroup && m.account !== account)
+  for (const mine of existing) {
+    if (mine.kind !== 'transfer' || mine.transferGroup || mine.account !== account) continue
+    const used = counterparts.findIndex(m => isOppositeLeg(m, account, mine.cents, mine.date))
+    if (used >= 0) counterparts.splice(used, 1)
+  }
   const errors: CsvRowError[] = []
   let skipped = 0
   let duplicates = 0
@@ -766,7 +788,13 @@ export async function prepareHistoryWithOptions(
       }
       categoryId = match.id
     }
-    const kind = classifyCsvMovementKind(cents, typeVal, label)
+    const looksLikeTransfer = isTransferCsvRow(typeVal, label)
+    const counterpart = looksLikeTransfer
+      ? counterparts.findIndex(m => isOppositeLeg(m, account, cents, date))
+      : -1
+    const kind = classifyCsvMovementKind(cents, typeVal, label, counterpart >= 0)
+    if (counterpart >= 0) counterparts.splice(counterpart, 1)
+    if (looksLikeTransfer && kind !== 'transfer') suggestedTransferIds.push(id)
     const movement: Movement = {
       id,
       account,
@@ -795,6 +823,7 @@ export async function prepareHistoryWithOptions(
     skipped,
     duplicates,
     transferCount,
+    suggestedTransferIds,
     rows: dataRows.length,
     netCents,
     dateRange,

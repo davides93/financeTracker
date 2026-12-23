@@ -41,7 +41,7 @@ import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, We
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
-import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements, reconcileAccountBalance } from './privateLedgerDerivations'
+import { accountBalanceAt, buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements, reconcileAccountBalance } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
@@ -310,6 +310,7 @@ export function PrivateLedger({
   const [reconcilingAccountId, setReconcilingAccountId] = useState<string | null>(null)
   const [reconcileBalanceInput, setReconcileBalanceInput] = useState('')
   const [reconcileDateInput, setReconcileDateInput] = useState('')
+  const [reconcileBalanceTyped, setReconcileBalanceTyped] = useState(false)
   const [reconcileError, setReconcileError] = useState('')
   const today = todayIsoDate()
   const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
@@ -666,7 +667,10 @@ export function PrivateLedger({
           const isDeleting = deletingAccountId === a.id
           const isReconciling = page === 'Conti' && reconcilingAccountId === a.id
           const parsedStatement = isReconciling ? parseStatementBalanceCents(reconcileBalanceInput) : null
-          const liveDiff = parsedStatement && parsedStatement.ok ? parsedStatement.value - currentBalance : null
+          const statementBalance = isReconciling && reconcileDateInput
+            ? accountBalanceAt(ledger, a.id, reconcileDateInput)
+            : currentBalance
+          const liveDiff = parsedStatement && parsedStatement.ok ? parsedStatement.value - statementBalance : null
           const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
           return <article className="panel investment-panel account-card" key={a.id}>
             {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
@@ -704,7 +708,8 @@ export function PrivateLedger({
                           setReconcileError('')
                         } else {
                           setReconcilingAccountId(a.id)
-                          setReconcileBalanceInput(formatEditableEuros(currentBalance))
+                          setReconcileBalanceInput(formatEditableEuros(accountBalanceAt(ledger, a.id, todayIsoDate())))
+                          setReconcileBalanceTyped(false)
                           setReconcileDateInput(todayIsoDate())
                           setReconcileError('')
                         }
@@ -790,6 +795,7 @@ export function PrivateLedger({
                         disabled={busy}
                         onChange={e => {
                           setReconcileBalanceInput(e.target.value)
+                          setReconcileBalanceTyped(true)
                           if (reconcileError) setReconcileError('')
                         }}
                       />
@@ -802,7 +808,12 @@ export function PrivateLedger({
                         value={reconcileDateInput}
                         disabled={busy}
                         onChange={e => {
-                          setReconcileDateInput(e.target.value)
+                          const date = e.target.value
+                          setReconcileDateInput(date)
+                          // Until a balance is typed, the proposed one follows the statement date.
+                          if (date && !reconcileBalanceTyped) {
+                            setReconcileBalanceInput(formatEditableEuros(accountBalanceAt(ledger, a.id, date)))
+                          }
                           if (reconcileError) setReconcileError('')
                         }}
                       />
@@ -1327,7 +1338,7 @@ export function PrivateLedger({
                         {m.kind === 'adjustment' && <option value="adjustment">Rettifica</option>}
                       </select>
                     </label>
-                    {editMovementKind === 'transfer' && <label>Destinazione
+                    {editMovementKind === 'transfer' && <label>{m.cents > 0 ? 'Conto di provenienza' : 'Destinazione'}
                       <select name="target" defaultValue="">
                         <option value="">Scegli conto</option>
                         {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}

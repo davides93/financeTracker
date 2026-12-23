@@ -81,6 +81,15 @@ export function derivePeriodMovements(
   return { period, periodExpenses, sortedPeriod }
 }
 
+export function accountBalanceAt(ledger: Ledger, accountId: string, date: string): number {
+  const account = ledger.accounts.find(a => a.id === accountId)
+  if (!account) return 0
+  return ledger.movements.reduce(
+    (sum, m) => (m.account === accountId && m.date <= date ? sum + m.cents : sum),
+    account.opening,
+  )
+}
+
 export function reconcileAccountBalance(
   ledger: Ledger,
   params: {
@@ -94,9 +103,8 @@ export function reconcileAccountBalance(
   if (!account) {
     throw new Error('Conto non trovato per la riconciliazione.')
   }
-  const totals = buildAccountMovementTotals(ledger.movements)
-  const currentBalanceCents = account.opening + (totals.get(account.id) ?? 0)
-  const diffCents = params.statementBalanceCents - currentBalanceCents
+  // Movements after the statement date are not part of the statement.
+  const diffCents = params.statementBalanceCents - accountBalanceAt(ledger, account.id, params.statementDate)
   const adjustmentMovement: Movement | null = diffCents === 0
     ? null
     : {

@@ -236,7 +236,8 @@ test('classifies Italian and English transfer rows by Tipo movimento or descript
   assert.equal(isTransferCsvRow('', 'Trasferimento fondi'), true)
   assert.equal(isTransferCsvRow('CARD_PAYMENT', 'Esselunga Milano'), false)
 
-  assert.equal(classifyCsvMovementKind(-30000, 'TRANSFER', 'Revolut'), 'transfer')
+  assert.equal(classifyCsvMovementKind(-30000, 'TRANSFER', 'Revolut'), 'expense')
+  assert.equal(classifyCsvMovementKind(-30000, 'TRANSFER', 'Revolut', true), 'transfer')
   assert.equal(classifyCsvMovementKind(-8450, 'CARD_PAYMENT', 'Esselunga Milano'), 'expense')
   assert.equal(classifyCsvMovementKind(4500, 'REFUND', 'Rimborso treno'), 'income')
 
@@ -259,16 +260,18 @@ test('classifies Italian and English transfer rows by Tipo movimento or descript
 
   assert.equal(first.errors.length, 0)
   assert.equal(first.movements.length, 6)
-  assert.equal(first.transferCount, 4)
+  // Only "giroconto" proves a transfer by itself; the other three are proposed.
+  assert.equal(first.transferCount, 1)
+  assert.equal(first.suggestedTransferIds.length, 3)
   assert.deepEqual(
     first.movements.map(m => ({ label: m.label, kind: m.kind })),
     [
       { label: 'Rimborso treno', kind: 'income' },
       { label: 'Giroconto conto deposito', kind: 'transfer' },
       { label: 'Esselunga Milano', kind: 'expense' },
-      { label: 'Ricarica Revolut', kind: 'transfer' },
-      { label: 'Bonifico interno risparmi', kind: 'transfer' },
-      { label: 'To Brokerage', kind: 'transfer' },
+      { label: 'Ricarica Revolut', kind: 'expense' },
+      { label: 'Bonifico interno risparmi', kind: 'expense' },
+      { label: 'To Brokerage', kind: 'expense' },
     ],
   )
 

@@ -573,3 +573,8 @@
   font-weight: 600;
   color: var(--ink);
 }
+
+.csv-transfer-hint {
+  display: block;
+  color: var(--muted);
+}

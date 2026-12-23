@@ -75,6 +75,18 @@ function validDate(value: string): boolean {
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value
 }
 
+// Banks book the two sides of a transfer a few days apart at most.
+const TRANSFER_MAX_DAYS = 3
+
+function daysApart(a: string, b: string): number {
+  return Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
+}
+
+export function isOppositeLeg(candidate: Movement, account: string, cents: number, date: string): boolean {
+  return candidate.account !== account && !candidate.transferGroup && candidate.cents === -cents
+    && daysApart(candidate.date, date) <= TRANSFER_MAX_DAYS
+}
+
 function stripTransferGroup(movement: Movement): Movement {
   const { transferGroup: _removed, ...rest } = movement
   return { ...rest, kind: movement.cents < 0 ? 'expense' : 'income' }
@@ -260,29 +272,40 @@ export function updateMovement(
         throw new Error('Scegli un conto di destinazione diverso.')
       }
       const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
-      const pairedId = ids?.paired ?? crypto.randomUUID()
-      const updatedOutgoing: Movement = {
+      // The edited row keeps its direction: money that came in stays incoming.
+      const cents = existing.cents > 0 ? input.amount : -input.amount
+      const updated: Movement = {
         ...existing,
         account: input.account,
         date: input.date,
         label,
         kind: 'transfer',
-        cents: -input.amount,
+        cents,
         transferGroup,
       }
-      const pairedIncoming: Movement = {
-        id: pairedId,
+      const movements = ledger.movements.map(m => (m.id === movementId ? updated : m))
+      // The other side may already be recorded: link it instead of adding a second one.
+      const [opposite] = ledger.movements
+        .filter(m => m.id !== movementId && m.account === target && m.kind !== 'adjustment'
+          && isOppositeLeg(m, input.account, cents, input.date))
+        .sort((a, b) => Number(b.kind === 'transfer') - Number(a.kind === 'transfer')
+          || daysApart(a.date, input.date) - daysApart(b.date, input.date))
+      if (opposite) {
+        return {
+          ...ledger,
+          movements: movements.map(m => (m.id === opposite.id ? { ...m, kind: 'transfer', transferGroup } : m)),
+        }
+      }
+      const paired: Movement = {
+        id: ids?.paired ?? crypto.randomUUID(),
         account: target,
         date: input.date,
         label,
         kind: 'transfer',
-        cents: input.amount,
+        cents: -cents,
         transferGroup,
       }
-      return {
-        ...ledger,
-        movements: [...ledger.movements.map(m => (m.id === movementId ? updatedOutgoing : m)), pairedIncoming],
-      }
+      return { ...ledger, movements: [...movements, paired] }
     }
     // Legacy unlinked transfer edited without specifying a destination preserves its original sign
     return {
