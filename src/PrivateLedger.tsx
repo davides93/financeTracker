@@ -27,6 +27,8 @@ import {
   deleteSharedExpense,
   deleteSpace,
   findTransferPair,
+  NEW_TRANSFER_LEG,
+  oppositeLegs,
   formatCentsInput,
   linkMovementsAsTransfer,
   parseCents,
@@ -41,7 +43,7 @@ import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, We
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
-import { accountBalanceAt, buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements, reconcileAccountBalance } from './privateLedgerDerivations'
+import { accountBalanceAt, buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements, laterVerifiedDate, reconcileAccountBalance } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
@@ -671,6 +673,9 @@ export function PrivateLedger({
             ? accountBalanceAt(ledger, a.id, reconcileDateInput)
             : currentBalance
           const liveDiff = parsedStatement && parsedStatement.ok ? parsedStatement.value - statementBalance : null
+          const laterVerified = isReconciling && reconcileDateInput && liveDiff
+            ? laterVerifiedDate(ledger, a.id, reconcileDateInput)
+            : null
           const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
           return <article className="panel investment-panel account-card" key={a.id}>
             {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
@@ -772,14 +777,14 @@ export function PrivateLedger({
                       }
                       setReconcileError('')
                       void run(async () => {
-                        const { ledger: next, diffCents } = reconcileAccountBalance(vault.ledger, {
+                        const { ledger: next, diffCents, keptVerifiedAt } = reconcileAccountBalance(vault.ledger, {
                           accountId: a.id,
                           statementBalanceCents: parsed.value,
                           statementDate: reconcileDateInput,
                         })
                         const label = diffCents === 0
                           ? `Saldo di ${a.name} verificato al ${formatIsoDateIt(reconcileDateInput)}.`
-                          : `Saldo di ${a.name} riconciliato con rettifica di ${signedMoney(diffCents)}.`
+                          : `Saldo di ${a.name} riconciliato con rettifica di ${signedMoney(diffCents)}.${keptVerifiedAt ? ` Il saldo al ${formatIsoDateIt(keptVerifiedAt)} non cambia.` : ''}`
                         await onCommit(next, label)
                         setReconcilingAccountId(null)
                       })
@@ -823,6 +828,9 @@ export function PrivateLedger({
                         <span className={`reconcile-diff${liveDiff === 0 ? ' is-zero' : liveDiff < 0 ? ' negative' : ' positive'}`}>
                           Differenza: {liveDiff === 0 ? money(0) : signedMoney(liveDiff)}
                         </span>
+                      )}
+                      {laterVerified && (
+                        <small> Il saldo già verificato al {formatIsoDateIt(laterVerified)} non cambia.</small>
                       )}
                     </div>
                     <div className="reconcile-actions">
@@ -1315,6 +1323,7 @@ export function PrivateLedger({
                     amount: parseCents(field(d, 'amount')),
                     kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
                     targetAccount: field(d, 'target') || undefined,
+                    otherLeg: field(d, 'otherLeg') || undefined,
                   }),
                   () => setEditingMovementId(null),
                 )}>
@@ -1342,6 +1351,17 @@ export function PrivateLedger({
                       <select name="target" defaultValue="">
                         <option value="">Scegli conto</option>
                         {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                    </label>}
+                    {editMovementKind === 'transfer' && <label>Riga sull’altro conto
+                      <select name="otherLeg" defaultValue="">
+                        <option value="">Collega se già segnata come trasferimento</option>
+                        <option value={NEW_TRANSFER_LEG}>Creane una nuova</option>
+                        {oppositeLegs(ledger.movements, m).map(leg => (
+                          <option key={leg.id} value={leg.id}>
+                            Collega: {leg.date} · {leg.label} · {accountName(leg.account)} · {money(leg.cents)}
+                          </option>
+                        ))}
                       </select>
                     </label>}
                   </>}

@@ -73,13 +73,13 @@ test('the preview only offers types that match the sign of the bank amount', () 
   assert.deepEqual(imports.previewKindOptions(-5_000), ['transfer', 'expense'])
 })
 
-const toTransfer = (ledger: Ledger, id: string, account: string, targetAccount: string, amount = 50_000) =>
-  operations.updateMovement(ledger, id, { account, date: '2026-12-01', label: 'Giroconto', amount, kind: 'transfer', targetAccount }, { paired: 'new', transferGroup: 'g' })
+const toTransfer = (ledger: Ledger, id: string, account: string, targetAccount: string, otherLeg?: string) =>
+  operations.updateMovement(ledger, id, { account, date: '2026-12-01', label: 'Giroconto', amount: 50_000, kind: 'transfer', targetAccount, otherLeg }, { paired: 'new', transferGroup: 'g' })
 
 test('choosing the other account links the row that is already there', () => {
   const ledger = ledgerWith(row('out', 'a', '2026-12-01', -50_000, 'transfer'), row('in', 'b', '2026-12-02', 50_000, 'income', 'arrivo'))
-  for (const [id, account, target] of [['out', 'a', 'b'], ['in', 'b', 'a']]) {
-    const linked = toTransfer(ledger, id, account, target)
+  for (const [id, account, target, otherLeg] of [['out', 'a', 'b', 'in'], ['in', 'b', 'a', undefined]] as const) {
+    const linked = toTransfer(ledger, id, account, target, otherLeg)
     assert.equal(linked.movements.length, 2)
     assert.equal(total(linked), total(ledger))
     assert.deepEqual(linked.movements.map(m => [m.account, m.cents, m.kind, m.transferGroup]), [
@@ -104,4 +104,55 @@ test('unrelated rows are not linked, and opening or saving old rows changes noth
   const result = toTransfer(ledger, 'out', 'a', 'b')
   assert.equal(result.movements.length, 4)
   assert.deepEqual(result.movements.slice(1, 3), ledger.movements.slice(1, 3))
+})
+
+test('an earlier statement does not count the same missing expense twice', () => {
+  const start = ledgerWith()
+  const later = derivations.reconcileAccountBalance(start, { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-20' })
+  const earlier = derivations.reconcileAccountBalance(later.ledger, { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-10' })
+  assert.equal(earlier.diffCents, -5_000)
+  assert.equal(earlier.keptVerifiedAt, '2026-12-20')
+  assert.equal(operations.accountBalance(earlier.ledger, 'a'), 95_000)
+  assert.deepEqual(earlier.ledger.movements.map(m => [m.date, m.cents]), [['2026-12-10', -5_000]])
+  assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-20')
+  assert.equal(earlier.ledger.accounts[0].lastReconciledBalanceCents, 95_000)
+
+  // Only a part of the later difference was already missing.
+  const part = derivations.reconcileAccountBalance(later.ledger, { accountId: 'a', statementBalanceCents: 98_000, statementDate: '2026-12-10' })
+  assert.deepEqual(part.ledger.movements.map(m => [m.date, m.cents]), [['2026-12-20', -3_000], ['2026-12-10', -2_000]])
+})
+
+test('every verified balance holds after an earlier check, also without a later adjustment', () => {
+  const start = ledgerWith(row('1', 'a', '2026-12-15', -10_000, 'expense'))
+  const later = derivations.reconcileAccountBalance(start, { accountId: 'a', statementBalanceCents: 90_000, statementDate: '2026-12-20' })
+  assert.equal(later.diffCents, 0)
+  const earlier = derivations.reconcileAccountBalance(later.ledger, { accountId: 'a', statementBalanceCents: 97_000, statementDate: '2026-12-10' })
+  assert.equal(derivations.accountBalanceAt(earlier.ledger, 'a', '2026-12-10'), 97_000)
+  assert.equal(derivations.accountBalanceAt(earlier.ledger, 'a', '2026-12-20'), 90_000)
+})
+
+test('a later check that no longer matches does not hold back an earlier one', () => {
+  const later = derivations.reconcileAccountBalance(ledgerWith(), { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-20' })
+  const removed = operations.deleteMovement(later.ledger, later.adjustmentMovement!.id)
+  const earlier = derivations.reconcileAccountBalance(removed, { accountId: 'a', statementBalanceCents: 99_000, statementDate: '2026-12-10' })
+  assert.equal(earlier.keptVerifiedAt, null)
+  assert.equal(operations.accountBalance(earlier.ledger, 'a'), 99_000)
+  assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-10')
+})
+
+test('a real income with the same amount is linked only when the user says so', () => {
+  const ledger = ledgerWith(row('out', 'a', '2026-12-01', -50_000, 'expense'), row('invoice', 'b', '2026-12-02', 50_000, 'income', 'Fattura finta'))
+  assert.throws(() => toTransfer(ledger, 'out', 'a', 'b'), /Fattura finta/)
+  const separate = toTransfer(ledger, 'out', 'a', 'b', operations.NEW_TRANSFER_LEG)
+  assert.equal(operations.accountBalance(separate, 'b'), 200_000)
+  assert.equal(separate.movements.find(m => m.id === 'invoice')?.kind, 'income')
+  assert.equal(operations.accountBalance(toTransfer(ledger, 'out', 'a', 'b', 'invoice'), 'b'), 150_000)
+  assert.throws(() => toTransfer(ledger, 'out', 'a', 'b', 'missing'), /non corrisponde/)
+})
+
+test('editing a linked pair keeps the date and text that belong to the other bank', () => {
+  const ledger = ledgerWith(row('out', 'a', '2026-12-01', -50_000, 'transfer', 'uscita'), row('in', 'b', '2026-12-02', 50_000, 'transfer', 'arrivo'))
+  const linked = toTransfer(ledger, 'out', 'a', 'b')
+  const edited = operations.updateMovement(linked, 'out', { account: 'a', date: '2026-12-03', label: 'uscita corretta', amount: 60_000, kind: 'transfer', targetAccount: 'b' })
+  assert.deepEqual(edited.movements.map(m => [m.date, m.label, m.cents]), [['2026-12-03', 'uscita corretta', -60_000], ['2026-12-02', 'arrivo', 60_000]])
 })

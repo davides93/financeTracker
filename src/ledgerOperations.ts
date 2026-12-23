@@ -87,6 +87,22 @@ export function isOppositeLeg(candidate: Movement, account: string, cents: numbe
     && daysApart(candidate.date, date) <= TRANSFER_MAX_DAYS
 }
 
+// Rows on the target account that could be the other side, the ones already marked as transfers first.
+export function oppositeLegs(
+  movements: Movement[],
+  movement: { id: string; account: string; cents: number; date: string },
+  target?: string,
+): Movement[] {
+  return movements
+    .filter(m => m.id !== movement.id && m.kind !== 'adjustment' && (!target || m.account === target)
+      && isOppositeLeg(m, movement.account, movement.cents, movement.date))
+    .sort((a, b) => Number(b.kind === 'transfer') - Number(a.kind === 'transfer')
+      || daysApart(a.date, movement.date) - daysApart(b.date, movement.date))
+}
+
+// Choice for updateMovement: add the other side even if a similar row exists.
+export const NEW_TRANSFER_LEG = 'new'
+
 function stripTransferGroup(movement: Movement): Movement {
   const { transferGroup: _removed, ...rest } = movement
   return { ...rest, kind: movement.cents < 0 ? 'expense' : 'income' }
@@ -232,6 +248,7 @@ export function updateMovement(
     amount: number
     kind: Movement['kind']
     targetAccount?: string
+    otherLeg?: string
   },
   ids?: { paired?: string; transferGroup?: string },
 ): Ledger {
@@ -251,14 +268,19 @@ export function updateMovement(
     }
     const outLegId = existing.cents < 0 ? existing.id : pair.id
     const inLegId = existing.cents < 0 ? pair.id : existing.id
+    // Each bank keeps its own date and text: change the other side only where the two were the same.
+    const dateAndLabel = (m: Movement) => ({
+      date: m.id === existing.id || m.date === existing.date ? input.date : m.date,
+      label: m.id === existing.id || m.label === existing.label ? label : m.label,
+    })
     return {
       ...ledger,
       movements: ledger.movements.map(m => {
         if (m.id === outLegId) {
-          return { ...m, account: source, date: input.date, label, kind: 'transfer', cents: -input.amount }
+          return { ...m, account: source, ...dateAndLabel(m), kind: 'transfer', cents: -input.amount }
         }
         if (m.id === inLegId) {
-          return { ...m, account: target, date: input.date, label, kind: 'transfer', cents: input.amount }
+          return { ...m, account: target, ...dateAndLabel(m), kind: 'transfer', cents: input.amount }
         }
         return m
       }),
@@ -285,11 +307,18 @@ export function updateMovement(
       }
       const movements = ledger.movements.map(m => (m.id === movementId ? updated : m))
       // The other side may already be recorded: link it instead of adding a second one.
-      const [opposite] = ledger.movements
-        .filter(m => m.id !== movementId && m.account === target && m.kind !== 'adjustment'
-          && isOppositeLeg(m, input.account, cents, input.date))
-        .sort((a, b) => Number(b.kind === 'transfer') - Number(a.kind === 'transfer')
-          || daysApart(a.date, input.date) - daysApart(b.date, input.date))
+      const candidates = oppositeLegs(ledger.movements, updated, target)
+      let opposite: Movement | undefined
+      if (input.otherLeg && input.otherLeg !== NEW_TRANSFER_LEG) {
+        opposite = candidates.find(m => m.id === input.otherLeg)
+        if (!opposite) throw new Error('La riga scelta non corrisponde a conto, importo e data del trasferimento.')
+      } else if (!input.otherLeg && candidates.length > 0) {
+        // Same amount and close dates do not make an income or an expense a transfer: only the user knows.
+        if (candidates[0].kind !== 'transfer') {
+          throw new Error(`Sull’altro conto c’è già «${candidates[0].label}» del ${candidates[0].date} con lo stesso importo. In «Riga sull’altro conto» indica se è lo stesso trasferimento.`)
+        }
+        opposite = candidates[0]
+      }
       if (opposite) {
         return {
           ...ledger,

@@ -90,6 +90,15 @@ export function accountBalanceAt(ledger: Ledger, accountId: string, date: string
   )
 }
 
+// A later statement that still matches the ledger: checking an earlier date must not change that balance.
+export function laterVerifiedDate(ledger: Ledger, accountId: string, statementDate: string): string | null {
+  const account = ledger.accounts.find(a => a.id === accountId)
+  if (!account?.lastReconciledAt || account.lastReconciledAt <= statementDate) return null
+  return accountBalanceAt(ledger, accountId, account.lastReconciledAt) === account.lastReconciledBalanceCents
+    ? account.lastReconciledAt
+    : null
+}
+
 export function reconcileAccountBalance(
   ledger: Ledger,
   params: {
@@ -98,7 +107,7 @@ export function reconcileAccountBalance(
     statementDate: string
     adjustmentId?: string
   },
-): { ledger: Ledger; diffCents: number; adjustmentMovement: Movement | null } {
+): { ledger: Ledger; diffCents: number; adjustmentMovement: Movement | null; keptVerifiedAt: string | null } {
   const account = ledger.accounts.find(a => a.id === params.accountId)
   if (!account) {
     throw new Error('Conto non trovato per la riconciliazione.')
@@ -115,11 +124,31 @@ export function reconcileAccountBalance(
       cents: diffCents,
       kind: 'adjustment',
     }
+  const keptVerifiedAt = laterVerifiedDate(ledger, account.id, params.statementDate)
+  let movements = ledger.movements
+  if (adjustmentMovement && keptVerifiedAt) {
+    // The difference was already inside the later balance: move it here instead of counting it twice.
+    const [later] = movements
+      .filter(m => m.account === account.id && m.kind === 'adjustment'
+        && m.date > params.statementDate && m.date <= keptVerifiedAt)
+      .sort((a, b) => a.date.localeCompare(b.date))
+    movements = later
+      ? movements.flatMap(m => {
+        if (m.id !== later.id) return [m]
+        return m.cents === diffCents ? [] : [{ ...m, cents: m.cents - diffCents }]
+      })
+      : [...movements, {
+        ...adjustmentMovement,
+        id: crypto.randomUUID(),
+        date: keptVerifiedAt,
+        cents: -diffCents,
+      }]
+  }
 
   const nextLedger: Ledger = {
     ...ledger,
     accounts: ledger.accounts.map(a =>
-      a.id === account.id
+      a.id === account.id && !keptVerifiedAt
         ? {
           ...a,
           lastReconciledAt: params.statementDate,
@@ -127,9 +156,9 @@ export function reconcileAccountBalance(
         }
         : a,
     ),
-    movements: adjustmentMovement ? [...ledger.movements, adjustmentMovement] : ledger.movements,
+    movements: adjustmentMovement ? [...movements, adjustmentMovement] : movements,
   }
-  return { ledger: nextLedger, diffCents, adjustmentMovement }
+  return { ledger: nextLedger, diffCents, adjustmentMovement, keptVerifiedAt }
 }
 
 export function buildPrivateLedgerCopilotContext({
