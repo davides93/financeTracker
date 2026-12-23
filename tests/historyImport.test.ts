@@ -10,6 +10,7 @@ import {
   detectDelimiter,
   detectHeaderRow,
   detectNumberFormat,
+  guessColumnIndices,
   indicesToColumnMapping,
   NUMBER_SAMPLE_LIMIT,
   parseCsvRows,
@@ -411,4 +412,68 @@ test('maps Description and Memo columns separately into label and notes, persist
   const reordered = applySavedColumnMapping(['Currency', 'Memo', 'Amount', 'Date', 'Description'], savedMapping)
   assert.equal(reordered.label, 4)
   assert.equal(reordered.notes, 1)
+})
+
+// Import as main did: "Memo" was the description and there was no notes column.
+async function importedBeforeNotes(csv: string, account: string) {
+  const headers = csv.split('\n')[0].split(',')
+  const columns = { ...guessColumnIndices(headers), label: headers.indexOf('Memo'), notes: -1 }
+  return (await prepareHistoryWithOptions(csv, account, [], { columns })).movements
+}
+
+for (const headers of ['Date,Payee,Memo,Amount', 'Date,Memo,Payee,Amount', 'Date,Narrative,Memo,Amount']) {
+  test(`reimporting ${headers} recognizes movements saved with Memo as description`, async () => {
+    const names = headers.split(',')
+    const row = (values: Record<string, string>) => names.map(name => values[name]).join(',')
+    const csv = [
+      headers,
+      row({ Date: '2026-12-01', Payee: 'Bar Uno', Narrative: 'Bar Uno', Memo: 'Carta 1234', Amount: '-3.00' }),
+      row({ Date: '2026-12-02', Payee: 'Forno Due', Narrative: 'Forno Due', Memo: 'Carta 1234', Amount: '-7.50' }),
+    ].join('\n')
+    const existing = await importedBeforeNotes(csv, 'acc-legacy')
+    assert.equal(existing.length, 2)
+
+    const again = await prepareHistoryWithOptions(csv, 'acc-legacy', existing)
+    assert.equal(again.movements.length, 0)
+    assert.equal(again.duplicates, 2)
+  })
+}
+
+test('the Memo comparison keeps movements that really differ', async () => {
+  const header = 'Date,Payee,Memo,Amount'
+  const old = [header, '2026-12-01,Bar Uno,Carta 1234,-3.00'].join('\n')
+  const existing = await importedBeforeNotes(old, 'acc-legacy')
+
+  // Same day, amount and memo twice: the archive only covers one of them.
+  const twice = [header, '2026-12-01,Bar Uno,Carta 1234,-3.00', '2026-12-01,Bar Due,Carta 1234,-3.00'].join('\n')
+  const partial = await prepareHistoryWithOptions(twice, 'acc-legacy', existing)
+  assert.equal(partial.duplicates, 1)
+  assert.deepEqual(partial.movements.map(m => m.label), ['Bar Due'])
+
+  // Importing the same file once more adds nothing.
+  const repeat = await prepareHistoryWithOptions(twice, 'acc-legacy', [...existing, ...partial.movements])
+  assert.equal(repeat.movements.length, 0)
+  assert.equal(repeat.duplicates, 2)
+
+  // Another date or amount with the same memo is a new movement.
+  const other = [header, '2026-12-02,Bar Uno,Carta 1234,-3.00', '2026-12-01,Bar Uno,Carta 1234,-4.00'].join('\n')
+  const fresh = await prepareHistoryWithOptions(other, 'acc-legacy', existing)
+  assert.equal(fresh.movements.length, 2)
+
+  // Movements saved with Payee as description never match a different payee through the memo.
+  const current = await prepareHistoryWithOptions(old, 'acc-new', [])
+  const payee = [header, '2026-12-01,Bar Due,Carta 1234,-3.00'].join('\n')
+  const different = await prepareHistoryWithOptions(payee, 'acc-new', current.movements)
+  assert.equal(different.movements.length, 1)
+})
+
+test('a row already known by its payee does not use up the Memo match of another row', async () => {
+  const header = 'Date,Payee,Memo,Amount'
+  const existing = await importedBeforeNotes([header, '2026-12-01,Bar Uno,Carta 1234,-3.00'].join('\n'), 'acc-mixed')
+  const added = await prepareHistoryWithOptions([header, '2026-12-01,Bar Due,Carta 1234,-3.00'].join('\n'), 'acc-mixed', [])
+  const both = [header, '2026-12-01,Bar Due,Carta 1234,-3.00', '2026-12-01,Bar Uno,Carta 1234,-3.00'].join('\n')
+
+  const again = await prepareHistoryWithOptions(both, 'acc-mixed', [...existing, ...added.movements])
+  assert.equal(again.movements.length, 0)
+  assert.equal(again.duplicates, 2)
 })

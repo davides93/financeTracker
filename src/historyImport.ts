@@ -250,30 +250,40 @@ export function detectHeaderRow(rows: RawCsvRow[]): number {
   return bestIndex
 }
 
+function findHeader(normalized: string[], synonyms: string[], used: Set<number>): number {
+  // First pass: exact match
+  for (const syn of synonyms) {
+    const idx = normalized.findIndex((h, i) => !used.has(i) && h === syn)
+    if (idx >= 0) return idx
+  }
+  // Second pass: substring match
+  for (const syn of synonyms) {
+    if (syn.length < 4) continue
+    const idx = normalized.findIndex((h, i) => !used.has(i) && h.includes(syn))
+    if (idx >= 0) return idx
+  }
+  return -1
+}
+
+// "memo" used to be a description synonym. Returns the Memo column that older imports
+// used as description, so their duplicate fingerprints can still be recognized.
+function legacyMemoLabelColumn(headers: string[]): number {
+  const normalized = headers.map(normalizeHeader)
+  const date = findHeader(normalized, HEADER_SYNONYMS.date, new Set())
+  const synonyms = [...HEADER_SYNONYMS.label]
+  synonyms.splice(synonyms.indexOf('payee'), 0, 'memo')
+  const label = findHeader(normalized, synonyms, new Set([date]))
+  return normalized[label]?.includes('memo') ? label : -1
+}
+
 export function guessColumnIndices(headers: string[]): CsvColumnIndices {
   const normalized = headers.map(normalizeHeader)
   const used = new Set<number>()
 
   const findMatch = (field: keyof CsvColumnMapping): number => {
-    const synonyms = HEADER_SYNONYMS[field]
-    // First pass: exact match
-    for (const syn of synonyms) {
-      const idx = normalized.findIndex((h, i) => !used.has(i) && h === syn)
-      if (idx >= 0) {
-        used.add(idx)
-        return idx
-      }
-    }
-    // Second pass: substring match
-    for (const syn of synonyms) {
-      if (syn.length < 4) continue
-      const idx = normalized.findIndex((h, i) => !used.has(i) && h.includes(syn))
-      if (idx >= 0) {
-        used.add(idx)
-        return idx
-      }
-    }
-    return -1
+    const idx = findHeader(normalized, HEADER_SYNONYMS[field], used)
+    if (idx >= 0) used.add(idx)
+    return idx
   }
 
   const date = findMatch('date')
@@ -521,6 +531,11 @@ export function headerLabel(headers: string[], index: number, fallback: string):
   return fallback
 }
 
+async function movementId(account: string, identity: unknown[]) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
+  return 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export async function prepareHistoryWithOptions(
   text: string,
   account: string,
@@ -571,7 +586,8 @@ export async function prepareHistoryWithOptions(
   const numberFormat =
     options.numberFormat ?? detectNumberFormat(collectNumberSamples(dataRows, cols))
 
-  const known = new Set(existing.map(m => m.id))
+  const existingIds = new Set(existing.map(m => m.id))
+  const known = new Set(existingIds)
   const validCategoryIds = options.categories
     ? new Set(options.categories.map(c => c.id))
     : undefined
@@ -579,6 +595,8 @@ export async function prepareHistoryWithOptions(
   const categoryByName = new Map((options.categories ?? []).map(category => [category.name.trim().toLowerCase(), category]))
   const newCategories: Category[] = []
   const occurrences = new Map<string, number>()
+  const legacyOccurrences = new Map<string, number>()
+  const legacyLabelColumn = legacyMemoLabelColumn(header)
   const movements: Movement[] = []
   const errors: CsvRowError[] = []
   let skipped = 0
@@ -763,11 +781,23 @@ export async function prepareHistoryWithOptions(
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
-    const id = 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+    const id = await movementId(account, identity)
     if (known.has(id)) {
       duplicates++
       continue
+    }
+    const legacyLabel = !extId && legacyLabelColumn >= 0 && legacyLabelColumn !== cols.label
+      ? (cells[legacyLabelColumn] ?? '').trim()
+      : ''
+    if (legacyLabel && legacyLabel.length <= 500) {
+      // Counted apart, and only for rows not already recognized above.
+      const legacyFingerprint = JSON.stringify([rawDateCell, legacyLabel, cents, category || typeVal])
+      const legacyOccurrence = (legacyOccurrences.get(legacyFingerprint) ?? 0) + 1
+      legacyOccurrences.set(legacyFingerprint, legacyOccurrence)
+      if (existingIds.has(await movementId(account, ['content', legacyFingerprint, legacyOccurrence]))) {
+        duplicates++
+        continue
+      }
     }
     known.add(id)
     let categoryId = activeRules.length > 0 ? matchPayeeRule(label, activeRules, validCategoryIds) : undefined
