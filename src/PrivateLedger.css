@@ -346,6 +346,7 @@
 .reconcile-cancel { border: 0; background: transparent; padding: 6px 4px; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
 .reconcile-cancel:hover:not(:disabled) { color: var(--ink); }
 .reconcile-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
+.inline-edit-error { grid-column: 1 / -1; flex-basis: 100%; margin: 0; font-size: 12.5px; font-weight: 500; color: #9c3426; }
 .reconcile-error { margin: 10px 0 0; font-size: 12.5px; font-weight: 500; color: #9c3426; }
 
 .csv-stat-transfer { color: var(--green) !important; }

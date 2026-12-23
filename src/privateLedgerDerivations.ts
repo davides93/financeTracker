@@ -90,13 +90,22 @@ export function accountBalanceAt(ledger: Ledger, accountId: string, date: string
   )
 }
 
-// A later statement that still matches the ledger: checking an earlier date must not change that balance.
+// A later statement that an earlier check must not change: its balance still matches, or its adjustment is
+// still there and may already include the difference found now, even if movements were added afterwards.
 export function laterVerifiedDate(ledger: Ledger, accountId: string, statementDate: string): string | null {
   const account = ledger.accounts.find(a => a.id === accountId)
   if (!account?.lastReconciledAt || account.lastReconciledAt <= statementDate) return null
-  return accountBalanceAt(ledger, accountId, account.lastReconciledAt) === account.lastReconciledBalanceCents
-    ? account.lastReconciledAt
+  const verifiedAt = account.lastReconciledAt
+  return accountBalanceAt(ledger, accountId, verifiedAt) === account.lastReconciledBalanceCents
+    || laterAdjustments(ledger, accountId, statementDate, verifiedAt).length > 0
+    ? verifiedAt
     : null
+}
+
+function laterAdjustments(ledger: Ledger, accountId: string, after: string, through: string): Movement[] {
+  return ledger.movements
+    .filter(m => m.account === accountId && m.kind === 'adjustment' && m.date > after && m.date <= through)
+    .sort((a, b) => a.date.localeCompare(b.date))
 }
 
 export function reconcileAccountBalance(
@@ -128,10 +137,7 @@ export function reconcileAccountBalance(
   let movements = ledger.movements
   if (adjustmentMovement && keptVerifiedAt) {
     // The difference was already inside the later balance: move it here instead of counting it twice.
-    const [later] = movements
-      .filter(m => m.account === account.id && m.kind === 'adjustment'
-        && m.date > params.statementDate && m.date <= keptVerifiedAt)
-      .sort((a, b) => a.date.localeCompare(b.date))
+    const [later] = laterAdjustments(ledger, account.id, params.statementDate, keptVerifiedAt)
     movements = later
       ? movements.flatMap(m => {
         if (m.id !== later.id) return [m]

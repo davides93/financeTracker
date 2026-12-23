@@ -332,6 +332,8 @@ export function PrivateLedger({
 
   const [editingMovementId, setEditingMovementId] = useState<string | null>(null)
   const [editMovementKind, setEditMovementKind] = useState<Movement['kind']>('expense')
+  const [editMovementTarget, setEditMovementTarget] = useState('')
+  const [editMovementError, setEditMovementError] = useState('')
   const [selectedMovementIds, setSelectedMovementIds] = useState<string[]>([])
   const [bulkAccount, setBulkAccount] = useState('')
   const [bulkDate, setBulkDate] = useState('')
@@ -507,13 +509,19 @@ export function PrivateLedger({
     label: string,
     update: (data: FormData, current: Ledger) => Ledger,
     onSuccess?: () => void,
+    onFailure?: (message: string) => void,
   ) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     void run(async () => {
-      const next = update(data, vault.ledger)
-      await onCommit(next, label)
-      onSuccess?.()
+      try {
+        const next = update(data, vault.ledger)
+        await onCommit(next, label)
+        onSuccess?.()
+      } catch (err) {
+        if (!onFailure) throw err
+        onFailure(err instanceof Error ? err.message : 'Operazione non riuscita')
+      }
     })
   }
 
@@ -830,7 +838,7 @@ export function PrivateLedger({
                         </span>
                       )}
                       {laterVerified && (
-                        <small> Il saldo già verificato al {formatIsoDateIt(laterVerified)} non cambia.</small>
+                        <small> Il saldo al {formatIsoDateIt(laterVerified)} non cambia.</small>
                       )}
                     </div>
                     <div className="reconcile-actions">
@@ -1313,7 +1321,7 @@ export function PrivateLedger({
               const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
               const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
               return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
-                {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
+                {isEditing ? <form className="inline-edit-form" onSubmit={e => { setEditMovementError(''); submitInline(
                   e,
                   pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
                   (d, current) => updateMovement(current, m.id, {
@@ -1326,7 +1334,8 @@ export function PrivateLedger({
                     otherLeg: field(d, 'otherLeg') || undefined,
                   }),
                   () => setEditingMovementId(null),
-                )}>
+                  setEditMovementError,
+                ) }}>
                   <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
                   <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
                   <label>{pair ? 'Conto origine' : 'Conto'}
@@ -1348,16 +1357,16 @@ export function PrivateLedger({
                       </select>
                     </label>
                     {editMovementKind === 'transfer' && <label>{m.cents > 0 ? 'Conto di provenienza' : 'Destinazione'}
-                      <select name="target" defaultValue="">
+                      <select name="target" value={editMovementTarget} onChange={e => setEditMovementTarget(e.target.value)}>
                         <option value="">Scegli conto</option>
                         {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                       </select>
                     </label>}
                     {editMovementKind === 'transfer' && <label>Riga sull’altro conto
-                      <select name="otherLeg" defaultValue="">
+                      <select key={editMovementTarget} name="otherLeg" defaultValue="">
                         <option value="">Collega se già segnata come trasferimento</option>
                         <option value={NEW_TRANSFER_LEG}>Creane una nuova</option>
-                        {oppositeLegs(ledger.movements, m).map(leg => (
+                        {(editMovementTarget ? oppositeLegs(ledger.movements, m, editMovementTarget) : []).map(leg => (
                           <option key={leg.id} value={leg.id}>
                             Collega: {leg.date} · {leg.label} · {accountName(leg.account)} · {money(leg.cents)}
                           </option>
@@ -1366,6 +1375,7 @@ export function PrivateLedger({
                     </label>}
                   </>}
                   <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
+                  {editMovementError && <p className="inline-edit-error" role="alert">{editMovementError}</p>}
                   <div className="inline-actions">
                     <button className="connect" disabled={busy}>Salva</button>
                     <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
@@ -1411,7 +1421,7 @@ export function PrivateLedger({
                       type="button"
                       className="quiet-button"
                       disabled={busy}
-                      onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
+                      onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind); setEditMovementTarget(''); setEditMovementError('') }}
                     >Modifica</button>
                     {pair && m.transferGroup && <button
                       type="button"

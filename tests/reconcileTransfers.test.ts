@@ -140,6 +140,20 @@ test('a later check that no longer matches does not hold back an earlier one', (
   assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-10')
 })
 
+test('an expense added after a later check does not make an earlier check count the difference twice', () => {
+  const later = derivations.reconcileAccountBalance(ledgerWith(), { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-20' })
+  for (const date of ['2026-12-20', '2026-12-15']) {
+    const added = operations.addMovement(later.ledger, { account: 'a', date, label: 'Spesa finta', amount: 1_000, kind: 'expense' })
+    const earlier = derivations.reconcileAccountBalance(added, { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-10' })
+    assert.equal(derivations.accountBalanceAt(earlier.ledger, 'a', '2026-12-10'), 95_000)
+    assert.equal(operations.accountBalance(earlier.ledger, 'a'), 94_000)
+    assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-20')
+    const confirmed = derivations.reconcileAccountBalance(added, { accountId: 'a', statementBalanceCents: 100_000, statementDate: '2026-12-10' })
+    assert.equal(confirmed.diffCents, 0)
+    assert.equal(confirmed.ledger.accounts[0].lastReconciledAt, '2026-12-20')
+  }
+})
+
 test('a real income with the same amount is linked only when the user says so', () => {
   const ledger = ledgerWith(row('out', 'a', '2026-12-01', -50_000, 'expense'), row('invoice', 'b', '2026-12-02', 50_000, 'income', 'Fattura finta'))
   assert.throws(() => toTransfer(ledger, 'out', 'a', 'b'), /Fattura finta/)
