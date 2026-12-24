@@ -36,11 +36,11 @@ import {
   updateSpace,
 } from './ledgerOperations'
 import { encryptedBackup } from './ledgerVault'
-import type { Account, Ledger, Movement, RecurringFrequency, RecurringSchedule, SharedExpense, Space, WeekendShift, unlockVault } from './ledgerVault'
+import type { Account, Category, Ledger, Movement, RecurringFrequency, RecurringSchedule, SharedExpense, Space, WeekendShift, unlockVault } from './ledgerVault'
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
-import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { buildAccountMovementStats, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
@@ -53,8 +53,9 @@ import {
   skipDueSchedule,
   todayIsoDate,
   togglePauseSchedule,
+  updateSchedule,
 } from './recurringSchedules'
-import type { UpcomingWindowDays } from './recurringSchedules'
+import type { UpcomingWindowDays, UpdateScheduleInput } from './recurringSchedules'
 import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
@@ -155,7 +156,7 @@ function SpaceExpenseForm({
         }
         const amount = parsedAmount.ok ? parsedAmount.value : 0
         const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-        expenseErrors.clearAll()
+        expenseErrors.clearErrors()
         if (isRecurring) {
           const schedule = createSharedSchedule({
             spaceId: space.id,
@@ -172,7 +173,7 @@ function SpaceExpenseForm({
             `Spesa ricorrente «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
             current => addRecurringSchedule(current, schedule),
             () => {
-              expenseErrors.clearAll()
+              expenseErrors.clearErrors()
               setIsRecurring(false)
             },
           )
@@ -182,7 +183,7 @@ function SpaceExpenseForm({
           form,
           'Spesa condivisa aggiunta.',
           current => addSharedExpense(current, space.id, { label, cents: amount, payer }),
-          () => expenseErrors.clearAll(),
+          () => expenseErrors.clearErrors(),
         )
       }}
     >
@@ -270,6 +271,7 @@ function AccountInlineEditForm({
   onCancel: () => void
 }) {
   const fieldErrors = useFieldErrors()
+  const [operationalError, setOperationalError] = useState('')
 
   return (
     <form
@@ -284,12 +286,13 @@ function AccountInlineEditForm({
         if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
         if (!parsedOpening.ok) nextErrors.opening = parsedOpening.error
         if (Object.keys(nextErrors).length > 0) {
-          fieldErrors.setOperationalError('')
+          setOperationalError('')
           fieldErrors.setErrors(nextErrors)
           return
         }
         const opening = parsedOpening.ok ? parsedOpening.value : 0
-        fieldErrors.clearAll()
+        fieldErrors.clearErrors()
+        setOperationalError('')
         onSubmit(
           `Conto "${account.name}" aggiornato.`,
           current => updateAccount(current, account.id, {
@@ -298,7 +301,7 @@ function AccountInlineEditForm({
             opening,
           }),
           onCancel,
-          fieldErrors.setOperationalError,
+          setOperationalError,
         )
       }}
     >
@@ -308,9 +311,9 @@ function AccountInlineEditForm({
         fieldId={fieldErrors.fieldId}
         submitCount={fieldErrors.submitCount}
       />
-      {fieldErrors.operationalError && (
+      {operationalError && (
         <div className="operational-alert" role="alert">
-          {fieldErrors.operationalError}
+          {operationalError}
         </div>
       )}
       <FormField label="Istituto" id={fieldErrors.fieldId('provider')}>
@@ -319,7 +322,7 @@ function AccountInlineEditForm({
             {...props}
             name="provider"
             defaultValue={account.provider}
-            onChange={() => fieldErrors.setOperationalError('')}
+            onChange={() => setOperationalError('')}
           >
             {providerOptions.map(p => <option key={p} value={p}>{p}</option>)}
           </select>
@@ -335,7 +338,7 @@ function AccountInlineEditForm({
             maxLength={80}
             onChange={() => {
               fieldErrors.clearField('name')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -350,7 +353,7 @@ function AccountInlineEditForm({
             inputMode="decimal"
             onChange={() => {
               fieldErrors.clearField('opening')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -369,6 +372,8 @@ function MovementInlineEditForm({
   movement,
   pair,
   accounts,
+  categories,
+  validCategoryIds,
   accountName,
   busy,
   onSubmit,
@@ -377,12 +382,15 @@ function MovementInlineEditForm({
   movement: Movement
   pair?: Movement
   accounts: Account[]
+  categories: Category[]
+  validCategoryIds: Set<string>
   accountName: (id: string) => string
   busy: boolean
   onSubmit: InlineCommitHandler
   onCancel: () => void
 }) {
   const fieldErrors = useFieldErrors()
+  const [operationalError, setOperationalError] = useState('')
   const isLinkedTransfer = Boolean(pair && movement.transferGroup)
   const isLegacyUnlinkedTransfer = !isLinkedTransfer && movement.kind === 'transfer'
   const initialSourceAccount = pair ? (movement.cents < 0 ? movement.account : pair.account) : movement.account
@@ -414,12 +422,15 @@ function MovementInlineEditForm({
         if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
         else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
         if (Object.keys(nextErrors).length > 0) {
-          fieldErrors.setOperationalError('')
+          setOperationalError('')
           fieldErrors.setErrors(nextErrors)
           return
         }
         const amount = parsedAmount.ok ? parsedAmount.value : 0
-        fieldErrors.clearAll()
+        const rawCat = field(d, 'categoryId')
+        const nextCategoryId = kind !== 'transfer' && rawCat && validCategoryIds.has(rawCat) ? rawCat : undefined
+        fieldErrors.clearErrors()
+        setOperationalError('')
         const noticeLabel = isLinkedTransfer && kind !== 'transfer'
           ? 'Trasferimento scollegato e movimento aggiornato.'
           : isLinkedTransfer || (kind === 'transfer' && target)
@@ -434,9 +445,10 @@ function MovementInlineEditForm({
             amount,
             kind,
             targetAccount: kind === 'transfer' ? (target || undefined) : undefined,
+            categoryId: nextCategoryId,
           }),
           onCancel,
-          fieldErrors.setOperationalError,
+          setOperationalError,
         )
       }}
     >
@@ -446,9 +458,9 @@ function MovementInlineEditForm({
         fieldId={fieldErrors.fieldId}
         submitCount={fieldErrors.submitCount}
       />
-      {fieldErrors.operationalError && (
+      {operationalError && (
         <div className="operational-alert" role="alert">
-          {fieldErrors.operationalError}
+          {operationalError}
         </div>
       )}
       <FormField label="Data" id={fieldErrors.fieldId('date')} error={fieldErrors.errors.date}>
@@ -461,7 +473,7 @@ function MovementInlineEditForm({
             required
             onChange={() => {
               fieldErrors.clearField('date')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -476,7 +488,7 @@ function MovementInlineEditForm({
             maxLength={120}
             onChange={() => {
               fieldErrors.clearField('label')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -490,7 +502,7 @@ function MovementInlineEditForm({
             onChange={e => {
               setAccount(e.target.value)
               fieldErrors.clearField('target')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           >
             {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -515,7 +527,7 @@ function MovementInlineEditForm({
                 }
               }
               fieldErrors.clearField('target')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           >
             <option value="expense">Spesa</option>
@@ -538,11 +550,28 @@ function MovementInlineEditForm({
               onChange={e => {
                 setTarget(e.target.value)
                 fieldErrors.clearField('target')
-                fieldErrors.setOperationalError('')
+                setOperationalError('')
               }}
             >
               <option value="">Scegli conto</option>
               {accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select>
+          )}
+        </FormField>
+      )}
+      {kind !== 'transfer' && categories.length > 0 && (
+        <FormField label="Categoria" id={fieldErrors.fieldId('categoryId')}>
+          {props => (
+            <select
+              {...props}
+              name="categoryId"
+              defaultValue={movement.categoryId && validCategoryIds.has(movement.categoryId) ? movement.categoryId : ''}
+              onChange={() => setOperationalError('')}
+            >
+              <option value="">Senza categoria</option>
+              {categories.map(option => (
+                <option key={option.id} value={option.id}>{option.name}</option>
+              ))}
             </select>
           )}
         </FormField>
@@ -557,7 +586,7 @@ function MovementInlineEditForm({
             inputMode="decimal"
             onChange={() => {
               fieldErrors.clearField('amount')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -589,6 +618,7 @@ function SpaceInlineEditForm({
   onCancel: () => void
 }) {
   const fieldErrors = useFieldErrors()
+  const [operationalError, setOperationalError] = useState('')
 
   return (
     <form
@@ -603,16 +633,17 @@ function SpaceInlineEditForm({
         if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
         if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
         if (Object.keys(nextErrors).length > 0) {
-          fieldErrors.setOperationalError('')
+          setOperationalError('')
           fieldErrors.setErrors(nextErrors)
           return
         }
-        fieldErrors.clearAll()
+        fieldErrors.clearErrors()
+        setOperationalError('')
         onSubmit(
           `Spazio "${space.name}" aggiornato.`,
           current => updateSpace(current, space.id, { name, member }),
           onCancel,
-          fieldErrors.setOperationalError,
+          setOperationalError,
         )
       }}
     >
@@ -622,9 +653,9 @@ function SpaceInlineEditForm({
         fieldId={fieldErrors.fieldId}
         submitCount={fieldErrors.submitCount}
       />
-      {fieldErrors.operationalError && (
+      {operationalError && (
         <div className="operational-alert" role="alert">
-          {fieldErrors.operationalError}
+          {operationalError}
         </div>
       )}
       <FormField label="Spazio" id={fieldErrors.fieldId('name')} error={fieldErrors.errors.name}>
@@ -637,7 +668,7 @@ function SpaceInlineEditForm({
             required
             onChange={() => {
               fieldErrors.clearField('name')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -652,7 +683,7 @@ function SpaceInlineEditForm({
             required
             onChange={() => {
               fieldErrors.clearField('member')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -681,6 +712,7 @@ function SharedExpenseInlineEditForm({
   onCancel: () => void
 }) {
   const fieldErrors = useFieldErrors()
+  const [operationalError, setOperationalError] = useState('')
 
   return (
     <form
@@ -696,13 +728,14 @@ function SharedExpenseInlineEditForm({
         if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
         else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
         if (Object.keys(nextErrors).length > 0) {
-          fieldErrors.setOperationalError('')
+          setOperationalError('')
           fieldErrors.setErrors(nextErrors)
           return
         }
         const amount = parsedAmount.ok ? parsedAmount.value : 0
         const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-        fieldErrors.clearAll()
+        fieldErrors.clearErrors()
+        setOperationalError('')
         onSubmit(
           'Spesa condivisa aggiornata.',
           current => updateSharedExpense(current, space.id, item.id, {
@@ -711,7 +744,7 @@ function SharedExpenseInlineEditForm({
             payer,
           }),
           onCancel,
-          fieldErrors.setOperationalError,
+          setOperationalError,
         )
       }}
     >
@@ -721,9 +754,9 @@ function SharedExpenseInlineEditForm({
         fieldId={fieldErrors.fieldId}
         submitCount={fieldErrors.submitCount}
       />
-      {fieldErrors.operationalError && (
+      {operationalError && (
         <div className="operational-alert" role="alert">
-          {fieldErrors.operationalError}
+          {operationalError}
         </div>
       )}
       <FormField label="Spesa" id={fieldErrors.fieldId('label')} error={fieldErrors.errors.label}>
@@ -736,7 +769,7 @@ function SharedExpenseInlineEditForm({
             required
             onChange={() => {
               fieldErrors.clearField('label')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -751,7 +784,7 @@ function SharedExpenseInlineEditForm({
             inputMode="decimal"
             onChange={() => {
               fieldErrors.clearField('amount')
-              fieldErrors.setOperationalError('')
+              setOperationalError('')
             }}
           />
         )}
@@ -762,7 +795,7 @@ function SharedExpenseInlineEditForm({
             {...props}
             name="payer"
             defaultValue={item.payer}
-            onChange={() => fieldErrors.setOperationalError('')}
+            onChange={() => setOperationalError('')}
           >
             <option value="me">Io</option>
             <option value="other">{space.member}</option>
@@ -838,7 +871,6 @@ export function PrivateLedger({
 
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
-
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
@@ -852,11 +884,10 @@ export function PrivateLedger({
     setEditingMovementId(null)
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
-    accountErrors.clearAll()
-    movementErrors.clearAll()
-    spaceErrors.clearAll()
+    accountErrors.clearErrors()
+    movementErrors.clearErrors()
+    spaceErrors.clearErrors()
   }
-
   function resetFilters() {
     setSearchQuery('')
     setAccountFilter('')
@@ -870,9 +901,9 @@ export function PrivateLedger({
   function handleLock() {
     clearError()
     resetFilters()
-    accountErrors.clearAll()
-    movementErrors.clearAll()
-    spaceErrors.clearAll()
+    accountErrors.clearErrors()
+    movementErrors.clearErrors()
+    spaceErrors.clearErrors()
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -888,7 +919,10 @@ export function PrivateLedger({
   const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
-  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
+  const { totals: accountMovementTotals, counts: accountMovementCounts } = useMemo(
+    () => buildAccountMovementStats(ledger.movements),
+    [ledger.movements],
+  )
   const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
   const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
@@ -896,7 +930,10 @@ export function PrivateLedger({
     page === 'Spese' && categoryFilter && (categoryFilter === UNCATEGORIZED_FILTER || validCategoryIds.has(categoryFilter))
       ? categoryFilter
       : ''
-  const activeBudgetMonth = selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through)
+  const activeBudgetMonth = useMemo(
+    () => selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through),
+    [selectedBudgetMonth, ledger.movements, from, through],
+  )
   const monthlyBreakdown = useMemo(
     () => computeMonthlyCategoryBreakdown(ledger, activeBudgetMonth),
     [ledger, activeBudgetMonth],
@@ -926,12 +963,12 @@ export function PrivateLedger({
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}`, DEFAULT_PAGE_SIZE)
+  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}`, DEFAULT_PAGE_SIZE)
   const movementPage = paginateItems(sortedPeriod, visibleCount)
 
   const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
   const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
-  const canLinkSelected = ledger ? canLinkAsTransfer(ledger.movements, visibleSelectedIds) : false
+  const canLinkSelected = canLinkAsTransfer(ledger.movements, visibleSelectedIds)
 
   async function run(action: () => Promise<void>) {
     if (saving) return
@@ -997,6 +1034,23 @@ export function PrivateLedger({
       await onCommit(next, `Ricorrenza «${schedule.label}» eliminata.`)
     })
   }
+  function handleUpdateSchedule(
+    schedule: RecurringSchedule,
+    updates: UpdateScheduleInput,
+    onSuccess: () => void,
+  ) {
+    void run(async () => {
+      const result = updateSchedule(vault.ledger, schedule.id, updates)
+      if (!result.ok) {
+        throw new Error(result.error)
+      }
+      await onCommit(
+        result.ledger,
+        `Ricorrenza «${result.schedule.label}» salvata (prossima scadenza: ${formatIsoDateIt(result.schedule.nextDueDate)}).`,
+      )
+      onSuccess()
+    })
+  }
 
   function commitInline(
     label: string,
@@ -1041,7 +1095,6 @@ export function PrivateLedger({
       if (next !== vault.ledger) await onCommit(next, noticeMessage)
     })
   }
-
   return <div className="investment private-ledger">
     <header className="topbar">
       <div>
@@ -1148,6 +1201,7 @@ export function PrivateLedger({
         onWindowDaysChange={setWindowDays}
         today={today}
         accountName={accountName}
+        categoryMap={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
@@ -1161,7 +1215,7 @@ export function PrivateLedger({
       />}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
-          const movementCount = ledger.movements.filter(m => m.account === a.id).length
+          const movementCount = accountMovementCounts.get(a.id) ?? 0
           const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
           const isEditing = editingAccountId === a.id
           const isDeleting = deletingAccountId === a.id
@@ -1254,12 +1308,12 @@ export function PrivateLedger({
             return
           }
           const opening = parsedOpening.ok ? parsedOpening.value : 0
-          accountErrors.clearAll()
+          accountErrors.clearErrors()
           saveLedger(
             form,
             'Conto aggiunto.',
             current => addAccount(current, { name, provider: field(d, 'provider'), opening }),
-            () => accountErrors.clearAll(),
+            () => accountErrors.clearErrors(),
           )
         }}>
           <FormErrorSummary
@@ -1352,6 +1406,9 @@ export function PrivateLedger({
         onWindowDaysChange={setWindowDays}
         today={today}
         accountName={accountName}
+        accounts={ledger.accounts}
+        categories={categories}
+        categoryMap={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
@@ -1360,8 +1417,8 @@ export function PrivateLedger({
         onSkip={handleSkipSchedule}
         onTogglePause={handleTogglePauseSchedule}
         onDelete={handleDeleteSchedule}
+        onUpdate={handleUpdateSchedule}
       />}
-
       {(page === 'Spese' || page === 'Panoramica') && monthlyBreakdown && (
         <MonthlyBudgetPanel
           breakdown={monthlyBreakdown}
@@ -1466,7 +1523,7 @@ export function PrivateLedger({
             return
           }
           const amount = parsedAmount.ok ? parsedAmount.value : 0
-          movementErrors.clearAll()
+          movementErrors.clearErrors()
           if (movementRecurring) {
             const schedule = createPersonalSchedule({
               label,
@@ -1474,6 +1531,7 @@ export function PrivateLedger({
               kind,
               account,
               targetAccount: kind === 'transfer' ? target : undefined,
+              categoryId: kind !== 'transfer' ? categoryId : undefined,
               startDate: date,
               frequency: recFrequency,
               dayOfMonth: recDayOfMonth,
@@ -1484,7 +1542,7 @@ export function PrivateLedger({
               `Ricorrenza «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
               current => addRecurringSchedule(current, schedule),
               () => {
-                movementErrors.clearAll()
+                movementErrors.clearErrors()
                 setMovementRecurring(false)
               },
             )
@@ -1502,7 +1560,7 @@ export function PrivateLedger({
               targetAccount: target || undefined,
               categoryId: categoryId || undefined,
             }),
-            () => movementErrors.clearAll(),
+            () => movementErrors.clearErrors(),
           )
         }}>
           <FormErrorSummary
@@ -1654,6 +1712,7 @@ export function PrivateLedger({
           <ul className="ledger-list">
             {movementPage.items.map(m => {
               const pair = findTransferPair(ledger.movements, m)
+              const cat = m.categoryId ? categoryMap.get(m.categoryId) : undefined
               const isEditing = editingMovementId === m.id
               const isSelected = visibleSelectedIds.includes(m.id)
               return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
@@ -1662,6 +1721,8 @@ export function PrivateLedger({
                     movement={m}
                     pair={pair}
                     accounts={ledger.accounts}
+                    categories={categories}
+                    validCategoryIds={validCategoryIds}
                     accountName={accountName}
                     busy={busy}
                     onSubmit={commitInline}
@@ -1678,13 +1739,14 @@ export function PrivateLedger({
                     <span className="ledger-row-text">
                       {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
                       {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
+                      {!pair && m.kind === 'transfer' && <span className="category-pill transfer-tag">Trasferimento</span>}
                       {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
                       {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
                         <select
                           className="movement-category-select"
                           aria-label={`Categoria per ${m.label} del ${m.date}`}
                           disabled={busy}
-                          value={m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : ''}
+                          value={cat ? cat.id : ''}
                           onChange={e => {
                             const nextCategoryId = e.target.value || undefined
                             void updateLedgerDirect(
@@ -1696,7 +1758,7 @@ export function PrivateLedger({
                           <option value="">Senza categoria</option>
                           {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
                         </select>
-                      ) : m.categoryId && categoryMap.get(m.categoryId) ? <CategoryBadge category={categoryMap.get(m.categoryId)!} /> : null)}
+                      ) : cat ? <CategoryBadge category={cat} /> : null)}
                     </span>
                   </div>
                   <div className="inline-actions">
@@ -1749,12 +1811,12 @@ export function PrivateLedger({
               spaceErrors.setErrors(nextErrors)
               return
             }
-            spaceErrors.clearAll()
+            spaceErrors.clearErrors()
             saveLedger(
               form,
               'Spazio condiviso creato.',
               current => addSpace(current, { name, member }),
-              () => spaceErrors.clearAll(),
+              () => spaceErrors.clearErrors(),
             )
           }}>
             <FormErrorSummary
@@ -1843,6 +1905,7 @@ export function PrivateLedger({
                     onSkip={handleSkipSchedule}
                     onTogglePause={handleTogglePauseSchedule}
                     onDelete={handleDeleteSchedule}
+                    onUpdate={handleUpdateSchedule}
                   />
                 ))}
               </div>

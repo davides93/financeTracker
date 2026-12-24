@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from .calibration import tail_spread_manifest
-from .core import log_returns, read_series
-from .lab import DEFAULT_BATCH_SIZE, evaluate, load_pipeline, predict_batch, save_json
+from .core import log_returns, read_series, save_json
+from .lab import DEFAULT_BATCH_SIZE, evaluate, load_pipeline, predict_batch
 from .weights import edited
 
 

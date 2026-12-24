@@ -4,12 +4,13 @@ import argparse
 import csv
 import hashlib
 import html
-import json
 from collections import defaultdict
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import TypedDict
+
+from .core import save_json
 
 
 class _LastTrade(TypedDict):
@@ -186,11 +187,7 @@ def main():
     parser.add_argument("--output", required=True)
     args = parser.parse_args()
     report = reconstruct(args.account, args.pnl)
-    destination = Path(args.output)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("x", encoding="utf-8") as stream:
-        json.dump(report, stream, indent=2, allow_nan=False)
-        stream.write("\n")
+    save_json(args.output, report)
     print(
         f"Imported {report['transaction_count']} transactions; {sum(p['open'] for p in report['positions'])} open positions; sales quantities reconcile"
     )
