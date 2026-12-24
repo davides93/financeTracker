@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import type { Category, Ledger, Movement } from '../src/ledgerVault.ts'
 import { buildCategoryMap } from '../src/categoriesBudgets.ts'
+import { findTransferPair } from '../src/ledgerOperations.ts'
 import { computeNetWorth } from '../src/netWorth.ts'
 import {
   buildAccountMovementStats,
@@ -11,7 +12,9 @@ import {
   buildAccountNames,
   buildPrivateLedgerCopilotContext,
   countUncategorizedMovements,
+  buildTransferPairMap,
   derivePeriodMovements,
+  deriveVisibleSelection,
 } from '../src/privateLedgerDerivations.ts'
 
 function makeSyntheticLedger(movementCount: number, accountCount = 5): Ledger {
@@ -529,5 +532,144 @@ test('PrivateLedger.css contains no duplicate (mediaContext, selector) rules', (
     duplicates,
     [],
     `Found duplicate CSS selectors in src/PrivateLedger.css:\n${duplicates.join('\n')}`,
+  )
+})
+
+test('buildTransferPairMap matches findTransferPair for linked, non-transfer, orphaned, and multi-leg groups', () => {
+  const movements: Movement[] = [
+    { id: 't1-out', account: 'a1', date: '2026-03-01', label: 'Giroconto 1', cents: -10_000, kind: 'transfer', transferGroup: 'tg-1' },
+    { id: 'e1', account: 'a1', date: '2026-03-02', label: 'Spesa', cents: -2_500, kind: 'expense' },
+    { id: 't1-in', account: 'a2', date: '2026-03-01', label: 'Giroconto 1', cents: 10_000, kind: 'transfer', transferGroup: 'tg-1' },
+    { id: 'orphan', account: 'a1', date: '2026-03-03', label: 'Orfano', cents: -5_000, kind: 'transfer', transferGroup: 'tg-orphan' },
+    { id: 'multi-1', account: 'a1', date: '2026-03-04', label: 'Multi 1', cents: -3_000, kind: 'transfer', transferGroup: 'tg-multi' },
+    { id: 'multi-2', account: 'a2', date: '2026-03-04', label: 'Multi 2', cents: 3_000, kind: 'transfer', transferGroup: 'tg-multi' },
+    { id: 'multi-3', account: 'a3', date: '2026-03-04', label: 'Multi 3', cents: 3_000, kind: 'transfer', transferGroup: 'tg-multi' },
+    { id: 'legacy-transfer', account: 'a2', date: '2026-03-05', label: 'Legacy', cents: -1_000, kind: 'transfer' },
+  ]
+
+  const transferPairs = buildTransferPairMap(movements)
+  for (const movement of movements) {
+    assert.equal(
+      transferPairs.get(movement.id),
+      findTransferPair(movements, movement),
+      `Mismatch for movement ${movement.id}`,
+    )
+  }
+
+  assert.equal(transferPairs.get('t1-out')?.id, 't1-in')
+  assert.equal(transferPairs.get('t1-in')?.id, 't1-out')
+  assert.equal(transferPairs.get('e1'), undefined)
+  assert.equal(transferPairs.get('orphan'), undefined)
+  assert.equal(transferPairs.get('legacy-transfer'), undefined)
+  assert.equal(transferPairs.get('multi-1')?.id, 'multi-2')
+  assert.equal(transferPairs.get('multi-2')?.id, 'multi-1')
+  assert.equal(transferPairs.get('multi-3')?.id, 'multi-1')
+  assert.equal(buildTransferPairMap([]).size, 0)
+})
+
+test('deriveVisibleSelection preserves order, prunes out-of-period IDs without mutation, and matches includes', () => {
+  const selectedMovementIds = ['m4', 'm2', 'm-hidden-1', 'm1', 'm-hidden-2']
+  const originalSnapshot = [...selectedMovementIds]
+  const periodIds = new Set(['m1', 'm2', 'm3', 'm4'])
+
+  const { visibleSelectedIds, visibleSelectedSet } = deriveVisibleSelection(selectedMovementIds, periodIds)
+
+  assert.deepEqual(visibleSelectedIds, ['m4', 'm2', 'm1'])
+  assert.deepEqual(selectedMovementIds, originalSnapshot)
+  for (const id of ['m1', 'm2', 'm3', 'm4', 'm-hidden-1', 'm-hidden-2', 'other']) {
+    assert.equal(visibleSelectedSet.has(id), visibleSelectedIds.includes(id))
+  }
+
+  const emptySelected = deriveVisibleSelection([], periodIds)
+  assert.deepEqual(emptySelected.visibleSelectedIds, [])
+  assert.equal(emptySelected.visibleSelectedSet.size, 0)
+
+  const emptyPeriod = deriveVisibleSelection(selectedMovementIds, new Set())
+  assert.deepEqual(emptyPeriod.visibleSelectedIds, [])
+  assert.equal(emptyPeriod.visibleSelectedSet.size, 0)
+  assert.deepEqual(selectedMovementIds, originalSnapshot)
+})
+
+test('indexed visible selection and transfer pair lookups outperform linear scans at 5,000 movements', () => {
+  const movementCount = 5_000
+  const movements: Movement[] = []
+  let groupIndex = 0
+  for (let i = 0; i < movementCount; i++) {
+    const dayOffset = Math.floor(i / 5)
+    const year = 2020 + Math.floor(dayOffset / 336)
+    const month = String((Math.floor(dayOffset / 28) % 12) + 1).padStart(2, '0')
+    const day = String((dayOffset % 28) + 1).padStart(2, '0')
+    const date = `${year}-${month}-${day}`
+
+    // Place paired transfers throughout the ledger, including recent rows near the end.
+    if (i % 4 === 0 && i + 1 < movementCount) {
+      const transferGroup = `tg-${groupIndex++}`
+      movements.push({
+        id: `mov-${i}`,
+        account: 'acc-0',
+        date,
+        label: `Giroconto ${groupIndex}`,
+        cents: -15_000,
+        kind: 'transfer',
+        transferGroup,
+      })
+      movements.push({
+        id: `mov-${i + 1}`,
+        account: 'acc-1',
+        date,
+        label: `Giroconto ${groupIndex}`,
+        cents: 15_000,
+        kind: 'transfer',
+        transferGroup,
+      })
+      i++
+      continue
+    }
+
+    movements.push({
+      id: `mov-${i}`,
+      account: `acc-${i % 5}`,
+      date,
+      label: `Movimento ${i}`,
+      cents: -((i % 100) * 100 + 50),
+      kind: 'expense',
+    })
+  }
+
+  const { period, sortedPeriod } = derivePeriodMovements(movements, '', '')
+  const selectedMovementIds = sortedPeriod.map(m => m.id)
+  const pageItems = sortedPeriod.slice(0, 100)
+
+  // Warm up JIT for fair comparison.
+  for (let i = 0; i < 2; i++) {
+    const pairs = buildTransferPairMap(movements)
+    const ids = new Set(period.map(m => m.id))
+    const { visibleSelectedSet } = deriveVisibleSelection(selectedMovementIds, ids)
+    pageItems.map(m => ({ pairId: pairs.get(m.id)?.id, selected: visibleSelectedSet.has(m.id) }))
+  }
+
+  const tBaseStart = performance.now()
+  const baselineVisibleSelected = selectedMovementIds.filter(id => period.some(m => m.id === id))
+  const baselinePage = pageItems.map(m => ({
+    pairId: findTransferPair(movements, m)?.id,
+    selected: baselineVisibleSelected.includes(m.id),
+  }))
+  const baselineMs = performance.now() - tBaseStart
+
+  const tOptStart = performance.now()
+  const transferPairs = buildTransferPairMap(movements)
+  const periodIds = new Set(period.map(m => m.id))
+  const { visibleSelectedIds, visibleSelectedSet } = deriveVisibleSelection(selectedMovementIds, periodIds)
+  const optPage = pageItems.map(m => ({
+    pairId: transferPairs.get(m.id)?.id,
+    selected: visibleSelectedSet.has(m.id),
+  }))
+  const optMs = performance.now() - tOptStart
+
+  assert.deepEqual(visibleSelectedIds, baselineVisibleSelected)
+  assert.deepEqual(optPage, baselinePage)
+  assert.ok(
+    optMs < baselineMs * 0.2,
+    `Expected indexed selection and transfer lookups (${optMs.toFixed(2)} ms) to be at least 80% faster than linear scans (${baselineMs.toFixed(2)} ms)`,
   )
 })

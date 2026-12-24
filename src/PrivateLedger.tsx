@@ -26,7 +26,6 @@ import {
   deleteMovement,
   deleteSharedExpense,
   deleteSpace,
-  findTransferPair,
   formatCentsInput,
   linkMovementsAsTransfer,
   parseCents,
@@ -41,7 +40,14 @@ import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, We
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
-import { buildAccountMovementStats, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import {
+  buildAccountMovementStats,
+  buildAccountNames,
+  buildPrivateLedgerCopilotContext,
+  buildTransferPairMap,
+  derivePeriodMovements,
+  deriveVisibleSelection,
+} from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
@@ -345,6 +351,7 @@ export function PrivateLedger({
     () => buildAccountMovementStats(ledger.movements),
     [ledger.movements],
   )
+  const transferPairs = useMemo(() => buildTransferPairMap(ledger.movements), [ledger.movements])
   const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
   const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
@@ -388,7 +395,11 @@ export function PrivateLedger({
   const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}`, DEFAULT_PAGE_SIZE)
   const movementPage = paginateItems(sortedPeriod, visibleCount)
 
-  const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
+  const periodIds = useMemo(() => new Set(period.map(m => m.id)), [period])
+  const { visibleSelectedIds, visibleSelectedSet } = useMemo(
+    () => deriveVisibleSelection(selectedMovementIds, periodIds),
+    [selectedMovementIds, periodIds],
+  )
   const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
   const canLinkSelected = canLinkAsTransfer(ledger.movements, visibleSelectedIds)
 
@@ -1139,10 +1150,10 @@ export function PrivateLedger({
           <p>Mostrati {movementPage.shown} di {movementPage.total} movimenti</p>
           <ul className="ledger-list">
             {movementPage.items.map(m => {
-              const pair = findTransferPair(ledger.movements, m)
+              const pair = transferPairs.get(m.id)
               const cat = m.categoryId ? categoryMap.get(m.categoryId) : undefined
               const isEditing = editingMovementId === m.id
-              const isSelected = visibleSelectedIds.includes(m.id)
+              const isSelected = visibleSelectedSet.has(m.id)
               const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
               const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
               return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>

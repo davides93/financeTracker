@@ -52,6 +52,48 @@ export function countUncategorizedMovements(
   return count
 }
 
+export function buildTransferPairMap(movements: readonly Movement[] = []): Map<string, Movement> {
+  const groups = new Map<string, Movement[]>()
+  for (const movement of movements) {
+    if (!movement.transferGroup) continue
+    const legs = groups.get(movement.transferGroup)
+    if (legs) legs.push(movement)
+    else groups.set(movement.transferGroup, [movement])
+  }
+
+  const pairs = new Map<string, Movement>()
+  for (const legs of groups.values()) {
+    if (legs.length < 2) continue
+    const first = legs[0]
+    const second = legs.find(m => m.id !== first.id)
+    if (!second) continue
+    for (const leg of legs) {
+      if (!pairs.has(leg.id)) {
+        pairs.set(leg.id, leg.id === first.id ? second : first)
+      }
+    }
+  }
+  return pairs
+}
+
+export function deriveVisibleSelection(
+  selectedMovementIds: readonly string[],
+  periodIds: ReadonlySet<string>,
+): { visibleSelectedIds: string[]; visibleSelectedSet: Set<string> } {
+  const visibleSelectedSet = new Set<string>()
+  if (selectedMovementIds.length === 0 || periodIds.size === 0) {
+    return { visibleSelectedIds: [], visibleSelectedSet }
+  }
+  const visibleSelectedIds: string[] = []
+  for (const id of selectedMovementIds) {
+    if (periodIds.has(id)) {
+      visibleSelectedIds.push(id)
+      visibleSelectedSet.add(id)
+    }
+  }
+  return { visibleSelectedIds, visibleSelectedSet }
+}
+
 export type MovementFilters = {
   query?: string
   accountId?: string
