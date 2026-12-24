@@ -1,14 +1,24 @@
 import { isValidIsoDate } from './formatters.ts'
 import type { RevolutSnapshot } from './RevolutInvestments'
-import type { Report } from './portfolioReport'
+import type { Account, Report, Scenario } from './portfolioReport'
 
-export type Quote = { broker_ticker: string; isin: string; ticker: string; market: string; currency: string; price: number; source: string }
+export type Quote = {
+  broker_ticker: string
+  isin: string
+  ticker: string
+  market: string
+  currency: string
+  price: number
+  source: string
+  cost_basis_eur?: number
+}
 export type QuoteFile = { as_of: string; quotes: Quote[]; fx_rates?: Record<string, number> }
-export type ValuationRow = Quote & { quantity: number; value_native: number; fx_rate: number | null; value_eur: number | null }
+export type CostBasisMetrics = { cost_basis_eur?: number; unrealized_gain_eur?: number; return_pct?: number }
+export type ValuationRow = Quote & CostBasisMetrics & { quantity: number; value_native: number; fx_rate: number | null; value_eur: number | null }
 export type CashConversion = { currency: string; amount: number; fx_rate: number | null; value_eur: number | null }
 export type MissingPosition = { broker_ticker: string; currency: string; quantity: string; isin?: string }
 export type ValuationAcknowledgments = { stale_quotes?: boolean; snapshot_warnings?: boolean }
-export type Valuation = {
+export type Valuation = CostBasisMetrics & {
   as_of: string
   total_eur: number
   rows: ValuationRow[]
@@ -26,6 +36,8 @@ export type SnapshotSummary = { first_transaction: string; last_transaction: str
 export type SavedValuation = {
   value: Valuation
   previousInitialEur: number
+  /** Presente quando prima della conferma non c’era alcuna stima Revolut da conservare. */
+  noPreviousEstimate?: true
   snapshotSummary?: SnapshotSummary
   confirmedAt: string
   previousReport?: Report
@@ -57,15 +69,16 @@ export function getPreviousInitialEur(saved: { previousInitialEur?: number; prev
 }
 export function createSavedValuation(
   value: Valuation,
-  previousReport: Report,
+  previousReport: Report | undefined,
   snapshot: RevolutSnapshot,
   confirmedAt = new Date().toISOString(),
 ): SavedValuation {
-  const rawPrevious = previousReport.config?.accounts?.revolut?.initial_eur
+  const rawPrevious = previousReport?.config?.accounts?.revolut?.initial_eur
   const previousInitialEur = typeof rawPrevious === 'number' && Number.isFinite(rawPrevious) ? rawPrevious : 0
   return {
     value,
     previousInitialEur,
+    ...(previousReport?.config?.accounts?.revolut ? {} : { noPreviousEstimate: true as const }),
     snapshotSummary: {
       first_transaction: snapshot.first_transaction,
       last_transaction: snapshot.last_transaction,
@@ -82,8 +95,32 @@ export function normalizeSavedValuation(saved: SavedValuation): SavedValuation {
     previousInitialEur,
     confirmedAt: saved.confirmedAt,
   }
+  if (saved.noPreviousEstimate === true) normalized.noPreviousEstimate = true
   if (snapshotSummary) normalized.snapshotSummary = snapshotSummary
   return normalized
+}
+
+export const DEFAULT_SCENARIO_RATES: Record<string, number> = {
+  avverso: -0.02,
+  invariato: 0,
+  esempio: 0.05,
+  favorevole: 0.08,
+}
+
+export function roundCents(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+export function computeCostBasisMetrics(marketValueEur: number, costBasisEur: number): {
+  unrealized_gain_eur: number
+  return_pct?: number
+} {
+  if (!Number.isFinite(marketValueEur) || !Number.isFinite(costBasisEur) || costBasisEur < 0) {
+    throw new Error('Valore di mercato o costo di carico non valido.')
+  }
+  const unrealized_gain_eur = roundCents(marketValueEur - costBasisEur)
+  const return_pct = costBasisEur > 0 ? unrealized_gain_eur / costBasisEur : undefined
+  return { unrealized_gain_eur, ...(return_pct !== undefined ? { return_pct } : {}) }
 }
 
 const day = 86400000
@@ -247,6 +284,9 @@ export function parseQuotes(text: string, today = new Date().toISOString().slice
     if (typeof q.price !== 'number' || !Number.isFinite(q.price) || q.price <= 0) {
       throw new Error(`${label}: prezzo non valido (atteso un numero positivo).`)
     }
+    if (q.cost_basis_eur !== undefined && (typeof q.cost_basis_eur !== 'number' || !Number.isFinite(q.cost_basis_eur) || q.cost_basis_eur < 0)) {
+      throw new Error(`${label}: costo di carico non valido (atteso un numero non negativo).`)
+    }
     if (!isNonEmptyBoundedString(q.source) || !/^https:\/\//.test(q.source)) {
       throw new Error(`${label}: fonte non valida (indica un indirizzo HTTPS verificabile).`)
     }
@@ -302,7 +342,17 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
     const value_native = quantity * q.price
     const fx_rate = resolveFxRate(quotes.fx_rates, q.currency)
     const value_eur = fx_rate !== null ? value_native * fx_rate : null
-    rows.push({ ...q, quantity, value_native, fx_rate, value_eur })
+    const row: ValuationRow = { ...q, quantity, value_native, fx_rate, value_eur }
+    const rawCostBasis = q.cost_basis_eur ?? p.cost_basis_eur
+    delete row.cost_basis_eur
+    if (rawCostBasis !== undefined && (!Number.isFinite(rawCostBasis) || rawCostBasis < 0)) {
+      blockers.push(`Costo di carico non valido per ${p.broker_ticker}.`)
+    } else if (rawCostBasis !== undefined) {
+      row.cost_basis_eur = roundCents(rawCostBasis)
+      // Senza cambio non esiste un controvalore in euro: il costo resta, il rendimento no.
+      if (value_eur !== null) Object.assign(row, computeCostBasisMetrics(value_eur, row.cost_basis_eur))
+    }
+    rows.push(row)
   }
 
   let cash_eur = 0
@@ -333,13 +383,23 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
     blockers.push(`Cambio ${currency}/EUR non disponibile.`)
   }
   if (missing.length) blockers.push('Copertura incompleta delle posizioni.')
-  const total_eur = Math.round((cash_eur + rows.reduce((sum, row) => sum + (row.value_eur ?? 0), 0)) * 100) / 100
+  const total_eur = roundCents(cash_eur + rows.reduce((sum, row) => sum + (row.value_eur ?? 0), 0))
   if (!Number.isFinite(total_eur) || total_eur < 0) blockers.push('Totale non valido.')
+
+  const hasCompleteCostBasis = missing_fx.length === 0 && (rows.length > 0
+    ? rows.every(row => row.cost_basis_eur !== undefined)
+    : cash_eur >= 0 && missing.length === 0)
+  let costMetrics: CostBasisMetrics = {}
+  if (hasCompleteCostBasis && Number.isFinite(total_eur) && total_eur >= 0 && cash_eur >= 0) {
+    const cost_basis_eur = roundCents(cash_eur + rows.reduce((sum, row) => sum + (row.cost_basis_eur ?? 0), 0))
+    costMetrics = { cost_basis_eur, ...computeCostBasisMetrics(total_eur, cost_basis_eur) }
+  }
+
   return {
     as_of: quotes.as_of,
     total_eur,
     rows,
-    cash_eur: Math.round(cash_eur * 100) / 100,
+    cash_eur: roundCents(cash_eur),
     cash_breakdown,
     missing,
     missing_positions,
@@ -348,6 +408,7 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
     blockers,
     stale_quotes,
     snapshot_warnings,
+    ...costMetrics,
   }
 }
 
@@ -358,13 +419,16 @@ function monthDate(start: Date, months: number) {
   return date.toISOString().slice(0, 10)
 }
 // Same convention as forecasting/scenarios.py: ACT/365.25, contributions at day end.
-export function applyValuation(report: Report, value: Valuation, acknowledgments: ValuationAcknowledgments = {}): Report {
-  if (value.blockers.length || !report.config.accounts.revolut) throw new Error('Valorizzazione incompleta o conto Revolut assente.')
-  if (value.stale_quotes && !acknowledgments.stale_quotes) throw new Error('Conferma esplicitamente l’uso di quotazioni più vecchie di sette giorni.')
-  if (value.snapshot_warnings && !acknowledgments.snapshot_warnings) throw new Error('Conferma esplicitamente di aver verificato gli eventi societari (come frazionamenti o dividendi) o le anomalie dello storico Revolut.')
-  if (Object.values(report.config.accounts).some(a => a.as_of > value.as_of)) throw new Error('La data delle quotazioni precede un conto nel rapporto.')
-  const accounts = { ...report.config.accounts, revolut: { ...report.config.accounts.revolut, initial_eur: value.total_eur, as_of: value.as_of } }
-  const start = new Date(value.as_of)
+export function recalculateScenarios(
+  accounts: Record<string, Account>,
+  startDate: string,
+  existingResults?: Record<string, Scenario>,
+  options?: { fillMissingRates?: boolean },
+): Record<string, Scenario> {
+  if (!isValidIsoDate(startDate)) throw new Error('Data di partenza degli scenari non valida.')
+  const accountKeys = Object.keys(accounts)
+  if (!accountKeys.length) throw new Error('Nessun conto disponibile per calcolare gli scenari.')
+  const start = new Date(startDate)
   const end = monthDate(start, 60)
   const checkpoints = new Set(Array.from({ length: 61 }, (_, i) => monthDate(start, i)))
   const events: Record<string, Record<string, number>> = {}
@@ -378,16 +442,35 @@ export function applyValuation(report: Report, value: Valuation, acknowledgments
     }
     for (const [date, amount] of Object.entries(events[key])) if (amount) checkpoints.add(date)
   }
-  const results = Object.fromEntries(Object.entries(report.results).map(([name, scenario]) => {
+
+  const scenarioRateMap: Record<string, Record<string, number>> = existingResults && Object.keys(existingResults).length > 0
+    ? Object.fromEntries(Object.entries(existingResults).map(([name, scenario]) => {
+        const rates: Record<string, number> = {}
+        const fallbackRate = DEFAULT_SCENARIO_RATES[name] ?? 0
+        for (const key of accountKeys) {
+          if (Object.hasOwn(scenario.rates, key)) {
+            rates[key] = scenario.rates[key]
+          } else if (options?.fillMissingRates) {
+            rates[key] = fallbackRate
+          }
+        }
+        return [name, rates]
+      }))
+    : Object.fromEntries(Object.entries(DEFAULT_SCENARIO_RATES).map(([name, rate]) => [
+        name,
+        Object.fromEntries(accountKeys.map(key => [key, rate])),
+      ]))
+
+  return Object.fromEntries(Object.entries(scenarioRateMap).map(([name, rates]) => {
     const balances = Object.fromEntries(Object.entries(accounts).map(([k, a]) => [k, a.initial_eur]))
     const initial = Object.values(balances).reduce((a, b) => a + b, 0)
     let contributed = 0, previous = +start
-    for (const key of Object.keys(accounts)) if (!Number.isFinite(scenario.rates[key]) || scenario.rates[key] <= -1) throw new Error('Tasso mancante o non valido.')
+    for (const key of accountKeys) if (!Number.isFinite(rates[key]) || rates[key] <= -1) throw new Error('Tasso mancante o non valido.')
     const path = [...checkpoints].sort().map(date => {
       const dt = (Date.parse(date) - previous) / day / 365.25
-      for (const key of Object.keys(accounts)) {
+      for (const key of accountKeys) {
         const payment = events[key][date] ?? 0
-        balances[key] = balances[key] * (1 + scenario.rates[key]) ** dt + payment
+        balances[key] = balances[key] * (1 + rates[key]) ** dt + payment
         contributed += payment
       }
       previous = Date.parse(date)
@@ -395,7 +478,54 @@ export function applyValuation(report: Report, value: Valuation, acknowledgments
       if (!Number.isFinite(total_eur)) throw new Error('Scenario fuori intervallo.')
       return { date, total_eur, capital_without_returns_eur: initial + contributed }
     })
-    return [name, { rates: scenario.rates, path, final: path[path.length - 1] }]
+    return [name, { rates, path, final: path[path.length - 1] }]
   }))
+}
+
+export function applyValuation(report: Report | undefined, value: Valuation, acknowledgments: ValuationAcknowledgments = {}): Report {
+  if (value.blockers.length) throw new Error('Valorizzazione incompleta o bloccata.')
+  if (value.stale_quotes && !acknowledgments.stale_quotes) throw new Error('Conferma esplicitamente l’uso di quotazioni più vecchie di sette giorni.')
+  if (value.snapshot_warnings && !acknowledgments.snapshot_warnings) throw new Error('Conferma esplicitamente di aver verificato gli eventi societari (come frazionamenti o dividendi) o le anomalie dello storico Revolut.')
+  const costFields = value.cost_basis_eur !== undefined
+    ? {
+        cost_basis_eur: value.cost_basis_eur,
+        unrealized_gain_eur: value.unrealized_gain_eur,
+        ...(value.return_pct !== undefined ? { return_pct: value.return_pct } : {}),
+      }
+    : {}
+  if (!report) {
+    const accounts: Record<string, Account> = {
+      revolut: {
+        initial_eur: value.total_eur,
+        as_of: value.as_of,
+        ...costFields,
+      },
+    }
+    const results = recalculateScenarios(accounts, value.as_of)
+    return {
+      config: { accounts },
+      results,
+      audit: { snapshot_cash_difference_eur: null },
+    }
+  }
+  if (Object.values(report.config.accounts).some(a => a.as_of > value.as_of)) throw new Error('La data delle quotazioni precede un conto nel rapporto.')
+  const hadRevolut = Object.hasOwn(report.config.accounts, 'revolut')
+  const existingRevolut = report.config.accounts.revolut
+  const nextRevolut: Account = {
+    ...(existingRevolut ?? {}),
+    initial_eur: value.total_eur,
+    as_of: value.as_of,
+    ...costFields,
+  }
+  if (value.cost_basis_eur === undefined) {
+    delete nextRevolut.cost_basis_eur
+    delete nextRevolut.unrealized_gain_eur
+    delete nextRevolut.return_pct
+  }
+  const accounts: Record<string, Account> = {
+    ...report.config.accounts,
+    revolut: nextRevolut,
+  }
+  const results = recalculateScenarios(accounts, value.as_of, report.results, { fillMissingRates: !hadRevolut })
   return { ...report, config: { accounts }, results }
 }

@@ -435,6 +435,41 @@ test('buildQuoteTemplate generates starter JSON for open positions only with saf
   const parsed = parseQuotes(JSON.stringify(filled), '2026-11-06')
   assert.equal(parsed.quotes.length, 2)
 })
+test('bootstraps a standalone Report with default five-year scenarios when no prior report exists', () => {
+  const value = valueRevolut(snapshot, parseQuotes(JSON.stringify(quotes), '2026-11-06'), '2026-11-06')
+  const bootstrapped = applyValuation(undefined, value)
+  assert.equal(bootstrapped.config.accounts.revolut.initial_eur, 200)
+  assert.equal(bootstrapped.config.accounts.revolut.as_of, '2026-11-06')
+  assert.ok(bootstrapped.results.avverso)
+  assert.ok(bootstrapped.results.invariato)
+  assert.ok(bootstrapped.results.esempio)
+  assert.ok(bootstrapped.results.favorevole)
+  assert.equal(bootstrapped.results.invariato.final.total_eur, 200)
+  assert.equal(bootstrapped.results.invariato.final.date, '2031-11-06')
+  assert.ok(bootstrapped.results.esempio.final.total_eur > 200)
+  assert.ok(bootstrapped.results.avverso.final.total_eur < 200)
+})
+test('computes cost basis, unrealized gain, and return percentage on Revolut valuation rows and account', () => {
+  const quotesWithCost = {
+    as_of: '2026-11-06',
+    quotes: [{ ...quotes.quotes[0], cost_basis_eur: 80 }],
+  }
+  const value = valueRevolut(snapshot, parseQuotes(JSON.stringify(quotesWithCost), '2026-11-06'), '2026-11-06')
+  assert.equal(value.rows[0].value_eur, 100)
+  assert.equal(value.rows[0].cost_basis_eur, 80)
+  assert.equal(value.rows[0].unrealized_gain_eur, 20)
+  assert.equal(value.rows[0].return_pct, 0.25)
+  assert.equal(value.cost_basis_eur, 180)
+  assert.equal(value.unrealized_gain_eur, 20)
+  assert.ok(value.return_pct !== undefined && Math.abs(value.return_pct - 20 / 180) < 1e-12)
+
+  const bootstrapped = applyValuation(undefined, value)
+  assert.equal(bootstrapped.config.accounts.revolut.cost_basis_eur, 180)
+  assert.equal(bootstrapped.config.accounts.revolut.unrealized_gain_eur, 20)
+
+  // Reject negative cost_basis_eur in quote JSON
+  assert.throws(() => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [{ ...quotes.quotes[0], cost_basis_eur: -1 }] }), '2026-11-06'))
+})
 test('parseQuotes reports clean JSON syntax and field-specific errors with 1-based index and ticker', () => {
   const baseQuote = quotes.quotes[0]
   assert.throws(

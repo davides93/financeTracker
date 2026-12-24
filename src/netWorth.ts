@@ -335,7 +335,7 @@ export function computeNetWorth(
   const investmentAccounts: InvestmentAccountSummary[] = Object.entries(ledger.portfolio?.config.accounts ?? {}).map(
     ([key, account]) => ({
       key,
-      label: investmentLabels[key] ?? key,
+      label: account.label ?? investmentLabels[key] ?? key,
       cents: Math.round(account.initial_eur * 100),
       asOf: account.as_of,
     }),

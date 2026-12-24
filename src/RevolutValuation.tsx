@@ -3,8 +3,10 @@ import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatCurrency, formatEur } from './formatters'
 import { formatItalianDate, formatItalianDateTime } from './formatDate'
-import { applyValuation, buildQuoteTemplate, createSavedValuation, getPreviousInitialEur, parsePositiveNumber, parseQuotes, validateQuote, valueRevolut } from './revolutPricing'
+import { buildQuoteTemplate, createSavedValuation, getPreviousInitialEur, parsePositiveNumber, parseQuotes, validateQuote, valueRevolut } from './revolutPricing'
 import type { SavedValuation, SnapshotSummary, MissingPosition, Quote, QuoteFile, Valuation } from './revolutPricing'
+import { applyRevolutValuation } from './manualPortfolio'
+import type { ManualPortfolioAccount } from './manualPortfolio'
 import { FormErrorSummary, FormField } from './FormField'
 import { LiveStatus } from './LiveStatus'
 import { useAsyncGuard } from './useAsyncGuard'
@@ -21,6 +23,7 @@ type InlineQuoteDraft = {
   source: string
 }
 
+const returnPercent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' })
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
 
 function positionKey(p: { broker_ticker: string; currency: string }) {
@@ -67,13 +70,13 @@ function parseInlineQuote(position: MissingPosition, draft: InlineQuoteDraft): {
   return { quote: candidate }
 }
 
-export function RevolutValuation({ snapshot, report, saved, save, onNotify, embedded = false }: {
-  snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
-  save: (report: Report, saved: SavedValuation) => Promise<void>
+export function RevolutValuation({ snapshot, report, manualAccounts, saved, save, onNotify, embedded = false }: {
+  snapshot?: RevolutSnapshot; report?: Report; manualAccounts?: ManualPortfolioAccount[]; saved?: SavedValuation
+  save: (report: Report, saved: SavedValuation, manualAccounts?: ManualPortfolioAccount[]) => Promise<void>
   onNotify?: (message: string) => void
   embedded?: boolean
 }) {
-  const [preview, setPreview] = useState<{ baseQuotes: QuoteFile; baseValue: Valuation; snapshot: RevolutSnapshot; report: Report }>()
+  const [preview, setPreview] = useState<{ baseQuotes: QuoteFile; baseValue: Valuation; snapshot: RevolutSnapshot; report?: Report }>()
   const [inlineQuotes, setInlineQuotes] = useState<Record<string, InlineQuoteDraft>>({})
   const [inlineFx, setInlineFx] = useState<Record<string, string>>({})
   const [checked, setChecked] = useState(false)
@@ -167,7 +170,7 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify, embe
     needsWarningsAck
 
   const Wrapper = embedded ? 'div' : 'article'
-  const wrapperClass = embedded ? `drawer-step-card${snapshot && report ? ' is-active' : ''}` : 'panel investment-panel'
+  const wrapperClass = embedded ? `drawer-step-card${snapshot ? ' is-active' : ''}` : 'panel investment-panel'
 
   function downloadTemplate() {
     if (!snapshot) return
@@ -186,7 +189,7 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify, embe
       ? <h4 ref={headingRef} tabIndex={-1} className="drawer-step-title">2. Valorizza posizioni</h4>
       : <h2 ref={headingRef} tabIndex={-1}>Valorizza le posizioni Revolut</h2>}
     <p className="drawer-muted-note">Carica le quotazioni JSON multi-valuta offline con tassi <code>fx_rates</code> verso EUR opzionali. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; puoi completare inline eventuali prezzi o cambi mancanti e confermare esplicitamente quotazioni datate o eventi societari nello storico.</p>
-    {!snapshot || !report ? <p className="drawer-muted-note">{!snapshot && !report ? 'Salva prima lo storico Revolut e un rapporto investimenti.' : !snapshot ? 'Completa il passo 1 salvando gli estratti Revolut.' : 'Importa un rapporto investimenti nella sezione sopra per valorizzare Revolut.'}</p> : <>
+    {!snapshot ? <p className="drawer-muted-note">{embedded ? 'Completa il passo 1 salvando gli estratti Revolut.' : 'Salva prima lo storico Revolut per valorizzare le posizioni.'}</p> : <>
       <div className="drawer-inline-actions">
         <button type="button" className="quiet-button" disabled={busy} onClick={downloadTemplate}>Scarica modello JSON</button>
       </div>
@@ -271,7 +274,14 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify, embe
           ).join(' · ')}
         </p>
       )}
-      <p>Stima attuale: {formatEur(preview.report.config.accounts.revolut?.initial_eur ?? 0)}. Confermando, gli scenari ripartono dalla data delle quotazioni per cinque anni, con i PAC e tassi del rapporto. Gli altri conti mantengono le ultime valorizzazioni disponibili.</p>
+      <p>
+        {computedValue.cost_basis_eur !== undefined
+          ? <>Costo di carico {formatEur(computedValue.cost_basis_eur)} · Plus/minusvalenza {formatEur(computedValue.unrealized_gain_eur ?? 0)} · Rendimento {computedValue.return_pct !== undefined ? returnPercent.format(computedValue.return_pct) : 'Non disponibile'}</>
+          : 'Costo di carico e plus/minusvalenza: Non disponibile.'}
+      </p>
+      {preview.report
+        ? <p>Stima attuale: {formatEur(preview.report.config.accounts.revolut?.initial_eur ?? 0)}. Confermando, gli scenari ripartono dalla data delle quotazioni per cinque anni, con i PAC e tassi del rapporto. Gli altri conti mantengono le ultime valorizzazioni disponibili.</p>
+        : <p>Nessun rapporto investimenti precedente. Confermando verrà creato un nuovo rapporto autonomo con gli scenari standard a cinque anni a partire dalla data delle quotazioni.</p>}
       <ul>
         {computedValue.rows.map(row => (
           <li key={`${row.broker_ticker}:${row.currency}`}>
@@ -280,7 +290,9 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify, embe
               ? `${row.quantity} × ${formatEur(row.price)} = ${formatEur(row.value_eur ?? row.value_native)}`
               : row.value_eur !== null && row.fx_rate !== null
                 ? `${row.quantity} × ${formatCurrency(row.price, row.currency)} = ${formatCurrency(row.value_native, row.currency)} (× ${row.fx_rate} = ${formatEur(row.value_eur)})`
-                : `${row.quantity} × ${formatCurrency(row.price, row.currency)} = ${formatCurrency(row.value_native, row.currency)} (cambio ${row.currency}/EUR mancante)`}{' '}
+                : `${row.quantity} × ${formatCurrency(row.price, row.currency)} = ${formatCurrency(row.value_native, row.currency)} (cambio ${row.currency}/EUR mancante)`}
+            {row.cost_basis_eur !== undefined && ` · Costo ${formatEur(row.cost_basis_eur)}`}
+            {row.unrealized_gain_eur !== undefined && ` · P&L ${formatEur(row.unrealized_gain_eur)} (${row.return_pct !== undefined ? returnPercent.format(row.return_pct) : 'Non disponibile'})`}{' '}
             · <a href={row.source} target="_blank" rel="noreferrer">Fonte dichiarata</a>
           </li>
         ))}
@@ -422,11 +434,11 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify, embe
           void run(async () => {
             // Compute only after explicit confirmation; persist report and evidence atomically.
             const confirmedValue = computedValue
-            const next = applyValuation(preview.report, confirmedValue, {
+            const next = applyRevolutValuation(preview.report, manualAccounts ?? [], confirmedValue, {
               stale_quotes: ackStaleQuotes,
               snapshot_warnings: ackSnapshotWarnings,
             })
-            await save(next, createSavedValuation(confirmedValue, preview.report, preview.snapshot))
+            await save(next.report, createSavedValuation(confirmedValue, next.previousReport, preview.snapshot), manualAccounts && next.manualAccounts)
             focusHandoff.arm()
             setPreview(undefined)
             resetOverrides()
@@ -439,7 +451,7 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify, embe
       </div>
     </div>}
     {saved && <details className="drawer-details"><summary>Ultima valorizzazione confermata · {formatItalianDate(saved.value.as_of)} · {formatEur(saved.value.total_eur)}</summary>
-      <p>Confermata il {formatItalianDateTime(saved.confirmedAt)}. Stima precedente conservata: {formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
+      <p>Confermata il {formatItalianDateTime(saved.confirmedAt)}. Stima precedente conservata: {saved.noPreviousEstimate ? 'Nessuna (primo rapporto)' : formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
       <ul>
         {saved.value.rows.map(r => {
           const currency = r.currency || 'EUR'

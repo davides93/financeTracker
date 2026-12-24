@@ -394,11 +394,13 @@ function App() {
             onStartDemo={startDemo}
           />
         : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')}
+        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} manualAccounts={vault.ledger.manualPortfolio ?? []}
+            save={(portfolio, manualPortfolio) => saveLedgerPatch({ portfolio, ...(manualPortfolio && { manualPortfolio }) }, 'Report portafoglio aggiornato.')}
+            saveManualPortfolio={(manualPortfolio, portfolio) => saveLedgerPatch({ manualPortfolio, portfolio }, 'Portafoglio aggiornato.')}
             revolutSnapshot={vault.ledger.revolutInvestments}
             revolutValuation={vault.ledger.revolutValuation}
             saveRevolutSnapshot={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')}
-            saveRevolutValuation={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />
+            saveRevolutValuation={(portfolio, revolutValuation, manualPortfolio) => saveLedgerPatch({ portfolio, revolutValuation, ...(manualPortfolio && { manualPortfolio }) }, 'Valorizzazione Revolut salvata.')} />
         </div>
         : <PrivateLedger
             page={activeNav}
