@@ -1,6 +1,6 @@
 import { parseEurCents } from './formatters.ts'
 import { accountCurrency, DEFAULT_CURRENCY, normalizeCurrency } from './formatters.ts'
-import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Movement, RecurringSchedule, SharedExpense, Space } from './ledgerVault.ts'
+import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Movement, RecurringSchedule, SavingsGoal, SharedExpense, Space } from './ledgerVault.ts'
 import { normalizeMovementNotes } from './transactionTags.ts'
 import { findMovementLink, linkedMovementMessage, releaseSharedMovements, withoutShare } from './movementLinks.ts'
 
@@ -27,6 +27,12 @@ export const emptyHistory = (): LedgerHistory => ({ past: [], future: [] })
 export function pushHistory(history: LedgerHistory, previousLedger: Ledger, label: string): LedgerHistory {
   const past = [...history.past, { ledger: previousLedger, label }].slice(-MAX_HISTORY)
   return { past, future: [] }
+}
+
+/** Applies a change that is not an undoable step (such as preferences) to every saved snapshot, so undo and redo keep it. */
+export function updateHistorySnapshots(history: LedgerHistory, updater: (ledger: Ledger) => Ledger): LedgerHistory {
+  const apply = (snapshot: HistorySnapshot) => ({ ...snapshot, ledger: updater(snapshot.ledger) })
+  return { past: history.past.map(apply), future: history.future.map(apply) }
 }
 
 export function popUndo(history: LedgerHistory, currentLedger: Ledger): { target: HistorySnapshot; history: LedgerHistory } | null {
@@ -784,5 +790,16 @@ export function deleteSharedExpense(ledger: Ledger, spaceId: string, expenseId: 
     spaces: ledger.spaces.map(s =>
       s.id === spaceId ? { ...s, expenses: s.expenses.filter(e => e.id !== expenseId) } : s,
     ),
+  }
+}
+
+// An undo can remove the goal while its form is open: saving then puts it back instead of losing the edit.
+export function saveGoal(ledger: Ledger, goal: SavingsGoal): Ledger {
+  const goals = ledger.goals ?? []
+  return {
+    ...ledger,
+    goals: goals.some(item => item.id === goal.id)
+      ? goals.map(item => (item.id === goal.id ? goal : item))
+      : [...goals, goal],
   }
 }

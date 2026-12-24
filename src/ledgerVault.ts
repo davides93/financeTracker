@@ -163,6 +163,22 @@ export type Space = {
   expenses: SharedExpense[]
   settlements?: SpaceSettlement[]
 }
+export type ForecastCapitalBase = 'cash' | 'net-worth'
+export type ForecastSettings = {
+  capitalBase: ForecastCapitalBase
+  monthlySavingsCents?: number
+  annualReturnPct: number
+  horizonYears: number
+  inflationPct: number
+  showPurchasingPower?: boolean
+}
+export type SavingsGoal = {
+  id: string
+  title: string
+  targetCents: number
+  targetDate: string
+  monthlyTargetCents?: number
+}
 export type Ledger = {
   accounts: Account[]
   movements: Movement[]
@@ -178,6 +194,8 @@ export type Ledger = {
   budgets?: CategoryBudget[]
   recurringSchedules?: RecurringSchedule[]
   fxRatesToEur?: Record<string, FxRateToEur>
+  goals?: SavingsGoal[]
+  forecastSettings?: ForecastSettings
 }
 
 export type VaultErrorCode =
@@ -322,7 +340,12 @@ function parseLedger(plaintext: string): Ledger {
     ((parsed as Ledger).fxRatesToEur !== undefined &&
       (typeof (parsed as Ledger).fxRatesToEur !== 'object' ||
         (parsed as Ledger).fxRatesToEur === null ||
-        Array.isArray((parsed as Ledger).fxRatesToEur)))
+        Array.isArray((parsed as Ledger).fxRatesToEur))) ||
+    ((parsed as Ledger).goals !== undefined && !Array.isArray((parsed as Ledger).goals)) ||
+    ((parsed as Ledger).forecastSettings !== undefined &&
+      (typeof (parsed as Ledger).forecastSettings !== 'object' ||
+        (parsed as Ledger).forecastSettings === null ||
+        Array.isArray((parsed as Ledger).forecastSettings)))
   ) {
     throw new VaultError(
       'invalid-schema',

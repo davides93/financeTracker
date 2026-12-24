@@ -24,9 +24,11 @@ import {
   popRedo,
   popUndo,
   pushHistory,
+  saveGoal,
   setFxRatesToEur,
   unlinkTransfer,
   updateAccount,
+  updateHistorySnapshots,
   updateMovement,
   updateSharedExpense,
   updateSpace,
@@ -686,4 +688,53 @@ test('deleteSpace removes shared recurring schedules targeting the deleted space
   const afterDelete = deleteSpace(ledger, 'sp-1')
   assert.equal(afterDelete.spaces.length, 1)
   assert.deepEqual(afterDelete.recurringSchedules?.map(s => s.id), ['sh-2'])
+})
+
+test('undoing an earlier edit keeps savings goals, and undo/redo keep forecast preferences', () => {
+  const goal = { id: 'g-1', title: 'Fondo', targetCents: 1_000_00, targetDate: '2028-01-01' }
+  const settings = { capitalBase: 'cash' as const, annualReturnPct: 3, horizonYears: 10, inflationPct: 2 }
+
+  const withAccount = addAccount(empty, { name: 'Conto', provider: 'ING', opening: 100 }, 'a-1')
+  let history = pushHistory(emptyHistory(), empty, 'Conto aggiunto')
+
+  // A goal is its own undo step: the first undo removes the goal only, not the account.
+  const withGoal: Ledger = { ...withAccount, goals: [goal] }
+  history = pushHistory(history, withAccount, 'Obiettivo aggiunto.')
+
+  // Preferences add no step and reach every snapshot.
+  const setPreferences = (ledger: Ledger): Ledger => ({ ...ledger, forecastSettings: settings })
+  const current = setPreferences(withGoal)
+  history = updateHistorySnapshots(history, setPreferences)
+  assert.equal(history.past.length, 2)
+
+  const first = popUndo(history, current)!
+  assert.equal(first.target.label, 'Obiettivo aggiunto.')
+  assert.equal(first.target.ledger.accounts.length, 1)
+  assert.equal(first.target.ledger.goals, undefined)
+  assert.deepEqual(first.target.ledger.forecastSettings, settings)
+
+  const second = popUndo(first.history, first.target.ledger)!
+  assert.equal(second.target.ledger.accounts.length, 0)
+  assert.deepEqual(second.target.ledger.forecastSettings, settings)
+
+  const changed = updateHistorySnapshots(second.history, ledger => ({ ...ledger, forecastSettings: { ...settings, horizonYears: 20 } }))
+  const redo = popRedo(changed, second.target.ledger)!
+  assert.equal(redo.target.ledger.accounts.length, 1)
+  assert.equal(redo.target.ledger.forecastSettings?.horizonYears, 20)
+})
+
+test('saving a goal that an undo removed puts it back, with its undo step', () => {
+  const goal = { id: 'g-1', title: 'Fondo', targetCents: 1_000_00, targetDate: '2028-01-01' }
+  const empty: Ledger = { accounts: [], movements: [], spaces: [] }
+  const added = saveGoal(empty, goal)
+  assert.deepEqual(added.goals, [goal])
+
+  // The form stays open on g-1 while the undo removes it.
+  const undone = popUndo(pushHistory(emptyHistory(), empty, 'Obiettivo aggiunto.'), added)!.target.ledger
+  assert.equal(undone.goals, undefined)
+  const edited = { ...goal, title: 'Fondo nuovo' }
+  assert.deepEqual(saveGoal(undone, edited).goals, [edited])
+
+  const other = { ...goal, id: 'g-2' }
+  assert.deepEqual(saveGoal({ ...empty, goals: [goal, other] }, edited).goals, [edited, other])
 })

@@ -4,10 +4,11 @@ import './App.css'
 import './controls.css'
 import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
+import { ForecastStudio } from './ForecastStudio'
 import { VaultGate } from './VaultGate'
 import type { Ledger, unlockVault } from './ledgerVault'
 import { createSampleLedger } from './sampleLedger'
-import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
+import { emptyHistory, popRedo, popUndo, pushHistory, updateHistorySnapshots } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
 import { probeLocalCopilotAvailability } from './localCopilotModel'
 import { nativeStorage } from './vaultStorage'
@@ -22,6 +23,7 @@ type Vault = Awaited<ReturnType<typeof unlockVault>>
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
 const MOBILE_QUERY = '(max-width: 760px)'
 const TOAST_DURATION_MS = 6000
+const BUSY_RETRY_MS = 25
 
 type VaultFocusTarget = 'portfolio' | 'ledger-unlocked' | 'vault-locked' | null
 
@@ -53,6 +55,7 @@ function App() {
   const vaultRef = useRef<Vault | undefined>(vault)
   const historyRef = useRef<LedgerHistory>(history)
   const busyRef = useRef(false)
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve())
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
 
@@ -147,6 +150,42 @@ function App() {
     }
   }, [])
 
+  // With a label the change is an undoable step; without one it is a preference that undo and redo must keep.
+  // Changes wait for their turn, so a preference saved in the background never collides with another operation.
+  const saveLedgerUpdate = useCallback((updater: (current: Ledger) => Ledger, label?: string) => {
+    const save = vaultRef.current?.save
+    const task = saveQueueRef.current.then(async () => {
+      while (busyRef.current) await new Promise(resolve => setTimeout(resolve, BUSY_RETRY_MS))
+      const currentVault = vaultRef.current
+      if (!currentVault || currentVault.save !== save) return
+      busyRef.current = true
+      if (label) setSaving(true)
+      try {
+        const next = updater(currentVault.ledger)
+        await currentVault.save(next, currentVault.ledger)
+        if (vaultRef.current?.save !== currentVault.save) return
+        const updatedVault: Vault = { ...currentVault, ledger: next }
+        const nextHistory = label
+          ? pushHistory(historyRef.current, currentVault.ledger, label)
+          : updateHistorySnapshots(historyRef.current, updater)
+        vaultRef.current = updatedVault
+        historyRef.current = nextHistory
+        setVault(updatedVault)
+        setHistory(nextHistory)
+        // "Annulla" next to the notice undoes the last step, so the notice must name that step.
+        if (label) {
+          setStatusNotice(label)
+          setStatusError('')
+        }
+      } finally {
+        busyRef.current = false
+        if (label) setSaving(false)
+      }
+    })
+    saveQueueRef.current = task.catch(() => {})
+    return task
+  }, [])
+
   const handleUndo = useCallback(async () => {
     const currentVault = vaultRef.current
     if (!currentVault || busyRef.current) return
@@ -223,6 +262,9 @@ function App() {
   const notify = useCallback((message: string) => {
     toastSeqRef.current += 1
     setToast({ id: toastSeqRef.current, message })
+  }, [])
+
+  useEffect(() => {
     if (nativeStorage) return
     let active = true
     void probeLocalCopilotAvailability({ nativeStorage }).then(available => {
@@ -393,8 +435,24 @@ function App() {
             onFocusHandled={clearVaultFocus}
             onStartDemo={startDemo}
           />
-        : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} manualAccounts={vault.ledger.manualPortfolio ?? []}
+        : activeNav === 'Previsioni'
+        ? <ForecastStudio
+            ledger={vault.ledger}
+            save={saveLedgerUpdate}
+            saving={saving}
+            isDemo={isDemo}
+            onExitDemo={exitDemo}
+            onLock={handleLock}
+            onNotify={notify}
+            focusHeading={vaultFocus === 'portfolio'}
+            onFocusHandled={clearVaultFocus}
+            copilotAvailable={copilotAvailable}
+            copilotOpen={copilotOpen}
+            onToggleCopilot={toggleCopilot}
+            onCloseCopilot={closeCopilot}
+          />
+        : activeNav === 'Portafoglio'
+        ? <div className="investment"><Portfolio showForecast={false} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} manualAccounts={vault.ledger.manualPortfolio ?? []}
             save={(portfolio, manualPortfolio) => saveLedgerPatch({ portfolio, ...(manualPortfolio && { manualPortfolio }) }, 'Report portafoglio aggiornato.')}
             saveManualPortfolio={(manualPortfolio, portfolio) => saveLedgerPatch({ manualPortfolio, portfolio }, 'Portafoglio aggiornato.')}
             revolutSnapshot={vault.ledger.revolutInvestments}

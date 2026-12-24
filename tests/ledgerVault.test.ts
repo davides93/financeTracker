@@ -577,3 +577,40 @@ test('round-trips a three-person space, its recurring payer and its settlements 
   assert.equal(expense?.splits?.reduce((sum, share) => sum + share.cents, 0), 9_000)
   assert.equal(afterPosting.ledger.spaces[0].settlements?.length, 2)
 })
+
+test('decrypts legacy vaults without goals or forecastSettings and persists new goals across lock/unlock', async () => {
+  const legacyPayload: Ledger = {
+    accounts: [{ id: 'a1', name: 'Conto Corrente', provider: 'ING', opening: 1200000 }],
+    movements: [
+      { id: 'm1', account: 'a1', date: '2026-05-01', label: 'Stipendio', cents: 240000, kind: 'income' },
+      { id: 'm2', account: 'a1', date: '2026-05-10', label: 'Affitto', cents: -100000, kind: 'expense' },
+    ],
+    spaces: [],
+  }
+  const legacyV1 = await createLegacyV1Envelope(PASSPHRASE, legacyPayload)
+  store.set(STORAGE_KEY, legacyV1)
+
+  const unlocked = await unlockVault(PASSPHRASE)
+  assert.equal(unlocked.ledger.goals, undefined)
+  assert.equal(unlocked.ledger.forecastSettings, undefined)
+
+  const nextLedger: Ledger = {
+    ...unlocked.ledger,
+    forecastSettings: {
+      capitalBase: 'cash',
+      monthlySavingsCents: 65000,
+      annualReturnPct: 4.5,
+      horizonYears: 12,
+      inflationPct: 2,
+      showPurchasingPower: true,
+    },
+    goals: [
+      { id: 'g1', title: 'Fondo emergenza', targetCents: 1500000, targetDate: '2027-10-01', monthlyTargetCents: 40000 },
+    ],
+  }
+  await unlocked.save(nextLedger, unlocked.ledger)
+
+  const reopened = await unlockVault(PASSPHRASE)
+  assert.deepEqual(reopened.ledger.forecastSettings, nextLedger.forecastSettings)
+  assert.deepEqual(reopened.ledger.goals, nextLedger.goals)
+})
