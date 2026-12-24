@@ -23,7 +23,9 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
 .profile:hover, .profile.active { background: #2d3832; color: #fff; }
 .workspace:focus { outline: none; }
 [tabindex="-1"]:focus:not(:focus-visible) { outline: none; box-shadow: none; }
-.profile > .icon { margin-left: auto; }
+.profile > .icon, .profile > .profile-icon { margin-left: auto; }
+.profile-icon { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
+.vault-status-dot { display: none; }
 .profile strong, .profile small { display: block; }
 .profile strong { font-size: 12px; }
 .profile small { color: var(--sidebar-muted); font-size: 11px; margin-top: 2px; }
@@ -45,8 +47,9 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
 }
 
 @media (max-width: 760px) {
+  :root { --mobile-header-height: 60px; scroll-padding-top: var(--mobile-header-height); }
   .app-shell { flex-direction: column; }
-  .sidebar { position: static; width: 100%; height: auto; padding: 0; flex-direction: column; align-items: stretch; }
+  .sidebar { position: sticky; top: 0; z-index: 8; width: 100%; height: auto; padding: 0; flex-direction: column; align-items: stretch; }
   .sidebar-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #2a362f; }
   .sidebar-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .sidebar-lock-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; color: #9eb0a5; font-size: 12px; font-weight: 500; letter-spacing: .01em; white-space: nowrap; flex-shrink: 0; user-select: none; }
@@ -55,13 +58,15 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
   .brand-mark { width: 14px; height: 18px; flex-shrink: 0; }
   .profile { display: inline-flex; align-items: center; gap: 6px; margin-top: 0; width: auto; padding: 7px 10px; border: 1px solid #324037; background: #222c26; border-radius: 8px; font-size: 13px; font-weight: 500; color: #e4e8e5; white-space: nowrap; }
   .profile:hover, .profile.active { background: #2d3b32; color: #fff; }
-  .profile > .icon { margin-left: 0; width: 15px; height: 15px; flex-shrink: 0; color: #91c4a0; }
+  .profile > .icon, .profile > .profile-icon { margin-left: 0; color: #91c4a0; }
+  .profile > .icon, .profile .profile-icon .icon { width: 15px; height: 15px; flex-shrink: 0; }
+  .vault-status-dot { display: block; position: absolute; top: -2px; right: -2px; width: 6px; height: 6px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 1.5px #222c26; }
   .profile strong { font-size: 13px; font-weight: 500; }
-  .profile small { display: none; }
+  .profile small { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   .menu-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid #43564a; background: #2d3b32; border-radius: 8px; color: #fff; font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: .2s ease; }
   .menu-toggle:hover { background: #35463b; }
   .menu-toggle .icon { width: 16px; height: 16px; flex-shrink: 0; }
-  .sidebar nav { margin: 0; display: grid; gap: 4px; padding: 8px 12px 14px; border-bottom: 1px solid #2a362f; }
+  .sidebar nav { position: absolute; top: 100%; inset-inline: 0; margin: 0; display: grid; gap: 4px; padding: 8px 12px 14px; background: #202824; border-bottom: 1px solid #2a362f; max-height: calc(100vh - var(--mobile-header-height)); max-height: calc(100dvh - var(--mobile-header-height)); overflow-y: auto; overscroll-behavior: contain; box-shadow: 0 14px 28px #20282433; }
   .sidebar nav[hidden] { display: none; }
   .nav-item { width: 100%; padding: 10px 12px; gap: 12px; font-size: 14px; border-radius: 8px; }
   .nav-item .icon { margin: 0; width: 17px; height: 17px; flex-shrink: 0; }
@@ -74,6 +79,7 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
 }
 
 @media (max-width: 430px) {
+  :root { --mobile-header-height: 52px; }
   .sidebar-bar { padding: 10px 12px; }
   .sidebar-actions { gap: 6px; }
   .sidebar-lock-badge { gap: 5px; padding: 2px 0; font-size: 11.5px; }

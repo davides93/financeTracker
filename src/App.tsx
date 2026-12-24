@@ -25,6 +25,12 @@ const MOBILE_QUERY = '(max-width: 760px)'
 const TOAST_DURATION_MS = 6000
 const BUSY_RETRY_MS = 25
 
+function scrollToPageTop() {
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+  }
+}
+
 type VaultFocusTarget = 'portfolio' | 'ledger-unlocked' | 'vault-locked' | null
 
 function App() {
@@ -294,7 +300,7 @@ function App() {
       if (event.key !== 'Escape') return
       event.preventDefault()
       setMenuOpen(false)
-      menuButtonRef.current?.focus()
+      menuButtonRef.current?.focus({ preventScroll: true })
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -308,6 +314,7 @@ function App() {
   const navigateTo = useCallback((target: string) => {
     setVaultFocus(null)
     setActiveNav(target)
+    scrollToPageTop()
     if (target === 'Profilo') setCopilotOpen(false)
   }, [])
 
@@ -315,11 +322,12 @@ function App() {
     if (locked) return
     setVaultFocus(null)
     setActiveNav(target)
+    scrollToPageTop()
     if (target === 'Profilo') closeCopilot()
     if (isMobile) {
       setMenuOpen(false)
       if (moveFocusToWorkspace) {
-        requestAnimationFrame(() => workspaceRef.current?.focus())
+        requestAnimationFrame(() => workspaceRef.current?.focus({ preventScroll: true }))
       }
     }
   }
@@ -335,16 +343,21 @@ function App() {
     </button>
   )
 
+  const profileStatus = isDemo ? 'Modalità esempio' : vault ? 'Archivio aperto' : 'Accesso e privacy'
   const profileButton = (
     <button
       type="button"
       disabled={locked}
       className={!locked && activeNav === 'Profilo' ? 'profile active' : 'profile'}
       aria-current={!locked && activeNav === 'Profilo' ? 'page' : undefined}
+      title={profileStatus}
       onClick={() => selectNav('Profilo')}
     >
-      <Icon name="lock" />
-      <span><strong>Profilo</strong><small>{isDemo ? 'Modalità esempio' : vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
+      <span className="profile-icon">
+        <Icon name="lock" />
+        {vault && <span className="vault-status-dot" aria-hidden="true" />}
+      </span>
+      <span><strong>Profilo</strong><small>{profileStatus}</small></span>
     </button>
   )
 
