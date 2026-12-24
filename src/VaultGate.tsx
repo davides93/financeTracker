@@ -17,9 +17,10 @@ const vaultFieldLabels: Record<string, string> = {
   confirmDestructive: 'Conferma azione',
 }
 
-export function VaultGate({ onUnlock, focusHeading, onFocusHandled }: {
+export function VaultGate({ onUnlock, focusHeading, onFocusHandled, onStartDemo }: {
   onUnlock: (vault: Vault) => void
   focusHeading?: boolean
+  onStartDemo?: () => void
   onFocusHandled?: () => void
 }) {
   const [vaultExists, setVaultExists] = useState(() => hasVault())
@@ -271,6 +272,26 @@ export function VaultGate({ onUnlock, focusHeading, onFocusHandled }: {
             </button>
           </div>
         </form>
+
+        {onStartDemo && (
+          <>
+            <hr className="vault-divider" />
+            <div className="vault-demo-row">
+              <div className="vault-demo-copy">
+                <h3>Oppure prova Orizzonte subito</h3>
+                <p>Esplora Panoramica, Conti, Spese e Portafoglio con dati di esempio in memoria. Nulla viene salvato sul dispositivo.</p>
+              </div>
+              <button
+                type="button"
+                className="vault-demo-button"
+                disabled={busy}
+                onClick={onStartDemo}
+              >
+                Esplora con dati di esempio
+              </button>
+            </div>
+          </>
+        )}
 
         <hr className="vault-divider" />
 

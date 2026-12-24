@@ -8,6 +8,7 @@ import { Portfolio } from './Portfolio'
 import { PrivateLedger } from './PrivateLedger'
 import { VaultGate } from './VaultGate'
 import type { Ledger, unlockVault } from './ledgerVault'
+import { createSampleLedger } from './sampleLedger'
 import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
 import { formatDocumentTitle } from './documentTitle'
@@ -26,6 +27,7 @@ function App() {
   const [activeNav, setActiveNav] = useState(demo ? 'Spese' : 'Panoramica')
   const [vault, setVault] = useState<Vault | undefined>(() => demo ? demoVault() : undefined)
   const [vaultFocus, setVaultFocus] = useState<VaultFocusTarget>(null)
+  const [isDemo, setIsDemo] = useState(false)
   const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
   const [saving, setSaving] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
@@ -55,6 +57,7 @@ function App() {
     historyRef.current = cleared
     setMenuOpen(false)
     setVault(unlocked)
+    setIsDemo(false)
     setHistory(cleared)
     setStatusNotice('')
     setStatusError('')
@@ -66,10 +69,47 @@ function App() {
     historyRef.current = cleared
     setMenuOpen(false)
     setVault(undefined)
+    setIsDemo(false)
     setHistory(cleared)
     setStatusNotice('')
     setStatusError('')
     setVaultFocus('vault-locked')
+    setMenuOpen(false)
+  }, [])
+
+  const startDemo = useCallback(() => {
+    const initialLedger = createSampleLedger()
+    let currentLedger = initialLedger
+    const save = async (next: Ledger, previous: Ledger = currentLedger) => {
+      if (previous !== currentLedger) {
+        throw new Error('Archivio aggiornato durante l’operazione. Riprova.')
+      }
+      currentLedger = next
+    }
+    const demoVault: Vault = { ledger: initialLedger, save }
+    const cleared = emptyHistory()
+    vaultRef.current = demoVault
+    historyRef.current = cleared
+    setVault(demoVault)
+    setIsDemo(true)
+    setHistory(cleared)
+    setStatusNotice('')
+    setStatusError('')
+    setActiveNav('Panoramica')
+    setMenuOpen(false)
+  }, [])
+
+  const exitDemo = useCallback(() => {
+    const cleared = emptyHistory()
+    vaultRef.current = undefined
+    historyRef.current = cleared
+    setVault(undefined)
+    setIsDemo(false)
+    setHistory(cleared)
+    setStatusNotice('')
+    setStatusError('')
+    setActiveNav('Panoramica')
+    setMenuOpen(false)
   }, [])
 
   const commitLedger = useCallback(async (next: Ledger, label: string) => {
@@ -228,7 +268,7 @@ function App() {
       onClick={() => selectNav('Profilo')}
     >
       <Icon name="lock" />
-      <span><strong>Profilo</strong><small>{vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
+      <span><strong>Profilo</strong><small>{isDemo ? 'Modalità esempio' : vault ? 'Archivio aperto' : 'Accesso e privacy'}</small></span>
     </button>
   )
 
@@ -297,19 +337,22 @@ function App() {
           onUnlock={handleUnlock}
           focusHeading={vaultFocus === 'vault-locked'}
           onFocusHandled={clearVaultFocus}
+          onStartDemo={startDemo}
         />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={navigateTo} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
+        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
           {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')} />}
           {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />}
         </div>
         : <PrivateLedger
             page={activeNav}
             vault={vault}
+            isDemo={isDemo}
             saving={saving}
             focusHeading={vaultFocus === 'ledger-unlocked'}
             onFocusHandled={clearVaultFocus}
             onLock={handleLock}
+            onExitDemo={exitDemo}
             onNavigate={navigateTo}
             onCommit={commitLedger}
             canUndo={history.past.length > 0}

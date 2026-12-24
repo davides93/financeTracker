@@ -4,7 +4,7 @@ type Account = { initial_eur: number; as_of: string; monthly_eur?: number; weekl
 type Point = { total_eur: number; date: string; capital_without_returns_eur: number }
 type Scenario = { final: Point; path: Point[]; rates: Record<string, number> }
 type DirectaHistory = { valuations: number; from: string; through: string; movements: { date: string; description: string; amount: number }[] }
-export type Report = { config: { accounts: Record<string, Account> }; results: Record<string, Scenario>; audit: { snapshot_cash_difference_eur: number | null }; directa_history?: DirectaHistory }
+export type Report = { config: { currency?: 'EUR'; accounts: Record<string, Account> }; results: Record<string, Scenario>; audit: { snapshot_cash_difference_eur: number | null }; directa_history?: DirectaHistory }
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Struttura del rapporto non valida.')
