@@ -1,3 +1,4 @@
+import { parseEurCents } from './formatters.ts'
 import type { Account, Ledger, Movement, SharedExpense, Space } from './ledgerVault'
 
 export const MAX_HISTORY = 30
@@ -36,11 +37,11 @@ export function popRedo(history: LedgerHistory, currentLedger: Ledger): { target
 }
 
 export function parseCents(value: string): number {
-  const normalized = value.trim().replace(',', '.')
-  if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
+  const cents = parseEurCents(value.trim())
+  if (Number.isNaN(cents)) {
     throw new Error('Inserisci un importo con al massimo due decimali.')
   }
-  return Math.round(Number(normalized) * 100)
+  return cents
 }
 
 export function formatCentsInput(cents: number): string {
