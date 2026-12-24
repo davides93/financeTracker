@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import json
 import math
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from forecasting.core import (
     max_abs_log_return,
     metrics,
     read_series,
+    save_json,
     seasonal,
     windows,
     write_price_series_csv,
@@ -130,6 +132,35 @@ class EvaluationTests(unittest.TestCase):
 
             with self.assertRaises(FileExistsError):
                 write_price_series_csv(tuple_path, rows)
+
+    def test_save_json_creates_parents_writes_utf8_and_rejects_existing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            nested_path = Path(folder) / "nested" / "dir" / "report.json"
+            payload = {"status": "ok", "currency": "€", "items": [1, 2]}
+            save_json(nested_path, payload)
+
+            raw_bytes = nested_path.read_bytes()
+            text = raw_bytes.decode("utf-8")
+            self.assertTrue(text.endswith("\n"))
+            self.assertEqual(text, json.dumps(payload, indent=2) + "\n")
+            self.assertEqual(json.loads(text), payload)
+
+            str_path = str(Path(folder) / "from-str" / "report.json")
+            save_json(str_path, payload)
+            self.assertEqual(Path(str_path).read_bytes(), raw_bytes)
+
+            with self.assertRaises(FileExistsError):
+                save_json(nested_path, {"status": "overwrite"})
+            self.assertEqual(nested_path.read_bytes(), raw_bytes)
+
+    def test_save_json_rejects_nan_and_infinity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for index, bad_value in enumerate(
+                [float("nan"), float("inf"), float("-inf")]
+            ):
+                target = Path(folder) / f"bad-{index}.json"
+                with self.assertRaises(ValueError):
+                    save_json(target, {"value": bad_value})
 
 
 if __name__ == "__main__":
