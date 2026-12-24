@@ -9,6 +9,7 @@ import {
 } from './categoriesBudgets.ts'
 import type { DueScheduleItem } from './recurringSchedules.ts'
 import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
+import { extractTags, normalizeTag } from './transactionTags.ts'
 
 export type MovementKindFilter = '' | Movement['kind']
 
@@ -19,6 +20,7 @@ export type MovementFilters = {
   categoryId: string
   from: string
   through: string
+  tags?: readonly string[]
 }
 
 export type DeriveMovementFilterOptions = {
@@ -31,6 +33,7 @@ export type DeriveMovementFilterOptions = {
   validCategoryIds?: ReadonlySet<string>
   from?: string
   through?: string
+  tags?: readonly string[]
 }
 
 export const EMPTY_MOVEMENT_FILTERS: MovementFilters = {
@@ -49,7 +52,8 @@ export function hasActiveMovementFilters(filters: Partial<MovementFilters>): boo
     || filters.kind
     || filters.categoryId
     || filters.from
-    || filters.through,
+    || filters.through
+    || (filters.tags && filters.tags.length > 0),
   )
 }
 
@@ -162,6 +166,9 @@ export function derivePeriodMovements(
   const categoryId = opts.categoryId ?? ''
   const validCategoryIds = opts.validCategoryIds
 
+  const normalizedTags = opts.tags && opts.tags.length > 0
+    ? opts.tags.map(normalizeTag).filter((t): t is string => t !== null)
+    : []
   const period: Movement[] = []
   let periodIncome = 0
   let periodExpenses = 0
@@ -180,12 +187,18 @@ export function derivePeriodMovements(
         continue
       }
     }
+    if (normalizedTags.length > 0) {
+      if (!movement.notes) continue
+      const movementTags = extractTags(movement.notes)
+      if (!normalizedTags.every(tag => movementTags.includes(tag))) continue
+    }
     if (normalizedQuery) {
       const resolvedAccount = accountNames?.get(movement.account) ?? 'Conto'
       if (
         !movement.label.toLowerCase().includes(normalizedQuery)
         && !movement.date.toLowerCase().includes(normalizedQuery)
         && !resolvedAccount.toLowerCase().includes(normalizedQuery)
+        && !(movement.notes?.toLowerCase().includes(normalizedQuery) ?? false)
       ) {
         continue
       }
@@ -460,6 +473,7 @@ export function buildPrivateLedgerCopilotContext({
           ...(trimmedQuery ? { ricerca: trimmedQuery } : {}),
           ...(filters?.account ? { conto: accountName(filters.account) } : {}),
           ...(filters?.kind ? { tipo: filters.kind } : {}),
+          ...(filters?.tags && filters.tags.length > 0 ? { tag: filters.tags } : {}),
           numeroMovimenti: periodCount,
           ...(periodIncome !== undefined ? { entrate: money(periodIncome) } : {}),
           uscite: money(periodExpenses),
@@ -491,6 +505,7 @@ export function buildPrivateLedgerCopilotContext({
         }),
         movimentiRecenti: sortedPeriod.slice(0, 12).map(m => {
           const categoryName = m.categoryId ? categoryMap?.get(m.categoryId)?.name : undefined
+          const tags = extractTags(m.notes)
           return {
             data: m.date,
             descrizione: m.label,
@@ -498,6 +513,8 @@ export function buildPrivateLedgerCopilotContext({
             importo: money(m.cents),
             tipo: m.kind,
             ...(categoryName ? { categoria: categoryName } : {}),
+            ...(m.notes ? { note: m.notes } : {}),
+            ...(tags.length > 0 ? { tag: tags } : {}),
           }
         }),
         ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),

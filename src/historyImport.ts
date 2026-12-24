@@ -12,6 +12,7 @@ import type {
 } from './ledgerVault'
 import { matchPreparedPayeeRule, preparePayeeRules } from './categoriesBudgets.ts'
 import { isOppositeLeg } from './ledgerOperations.ts'
+import { MAX_MOVEMENT_NOTES_LENGTH } from './transactionTags.ts'
 
 export type RawCsvRow = {
   lineNumber: number
@@ -29,6 +30,7 @@ export type CsvColumnIndices = {
   state: number
   type: number
   externalId: number
+  notes: number
 }
 
 export type CsvRowError = {
@@ -102,7 +104,7 @@ const HEADER_SYNONYMS: Record<keyof CsvColumnMapping, string[]> = {
   ],
   label: [
     'descrizione', 'description', 'causale', 'dettagli', 'details', 'merchant',
-    'beneficiario', 'descrizione operazione', 'memo', 'payee', 'narrative', 'motivo',
+    'beneficiario', 'descrizione operazione', 'payee', 'narrative', 'motivo',
   ],
   amount: [
     'importo', 'amount', 'importo eur', 'importo (eur)', 'valore', 'totale', 'amount (eur)',
@@ -118,6 +120,7 @@ const HEADER_SYNONYMS: Record<keyof CsvColumnMapping, string[]> = {
   state: ['state', 'stato', 'status'],
   type: ['type', 'tipo', 'tipologia', 'categoria'],
   externalId: ['id', 'transaction id', 'id transazione', 'riferimento', 'reference', 'cro', 'trn'],
+  notes: ['memo', 'note', 'notes', 'commento', 'annotazioni'],
 }
 
 export function stripBom(text: string): string {
@@ -273,47 +276,78 @@ export function detectHeaderRow(rows: RawCsvRow[]): number {
   return bestIndex
 }
 
+function findHeader(normalized: string[], synonyms: string[], used: Set<number>): number {
+  // First pass: exact match
+  for (const syn of synonyms) {
+    const idx = normalized.findIndex((h, i) => !used.has(i) && h === syn)
+    if (idx >= 0) return idx
+  }
+  // Second pass: substring match
+  for (const syn of synonyms) {
+    if (syn.length < 4) continue
+    const idx = normalized.findIndex((h, i) => !used.has(i) && h.includes(syn))
+    if (idx >= 0) return idx
+  }
+  return -1
+}
+
+// "memo" used to be a description synonym. Returns the Memo column that older imports
+// used as description, so their duplicate fingerprints can still be recognized.
+function legacyMemoLabelColumn(headers: string[]): number {
+  const normalized = headers.map(normalizeHeader)
+  const date = findHeader(normalized, HEADER_SYNONYMS.date, new Set())
+  const synonyms = [...HEADER_SYNONYMS.label]
+  synonyms.splice(synonyms.indexOf('payee'), 0, 'memo')
+  const label = findHeader(normalized, synonyms, new Set([date]))
+  return normalized[label]?.includes('memo') ? label : -1
+}
+
 export function guessColumnIndices(headers: string[]): CsvColumnIndices {
   const normalized = headers.map(normalizeHeader)
   const used = new Set<number>()
 
   const findMatch = (field: keyof CsvColumnMapping): number => {
-    const synonyms = HEADER_SYNONYMS[field]
-    // First pass: exact match
-    for (const syn of synonyms) {
-      const idx = normalized.findIndex((h, i) => !used.has(i) && h === syn)
-      if (idx >= 0) {
-        used.add(idx)
-        return idx
-      }
-    }
-    // Second pass: substring match
-    for (const syn of synonyms) {
-      if (syn.length < 4) continue
-      const idx = normalized.findIndex((h, i) => !used.has(i) && h.includes(syn))
-      if (idx >= 0) {
-        used.add(idx)
-        return idx
-      }
-    }
-    return -1
+    const idx = findHeader(normalized, HEADER_SYNONYMS[field], used)
+    if (idx >= 0) used.add(idx)
+    return idx
+  }
+
+  const date = findMatch('date')
+  let label = findMatch('label')
+  const amount = findMatch('amount')
+  const debit = findMatch('debit')
+  const credit = findMatch('credit')
+  const currency = findMatch('currency')
+  const fee = findMatch('fee')
+  const state = findMatch('state')
+  const type = findMatch('type')
+  const externalId = findMatch('externalId')
+  let notes = findMatch('notes')
+
+  if (label < 0 && notes >= 0) {
+    label = notes
+    notes = -1
   }
 
   return {
-    date: findMatch('date'),
-    label: findMatch('label'),
-    amount: findMatch('amount'),
-    debit: findMatch('debit'),
-    credit: findMatch('credit'),
-    currency: findMatch('currency'),
-    fee: findMatch('fee'),
-    state: findMatch('state'),
-    type: findMatch('type'),
-    externalId: findMatch('externalId'),
+    date,
+    label,
+    amount,
+    debit,
+    credit,
+    currency,
+    fee,
+    state,
+    type,
+    externalId,
+    notes,
   }
 }
 
-export function indicesToColumnMapping(headers: string[], indices: CsvColumnIndices): CsvColumnMapping {
+export function indicesToColumnMapping(
+  headers: string[],
+  indices: Omit<CsvColumnIndices, 'notes'> & { notes?: number },
+): CsvColumnMapping {
   const nameAt = (idx: number) => (idx >= 0 && idx < headers.length ? headers[idx] : undefined)
   return {
     date: nameAt(indices.date) ?? '',
@@ -326,6 +360,7 @@ export function indicesToColumnMapping(headers: string[], indices: CsvColumnIndi
     state: nameAt(indices.state),
     type: nameAt(indices.type),
     externalId: nameAt(indices.externalId),
+    notes: nameAt(indices.notes ?? -1),
   }
 }
 
@@ -352,6 +387,7 @@ export function applySavedColumnMapping(headers: string[], saved: CsvColumnMappi
     state: resolve(saved.state, guessed.state),
     type: resolve(saved.type, guessed.type),
     externalId: resolve(saved.externalId, guessed.externalId),
+    notes: resolve(saved.notes, guessed.notes),
   }
 }
 
@@ -521,6 +557,11 @@ export function headerLabel(headers: string[], index: number, fallback: string):
   return fallback
 }
 
+async function movementId(account: string, identity: unknown[]) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
+  return 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
 export async function prepareHistoryWithOptions(
   text: string,
   account: string,
@@ -552,6 +593,7 @@ export async function prepareHistoryWithOptions(
     state: options.columns?.state ?? guessed.state,
     type: options.columns?.type ?? guessed.type,
     externalId: options.columns?.externalId ?? guessed.externalId,
+    notes: options.columns?.notes ?? guessed.notes,
   }
 
   const hasAmount = cols.amount >= 0
@@ -570,7 +612,8 @@ export async function prepareHistoryWithOptions(
   const numberFormat =
     options.numberFormat ?? detectNumberFormat(collectNumberSamples(dataRows, cols))
 
-  const known = new Set(existing.map(m => m.id))
+  const existingIds = new Set(existing.map(m => m.id))
+  const known = new Set(existingIds)
   const validCategoryIds = options.categories
     ? new Set(options.categories.map(c => c.id))
     : undefined
@@ -578,6 +621,8 @@ export async function prepareHistoryWithOptions(
   const categoryByName = new Map((options.categories ?? []).map(category => [category.name.trim().toLowerCase(), category]))
   const newCategories: Category[] = []
   const occurrences = new Map<string, number>()
+  const legacyOccurrences = new Map<string, number>()
+  const legacyLabelColumn = legacyMemoLabelColumn(header)
   const movements: Movement[] = []
   const suggestedTransferIds: string[] = []
   // Other accounts' transfers still waiting for their other side; each one can prove a single row.
@@ -770,11 +815,23 @@ export async function prepareHistoryWithOptions(
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
-    const id = 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+    const id = await movementId(account, identity)
     if (known.has(id)) {
       duplicates++
       continue
+    }
+    const legacyLabel = !extId && legacyLabelColumn >= 0 && legacyLabelColumn !== cols.label
+      ? (cells[legacyLabelColumn] ?? '').trim()
+      : ''
+    if (legacyLabel && legacyLabel.length <= 500) {
+      // Counted apart, and only for rows not already recognized above.
+      const legacyFingerprint = JSON.stringify([rawDateCell, legacyLabel, cents, category || typeVal])
+      const legacyOccurrence = (legacyOccurrences.get(legacyFingerprint) ?? 0) + 1
+      legacyOccurrences.set(legacyFingerprint, legacyOccurrence)
+      if (existingIds.has(await movementId(account, ['content', legacyFingerprint, legacyOccurrence]))) {
+        duplicates++
+        continue
+      }
     }
     known.add(id)
     let categoryId = preparedRules.length > 0 ? matchPreparedPayeeRule(label, preparedRules) : undefined
@@ -795,6 +852,8 @@ export async function prepareHistoryWithOptions(
     const kind = classifyCsvMovementKind(cents, typeVal, label, counterpart >= 0)
     if (counterpart >= 0) counterparts.splice(counterpart, 1)
     if (looksLikeTransfer && kind !== 'transfer') suggestedTransferIds.push(id)
+    const rawNotes = cols.notes >= 0 ? (cells[cols.notes] ?? '').trim() : ''
+    const notes = rawNotes ? rawNotes.slice(0, MAX_MOVEMENT_NOTES_LENGTH).trim() : undefined
     const movement: Movement = {
       id,
       account,
@@ -803,6 +862,7 @@ export async function prepareHistoryWithOptions(
       cents,
       kind,
       ...(categoryId ? { categoryId } : {}),
+      ...(notes ? { notes } : {}),
     }
     movements.push(movement)
   }

@@ -901,3 +901,56 @@ test('indexed visible selection and transfer pair lookups outperform linear scan
     `Expected indexed selection and transfer lookups (${optMs.toFixed(2)} ms) to be at least 80% faster than linear scans (${baselineMs.toFixed(2)} ms)`,
   )
 })
+
+test('derivePeriodMovements searches notes, filters by #tag chips, and exposes note/tag in copilot context', () => {
+  const accounts = [
+    { id: 'a1', name: 'Conto ING', provider: 'ING', opening: 100_000 },
+    { id: 'a2', name: 'Revolut', provider: 'Revolut', opening: 50_000 },
+  ]
+  const accountNames = buildAccountNames(accounts)
+  const movements: Movement[] = [
+    { id: 'm1', account: 'a1', date: '2026-12-01', label: 'Treno Roma', cents: -4_850, kind: 'expense', notes: 'Biglietti trasferta #viaggio-roma #rimborso' },
+    { id: 'm2', account: 'a2', date: '2026-12-02', label: 'Hotel Centro', cents: -12_000, kind: 'expense', notes: 'Prenotazione hotel #viaggio-roma' },
+    { id: 'm3', account: 'a1', date: '2026-12-03', label: 'Abbonamento', cents: -3_900, kind: 'expense', notes: 'Rinnovo mensile #lavoro' },
+    { id: 'm4', account: 'a2', date: '2026-12-04', label: 'Spesa', cents: -2_500, kind: 'expense' },
+  ]
+
+  // Search by word inside notes across all accounts
+  const byNoteText = derivePeriodMovements(movements, '', '', { query: 'prenotazione', accountNames })
+  assert.deepEqual(byNoteText.sortedPeriod.map(m => m.id), ['m2'])
+  assert.equal(byNoteText.periodExpenses, 12_000)
+
+  // Filter by single #tag chip
+  const bySingleTag = derivePeriodMovements(movements, '', '', { tags: ['#viaggio-roma'], accountNames })
+  assert.deepEqual(bySingleTag.sortedPeriod.map(m => m.id), ['m2', 'm1'])
+  assert.equal(bySingleTag.periodExpenses, 16_850)
+
+  // Filter by multiple #tag chips (AND semantics)
+  const byMultiTag = derivePeriodMovements(movements, '', '', { tags: ['#viaggio-roma', '#rimborso'], accountNames })
+  assert.deepEqual(byMultiTag.sortedPeriod.map(m => m.id), ['m1'])
+  assert.equal(byMultiTag.periodExpenses, 4_850)
+
+  // Copilot context includes note and extracted tag array when present, omits when absent
+  const ledger: Ledger = { accounts, movements, spaces: [] }
+  const contextJson = buildPrivateLedgerCopilotContext({
+    page: 'Spese',
+    ledger,
+    from: '',
+    through: '',
+    periodCount: movements.length,
+    periodExpenses: 23_250,
+    sortedPeriod: [...movements].sort((a, b) => b.date.localeCompare(a.date)),
+    accountName: id => accountNames.get(id) ?? 'Conto',
+    balance: (_id, opening) => opening,
+    money: c => `${(c / 100).toFixed(2)} €`,
+  })
+  const parsed = JSON.parse(contextJson) as {
+    movimentiRecenti: Array<{ descrizione: string; note?: string; tag?: string[] }>
+  }
+  const treno = parsed.movimentiRecenti.find(item => item.descrizione === 'Treno Roma')
+  const spesa = parsed.movimentiRecenti.find(item => item.descrizione === 'Spesa')
+  assert.equal(treno?.note, 'Biglietti trasferta #viaggio-roma #rimborso')
+  assert.deepEqual(treno?.tag, ['#viaggio-roma', '#rimborso'])
+  assert.equal(spesa?.note, undefined)
+  assert.equal(spesa?.tag, undefined)
+})

@@ -65,6 +65,7 @@ const EMPTY_INDICES: CsvColumnIndices = {
   state: -1,
   type: -1,
   externalId: -1,
+  notes: -1,
 }
 
 type Props = {
@@ -493,7 +494,8 @@ export function CsvImportWizard({
       m =>
         m.label.toLowerCase().includes(q) ||
         m.date.includes(q) || formatItalianDate(m.date).includes(q) ||
-        KIND_SEARCH_LABELS[m.kind].includes(q),
+        KIND_SEARCH_LABELS[m.kind].includes(q) ||
+        (m.notes?.toLowerCase().includes(q) ?? false),
     )
   }, [resolvedPreviewMovements, searchQuery])
 
@@ -804,6 +806,7 @@ export function CsvImportWizard({
             {columnSelect('Stato movimento', 'state')}
             {columnSelect('Tipo movimento', 'type')}
             {columnSelect('ID esterno', 'externalId')}
+            {columnSelect('Note / Memo', 'notes')}
           </div>
 
           <h3>Formati e gestione errori</h3>
@@ -1042,7 +1045,10 @@ export function CsvImportWizard({
                       return (
                         <tr key={m.id}>
                           <td className="csv-col-nowrap">{formatItalianDate(m.date)}</td>
-                          <td>{m.label}</td>
+                          <td>
+                            <div>{m.label}</div>
+                            {m.notes && <div className="csv-preview-notes">{m.notes}</div>}
+                          </td>
                           <td className="csv-col-nowrap">
                             <select
                               aria-label={`Tipo movimento ${m.label}`}

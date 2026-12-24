@@ -17,6 +17,7 @@ export type CsvColumnMapping = {
   state?: string
   type?: string
   externalId?: string
+  notes?: string
 }
 export type SavedImportProfile = {
   delimiter: CsvDelimiter
@@ -101,6 +102,7 @@ export type Movement = {
   cents: number
   kind: 'income' | 'expense' | 'transfer' | 'adjustment'
   categoryId?: string
+  notes?: string
   transferGroup?: string
   importBatchId?: string
   scheduleId?: string

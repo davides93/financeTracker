@@ -82,6 +82,13 @@ import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from '.
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 import { useFocusHandoff } from './useFocusHandoff'
+import {
+  buildTagSuggestions,
+  collectLedgerTags,
+  getTagColorVariant,
+  MAX_MOVEMENT_NOTES_LENGTH,
+  splitNotesAndTags,
+} from './transactionTags'
 import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
 
@@ -156,6 +163,7 @@ const movementFieldLabels: Record<string, string> = {
   date: 'Data',
   label: 'Descrizione',
   amount: 'Importo in EUR',
+  notes: 'Note (facoltative)',
 }
 
 const spaceFieldLabels: Record<string, string> = {
@@ -382,12 +390,14 @@ export function PrivateLedger({
   const [selectedBudgetMonth, setSelectedBudgetMonth] = useState('')
 
   // Inline editing & confirmation states
+  const [createNotes, setCreateNotes] = useState('')
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null)
   const [reassignTargetId, setReassignTargetId] = useState<string>('')
 
   const [editingMovementId, setEditingMovementId] = useState<string | null>(null)
   const [editMovementKind, setEditMovementKind] = useState<Movement['kind']>('expense')
+  const [editNotes, setEditNotes] = useState('')
   const [editMovementTarget, setEditMovementTarget] = useState('')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [bulkAccount, setBulkAccount] = useState('')
@@ -441,6 +451,13 @@ export function PrivateLedger({
     setConfirmingBulkDelete(false)
     setFilters(EMPTY_MOVEMENT_FILTERS)
   }
+  function setSelectedTags(tags: readonly string[]) {
+    updateFilter('tags', tags)
+  }
+  function toggleTagFilter(tag: string) {
+    const current = filters.tags ?? []
+    setSelectedTags(current.includes(tag) ? current.filter(item => item !== tag) : [...current, tag])
+  }
   function clearBulkSelection() {
     setSelectedIds(new Set())
     setBulkAccount('')
@@ -457,6 +474,20 @@ export function PrivateLedger({
     [ledger.movements],
   )
   const transferPairs = useMemo(() => buildTransferPairMap(ledger.movements), [ledger.movements])
+  const allTags = useMemo(() => collectLedgerTags(ledger.movements), [ledger.movements])
+  const selectedTags = filters.tags
+  const effectiveSelectedTags = useMemo(
+    () => (selectedTags ? allTags.filter(tag => selectedTags.includes(tag)) : []),
+    [selectedTags, allTags],
+  )
+  const createNoteSuggestions = useMemo(
+    () => buildTagSuggestions(createNotes, allTags),
+    [createNotes, allTags],
+  )
+  const editNoteSuggestions = useMemo(
+    () => buildTagSuggestions(editNotes, allTags),
+    [editNotes, allTags],
+  )
   const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
   const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
@@ -490,8 +521,9 @@ export function PrivateLedger({
       accountNames,
       categoryId: effectiveCategoryFilter,
       validCategoryIds,
+      tags: effectiveSelectedTags,
     }),
-    [ledger.movements, filters.from, filters.through, filters.query, filters.account, filters.kind, accountNames, effectiveCategoryFilter, validCategoryIds],
+    [ledger.movements, filters.from, filters.through, filters.query, filters.account, filters.kind, accountNames, effectiveCategoryFilter, validCategoryIds, effectiveSelectedTags],
   )
   useEffect(() => {
     if (filterChangeCount === 0) return
@@ -509,13 +541,13 @@ export function PrivateLedger({
     setSelectedIds(effectiveSelectedIds)
     if (effectiveSelectedIds.size === 0) setConfirmingBulkDelete(false)
   }
-  const filtersActive = hasActiveMovementFilters({ ...filters, categoryId: effectiveCategoryFilter })
+  const filtersActive = hasActiveMovementFilters({ ...filters, categoryId: effectiveCategoryFilter, tags: effectiveSelectedTags })
   const selectedCount = effectiveSelectedIds.size
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const movementResetKey = `${page}|${filters.from}|${filters.through}|${filters.query}|${filters.account}|${filters.kind}|${effectiveCategoryFilter}`
+  const movementResetKey = `${page}|${filters.from}|${filters.through}|${filters.query}|${filters.account}|${filters.kind}|${effectiveCategoryFilter}|${effectiveSelectedTags.join(',')}`
   const { visibleCount: visibleMovements, showMore: showMoreMovements } = useIncrementalPagination(movementResetKey, DEFAULT_PAGE_SIZE)
   const movementsPage = paginateItems(sortedPeriod, visibleMovements)
   const visibleSelectedIds = useMemo(() => Array.from(effectiveSelectedIds), [effectiveSelectedIds])
@@ -1353,7 +1385,7 @@ export function PrivateLedger({
             Cerca
             <input
               type="search"
-              placeholder="Descrizione movimento…"
+              placeholder="Descrizione o note…"
               value={filters.query}
               onChange={e => updateFilter('query', e.target.value)}
             />
@@ -1411,6 +1443,33 @@ export function PrivateLedger({
             Azzera filtri
           </button>
         </div>
+        {allTags.length > 0 && (
+          <div className="tag-filter-bar" role="group" aria-label="Filtra movimenti per tag">
+            <span className="tag-filter-label">Tag:</span>
+            <button
+              type="button"
+              className={effectiveSelectedTags.length === 0 ? 'tag-filter-chip tag-filter-chip-active' : 'tag-filter-chip'}
+              aria-pressed={effectiveSelectedTags.length === 0}
+              onClick={() => setSelectedTags([])}
+            >
+              Tutti i tag
+            </button>
+            {allTags.map(tag => {
+              const active = effectiveSelectedTags.includes(tag)
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  className={active ? 'tag-filter-chip tag-filter-chip-active' : 'tag-filter-chip'}
+                  aria-pressed={active}
+                  onClick={() => toggleTagFilter(tag)}
+                >
+                  {tag}
+                </button>
+              )
+            })}
+          </div>
+        )}
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
           const form = event.currentTarget
@@ -1422,6 +1481,7 @@ export function PrivateLedger({
           const date = field(d, 'date')
           const target = field(d, 'target')
           const rawCategoryId = field(d, 'categoryId')
+          const notes = field(d, 'notes')
           const categoryId = kind !== 'transfer' && rawCategoryId && validCategoryIds.has(rawCategoryId) ? rawCategoryId : undefined
           const nextErrors: FieldErrors = {}
           if (kind === 'transfer' && (!target || target === account)) {
@@ -1431,6 +1491,9 @@ export function PrivateLedger({
           if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
           if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
           else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+          if (notes.length > MAX_MOVEMENT_NOTES_LENGTH) {
+            nextErrors.notes = `Le note possono contenere al massimo ${MAX_MOVEMENT_NOTES_LENGTH} caratteri.`
+          }
           if (Object.keys(nextErrors).length > 0) {
             clearError()
             movementErrors.setErrors(nextErrors)
@@ -1457,6 +1520,7 @@ export function PrivateLedger({
               current => addRecurringSchedule(current, schedule),
               () => {
                 movementErrors.clearErrors()
+                setCreateNotes('')
                 setMovementRecurring(false)
               },
             )
@@ -1473,8 +1537,12 @@ export function PrivateLedger({
               kind,
               targetAccount: target || undefined,
               categoryId: categoryId || undefined,
+              notes: notes || undefined,
             }),
-            () => movementErrors.clearErrors(),
+            () => {
+              movementErrors.clearErrors()
+              setCreateNotes('')
+            },
           )
         }}>
           <FormErrorSummary
@@ -1554,6 +1622,36 @@ export function PrivateLedger({
                 inputMode="decimal"
                 onChange={() => movementErrors.clearField('amount')}
               />
+            )}
+          </FormField>
+          <FormField
+            label="Note (facoltative)"
+            id={movementErrors.fieldId('notes')}
+            error={movementErrors.errors.notes}
+            className="movement-notes-field"
+          >
+            {props => (
+              <>
+                <input
+                  {...props}
+                  name="notes"
+                  value={createNotes}
+                  maxLength={MAX_MOVEMENT_NOTES_LENGTH}
+                  placeholder="Es. Prenotazione hotel #viaggio-roma #rimborso"
+                  list={createNoteSuggestions.length > 0 ? 'create-movement-tag-suggestions' : undefined}
+                  onChange={e => {
+                    setCreateNotes(e.target.value)
+                    movementErrors.clearField('notes')
+                  }}
+                />
+                {createNoteSuggestions.length > 0 && (
+                  <datalist id="create-movement-tag-suggestions">
+                    {createNoteSuggestions.map(suggestion => (
+                      <option key={suggestion} value={suggestion} />
+                    ))}
+                  </datalist>
+                )}
+              </>
             )}
           </FormField>
           <div className="form-submit-slot">
@@ -1794,6 +1892,7 @@ export function PrivateLedger({
                     const isEditing = editingMovementId === m.id
                     const isSelected = effectiveSelectedIds.has(m.id)
                     const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
+                    const noteDisplay = splitNotesAndTags(m.notes)
                     if (isEditing) {
                       return (
                         <tr key={m.id} className="movement-row-editing">
@@ -1841,10 +1940,12 @@ export function PrivateLedger({
                                   targetAccount: target || undefined,
                                   categoryId,
                                   otherLeg: field(d, 'otherLeg') || undefined,
+                                  notes: field(d, 'notes'),
                                 }),
                                 () => {
                                   editMovementErrors.clearAll()
                                   setEditingMovementId(null)
+                                  setEditNotes('')
                                 },
                                 editMovementErrors.setOperationalError,
                               )
@@ -1962,9 +2063,36 @@ export function PrivateLedger({
                                   />
                                 )}
                               </FormField>
+                              <FormField
+                                compact
+                                label="Note (facoltative)"
+                                id={editMovementErrors.fieldId('notes')}
+                                className="inline-notes-field"
+                              >
+                                {props => (
+                                  <>
+                                    <input
+                                      {...props}
+                                      name="notes"
+                                      value={editNotes}
+                                      maxLength={MAX_MOVEMENT_NOTES_LENGTH}
+                                      placeholder="Es. Prenotazione hotel #viaggio-roma #rimborso"
+                                      list={editNoteSuggestions.length > 0 ? 'edit-movement-tag-suggestions' : undefined}
+                                      onChange={e => setEditNotes(e.target.value)}
+                                    />
+                                    {editNoteSuggestions.length > 0 && (
+                                      <datalist id="edit-movement-tag-suggestions">
+                                        {editNoteSuggestions.map(suggestion => (
+                                          <option key={suggestion} value={suggestion} />
+                                        ))}
+                                      </datalist>
+                                    )}
+                                  </>
+                                )}
+                              </FormField>
                               <div className="inline-actions">
                                 <button className="connect" disabled={busy}>Salva</button>
-                                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editMovementErrors.clearAll(); setEditingMovementId(null) }}>Annulla</button>
+                                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editMovementErrors.clearAll(); setEditingMovementId(null); setEditNotes('') }}>Annulla</button>
                               </div>
                               {pair && editMovementKind !== 'transfer' && (
                                 <p className="inline-edit-note">
@@ -2016,6 +2144,25 @@ export function PrivateLedger({
                               ) : category ? <CategoryBadge category={category} /> : null)}
                             </span>
                           )}
+                          {(noteDisplay.text || noteDisplay.tags.length > 0) && (
+                            <div className="ledger-row-notes">
+                              {noteDisplay.text && <span className="ledger-note-text">{noteDisplay.text}</span>}
+                              {noteDisplay.tags.map(tag => {
+                                const active = effectiveSelectedTags.includes(tag)
+                                return (
+                                  <button
+                                    key={tag}
+                                    type="button"
+                                    className={`ledger-tag-chip ledger-tag-chip-${getTagColorVariant(tag)}${active ? ' ledger-tag-chip-active' : ''}`}
+                                    aria-pressed={active}
+                                    onClick={() => toggleTagFilter(tag)}
+                                  >
+                                    {tag}
+                                  </button>
+                                )
+                              })}
+                            </div>
+                          )}
                         </td>
                         <td className="movement-account">{accountName(m.account)}</td>
                         <td>
@@ -2036,6 +2183,7 @@ export function PrivateLedger({
                                 editMovementErrors.clearAll()
                                 setEditingMovementId(m.id)
                                 setEditMovementKind(m.kind)
+                                setEditNotes(m.notes ?? '')
                                 setEditMovementTarget(pair ? (m.cents < 0 ? pair.account : m.account) : '')
                               }}
                             >Modifica</button>
@@ -2350,7 +2498,7 @@ export function PrivateLedger({
             ledger,
             from: filters.from,
             through: filters.through,
-            filters,
+            filters: { ...filters, tags: effectiveSelectedTags },
             periodCount: period.length,
             periodIncome,
             periodExpenses,
