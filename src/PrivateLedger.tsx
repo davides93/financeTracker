@@ -47,16 +47,21 @@ import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pa
 import { AllocationBar } from './ProgressBars'
 import { formatAllocationPct } from './progressBarFormat'
 import {
+  EMPTY_MOVEMENT_FILTERS,
   accountBalanceAt,
+  applyBulkKindChange,
   buildAccountMovementStats,
   buildAccountNames,
   buildPrivateLedgerCopilotContext,
   buildTransferPairMap,
   derivePeriodMovements,
-  deriveVisibleSelection,
+  hasActiveMovementFilters,
   laterCheck,
+  pruneSelectedMovementIds,
   reconcileAccountBalance,
   type LaterCheck,
+  type MovementFilters,
+  type MovementKindFilter,
 } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
@@ -304,6 +309,8 @@ export function PrivateLedger({
   saving,
   focusHeading,
   onFocusHandled,
+  filters: controlledFilters,
+  onFiltersChange,
   onLock,
   onExitDemo,
   onNavigate,
@@ -329,6 +336,8 @@ export function PrivateLedger({
   saving: boolean
   focusHeading?: boolean
   onFocusHandled?: () => void
+  filters?: MovementFilters
+  onFiltersChange?: (next: MovementFilters) => void
   onLock: () => void
   onExitDemo?: () => void
   onNavigate?: (page: string) => void
@@ -352,8 +361,8 @@ export function PrivateLedger({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [commitSeq, setCommitSeq] = useState(0)
   const copilotTriggerRef = useRef<HTMLButtonElement>(null)
-  const [from, setFrom] = useState('')
-  const [through, setThrough] = useState('')
+  const [internalFilters, setInternalFilters] = useState<MovementFilters>(EMPTY_MOVEMENT_FILTERS)
+  const filters = controlledFilters ?? internalFilters
   const [filterChangeCount, setFilterChangeCount] = useState(0)
   const [filterAnnouncement, setFilterAnnouncement] = useState({ text: '', seq: 0 })
   const [confirmingRollbackId, setConfirmingRollbackId] = useState<string | null>(null)
@@ -362,6 +371,7 @@ export function PrivateLedger({
   const [reconcileDateInput, setReconcileDateInput] = useState('')
   const [reconcileBalanceTyped, setReconcileBalanceTyped] = useState(false)
   const [reconcileError, setReconcileError] = useState('')
+  const setFilters = onFiltersChange ?? setInternalFilters
   const today = todayIsoDate()
   const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
   const [movementRecurring, setMovementRecurring] = useState(false)
@@ -369,11 +379,7 @@ export function PrivateLedger({
   const [recDayOfMonth, setRecDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
   const [recWeekendShift, setRecWeekendShift] = useState<WeekendShift>('none')
 
-  const [searchQuery, setSearchQuery] = useState('')
-  const [categoryFilter, setCategoryFilter] = useState('')
   const [selectedBudgetMonth, setSelectedBudgetMonth] = useState('')
-  const [accountFilter, setAccountFilter] = useState('')
-  const [kindFilter, setKindFilter] = useState<Movement['kind'] | ''>('')
 
   // Inline editing & confirmation states
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
@@ -383,9 +389,11 @@ export function PrivateLedger({
   const [editingMovementId, setEditingMovementId] = useState<string | null>(null)
   const [editMovementKind, setEditMovementKind] = useState<Movement['kind']>('expense')
   const [editMovementTarget, setEditMovementTarget] = useState('')
-  const [selectedMovementIds, setSelectedMovementIds] = useState<string[]>([])
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [bulkAccount, setBulkAccount] = useState('')
   const [bulkDate, setBulkDate] = useState('')
+  const [bulkKind, setBulkKind] = useState<'' | 'expense' | 'income'>('')
+  const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false)
 
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
@@ -404,6 +412,7 @@ export function PrivateLedger({
     setConfirmingRollbackId(null)
     setReconcilingAccountId(null)
     setReconcileError('')
+    setConfirmingBulkDelete(false)
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -424,15 +433,21 @@ export function PrivateLedger({
     onHandled: onFocusHandled,
   })
 
-  function resetFilters() {
-    setSearchQuery('')
-    setAccountFilter('')
-    setKindFilter('')
-    setFrom('')
-    setThrough('')
-    setCategoryFilter('')
+  function updateFilter<K extends keyof MovementFilters>(key: K, value: MovementFilters[K]) {
+    setConfirmingBulkDelete(false)
+    setFilters({ ...filters, [key]: value })
   }
-  const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || categoryFilter || from || through)
+  function resetFilters() {
+    setConfirmingBulkDelete(false)
+    setFilters(EMPTY_MOVEMENT_FILTERS)
+  }
+  function clearBulkSelection() {
+    setSelectedIds(new Set())
+    setBulkAccount('')
+    setBulkDate('')
+    setBulkKind('')
+    setConfirmingBulkDelete(false)
+  }
 
   const busy = localBusy || saving
   const ledger = vault.ledger
@@ -446,12 +461,12 @@ export function PrivateLedger({
   const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
   const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
   const effectiveCategoryFilter =
-    page === 'Spese' && categoryFilter && (categoryFilter === UNCATEGORIZED_FILTER || validCategoryIds.has(categoryFilter))
-      ? categoryFilter
+    page === 'Spese' && filters.categoryId && (filters.categoryId === UNCATEGORIZED_FILTER || validCategoryIds.has(filters.categoryId))
+      ? filters.categoryId
       : ''
   const activeBudgetMonth = useMemo(
-    () => selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through),
-    [selectedBudgetMonth, ledger.movements, from, through],
+    () => selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, filters.from, filters.through),
+    [selectedBudgetMonth, ledger.movements, filters.from, filters.through],
   )
   const monthlyBreakdown = useMemo(
     () => computeMonthlyCategoryBreakdown(ledger, activeBudgetMonth),
@@ -467,16 +482,16 @@ export function PrivateLedger({
     () => deriveDueSchedules(allSchedules, today, windowDays, { scope: 'shared' }),
     [allSchedules, today, windowDays],
   )
-  const { period, periodExpenses, sortedPeriod } = useMemo(
-    () => derivePeriodMovements(ledger.movements, from, through, {
-      query: searchQuery,
-      accountId: accountFilter,
-      kind: kindFilter,
+  const { period, periodIncome, periodExpenses, periodNet, sortedPeriod } = useMemo(
+    () => derivePeriodMovements(ledger.movements, filters.from, filters.through, {
+      query: filters.query,
+      account: filters.account,
+      kind: filters.kind,
       accountNames,
       categoryId: effectiveCategoryFilter,
       validCategoryIds,
     }),
-    [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds],
+    [ledger.movements, filters.from, filters.through, filters.query, filters.account, filters.kind, accountNames, effectiveCategoryFilter, validCategoryIds],
   )
   useEffect(() => {
     if (filterChangeCount === 0) return
@@ -485,20 +500,31 @@ export function PrivateLedger({
       setFilterAnnouncement(prev => ({ text, seq: prev.seq + 1 }))
     }, 350)
     return () => window.clearTimeout(timer)
-  }, [filterChangeCount, from, through, periodExpenses, period.length])
+  }, [filterChangeCount, filters.from, filters.through, periodExpenses, period.length])
+  const effectiveSelectedIds = useMemo(
+    () => pruneSelectedMovementIds(selectedIds, period),
+    [selectedIds, period],
+  )
+  if (effectiveSelectedIds.size !== selectedIds.size) {
+    setSelectedIds(effectiveSelectedIds)
+    if (effectiveSelectedIds.size === 0) setConfirmingBulkDelete(false)
+  }
+  const filtersActive = hasActiveMovementFilters({ ...filters, categoryId: effectiveCategoryFilter })
+  const selectedCount = effectiveSelectedIds.size
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const movementResetKey = `${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}`
+  const movementResetKey = `${page}|${filters.from}|${filters.through}|${filters.query}|${filters.account}|${filters.kind}|${effectiveCategoryFilter}`
   const { visibleCount: visibleMovements, showMore: showMoreMovements } = useIncrementalPagination(movementResetKey, DEFAULT_PAGE_SIZE)
   const movementsPage = paginateItems(sortedPeriod, visibleMovements)
-  const periodIds = useMemo(() => new Set(period.map(m => m.id)), [period])
-  const { visibleSelectedIds, visibleSelectedSet } = useMemo(
-    () => deriveVisibleSelection(selectedMovementIds, periodIds),
-    [selectedMovementIds, periodIds],
+  const visibleSelectedIds = useMemo(() => Array.from(effectiveSelectedIds), [effectiveSelectedIds])
+  const visibleSelectedCount = movementsPage.items.reduce(
+    (count, item) => count + (effectiveSelectedIds.has(item.id) ? 1 : 0),
+    0,
   )
-  const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
+  const allVisibleSelected = movementsPage.items.length > 0 && visibleSelectedCount === movementsPage.items.length
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected
   const canLinkSelected = canLinkAsTransfer(ledger.movements, visibleSelectedIds)
 
   async function run(action: () => Promise<void>): Promise<boolean> {
@@ -614,12 +640,26 @@ export function PrivateLedger({
   }
 
   function toggleMovementSelection(id: string) {
-    setSelectedMovementIds(prev => (prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]))
+    setConfirmingBulkDelete(false)
+    setSelectedIds(current => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   }
 
   function toggleSelectAll() {
-    if (allVisibleSelected) setSelectedMovementIds([])
-    else setSelectedMovementIds(sortedPeriod.map(m => m.id))
+    setConfirmingBulkDelete(false)
+    setSelectedIds(current => {
+      const next = new Set(current)
+      if (allVisibleSelected) {
+        for (const item of movementsPage.items) next.delete(item.id)
+      } else {
+        for (const item of movementsPage.items) next.add(item.id)
+      }
+      return next
+    })
   }
 
   const displayError = error || statusError || ''
@@ -1288,32 +1328,46 @@ export function PrivateLedger({
       )}
       {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel">
         <h2>Movimenti personali</h2>
-        <p className="movements-summary">
-          Uscite nel periodo {money(periodExpenses)} · {movementsPage.hasMore
-            ? `Mostrati ${movementsPage.shown} di ${movementsPage.total} movimenti`
-            : `${movementsPage.total} movimenti`}
-        </p>
+        <div className="period-summary" role="group" aria-label="Riepilogo del periodo filtrato">
+          <div className="period-stat">
+            <span>Entrate</span>
+            <strong className={periodIncome > 0 ? 'positive' : undefined}>{money(periodIncome)}</strong>
+          </div>
+          <div className="period-stat">
+            <span>Uscite</span>
+            <strong className={periodExpenses > 0 ? 'negative' : undefined}>{money(periodExpenses)}</strong>
+          </div>
+          <div className="period-stat">
+            <span>Flusso netto</span>
+            <strong className={periodNet > 0 ? 'positive' : periodNet < 0 ? 'negative' : undefined}>{signedMoney(periodNet)}</strong>
+          </div>
+          <div className="period-stat">
+            <span>Movimenti</span>
+            <strong>{`${period.length} ${period.length === 1 ? 'movimento' : 'movimenti'}`}</strong>
+            {movementsPage.hasMore && <small>{`Mostrati ${movementsPage.shown} di ${movementsPage.total} movimenti`}</small>}
+          </div>
+        </div>
         <LiveStatus politeness="polite" visuallyHidden message={filterAnnouncement.text} announcementKey={filterAnnouncement.seq} />
         <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
-          <label className="history-filter-search">
-            <span>Cerca</span>
+          <label className="filter-search">
+            Cerca
             <input
               type="search"
-              placeholder="Cerca descrizione..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="Descrizione movimento…"
+              value={filters.query}
+              onChange={e => updateFilter('query', e.target.value)}
             />
           </label>
-          <label className="history-filter-select">
-            <span>Conto</span>
-            <select value={accountFilter} onChange={e => setAccountFilter(e.target.value)}>
+          <label>
+            Conto
+            <select value={filters.account} onChange={e => updateFilter('account', e.target.value)}>
               <option value="">Tutti i conti</option>
               {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
           </label>
-          <label className="history-filter-select">
-            <span>Tipo</span>
-            <select value={kindFilter} onChange={e => setKindFilter(e.target.value as Movement['kind'] | '')}>
+          <label>
+            Tipo
+            <select value={filters.kind} onChange={e => updateFilter('kind', e.target.value as MovementKindFilter)}>
               <option value="">Tutti i tipi</option>
               <option value="expense">Spesa</option>
               <option value="income">Entrata</option>
@@ -1322,12 +1376,12 @@ export function PrivateLedger({
             </select>
           </label>
           {page === 'Spese' && categories.length > 0 && (
-            <label className="history-filter-select">
-              <span>Categoria</span>
+            <label>
+              Categoria
               <select
                 aria-label="Filtra movimenti per categoria"
                 value={effectiveCategoryFilter}
-                onChange={e => setCategoryFilter(e.target.value)}
+                onChange={e => updateFilter('categoryId', e.target.value)}
               >
                 <option value="">Tutte le categorie</option>
                 <option value={UNCATEGORIZED_FILTER}>Senza categoria</option>
@@ -1337,26 +1391,25 @@ export function PrivateLedger({
               </select>
             </label>
           )}
-          <label className="history-filter-date">
-            <span>Dal</span>
-            <input type="date" value={from} onChange={e => { setFrom(e.target.value); setFilterChangeCount(c => c + 1) }} />
+          <label>
+            Dal
+            <input type="date" value={filters.from} onChange={e => { updateFilter('from', e.target.value); setFilterChangeCount(c => c + 1) }} />
           </label>
-          <label className="history-filter-date">
-            <span>Al</span>
-            <input type="date" value={through} onChange={e => { setThrough(e.target.value); setFilterChangeCount(c => c + 1) }} />
+          <label>
+            Al
+            <input type="date" value={filters.through} onChange={e => { updateFilter('through', e.target.value); setFilterChangeCount(c => c + 1) }} />
           </label>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              className="quiet-button history-filter-reset"
-              onClick={() => {
-                if (from || through) setFilterChangeCount(c => c + 1)
-                resetFilters()
-              }}
-            >
-              Azzera filtri
-            </button>
-          )}
+          <button
+            type="button"
+            className="quiet-button filter-reset"
+            disabled={!filtersActive}
+            onClick={() => {
+              if (filters.from || filters.through) setFilterChangeCount(c => c + 1)
+              resetFilters()
+            }}
+          >
+            Azzera filtri
+          </button>
         </div>
         {page === 'Spese' && ledger.accounts.length > 0 && <form noValidate onSubmit={event => {
           event.preventDefault()
@@ -1530,6 +1583,153 @@ export function PrivateLedger({
             )}
           </div>
         )}
+        <LiveStatus
+          visuallyHidden
+          politeness="assertive"
+          message={confirmingBulkDelete && selectedCount > 0
+            ? `Eliminare definitivamente ${selectedCount} ${selectedCount === 1 ? 'movimento' : 'movimenti'}?`
+            : ''}
+        />
+        {selectedCount > 0 && (
+          <div className="bulk-action-bar" role="region" aria-label="Azioni di gruppo sui movimenti selezionati">
+            <strong className="bulk-count">
+              {selectedCount} {selectedCount === 1 ? 'movimento selezionato' : 'movimenti selezionati'}
+            </strong>
+            {!confirmingBulkDelete ? (
+              <div className="bulk-controls">
+                <div className="bulk-control-group">
+                  {ledger.accounts.length > 0 && (
+                    <select
+                      aria-label="Sposta nel conto"
+                      value={bulkAccount}
+                      disabled={busy}
+                      onChange={e => setBulkAccount(e.target.value)}
+                    >
+                      <option value="">Sposta nel conto…</option>
+                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  )}
+                  <input
+                    aria-label="Aggiorna data selezionati"
+                    type="date"
+                    value={bulkDate}
+                    disabled={busy}
+                    onChange={e => setBulkDate(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    disabled={busy || (!bulkAccount && !bulkDate)}
+                    onClick={() => {
+                      const targetAccount = bulkAccount || undefined
+                      const targetDate = bulkDate || undefined
+                      const count = selectedCount
+                      mutate(
+                        targetAccount && !targetDate
+                          ? `Conto aggiornato per ${count} ${count === 1 ? 'movimento' : 'movimenti'}.`
+                          : `Aggiornati ${count} ${count === 1 ? 'movimento' : 'movimenti'}.`,
+                        current => bulkUpdateMovements(current, visibleSelectedIds, { account: targetAccount, date: targetDate }),
+                        clearBulkSelection,
+                      )
+                    }}
+                  >
+                    Applica modifiche
+                  </button>
+                </div>
+                <div className="bulk-control-group">
+                  <select
+                    aria-label="Cambia tipo"
+                    value={bulkKind}
+                    disabled={busy}
+                    onChange={e => setBulkKind(e.target.value as '' | 'expense' | 'income')}
+                  >
+                    <option value="">Cambia tipo…</option>
+                    <option value="expense">Spesa</option>
+                    <option value="income">Entrata</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    disabled={busy || !bulkKind}
+                    onClick={() => {
+                      if (!bulkKind) return
+                      const targetKind = bulkKind
+                      const count = selectedCount
+                      mutate(
+                        `Tipo aggiornato a ${targetKind === 'income' ? 'Entrata' : 'Spesa'} per ${count} ${count === 1 ? 'movimento' : 'movimenti'}.`,
+                        current => applyBulkKindChange(current, effectiveSelectedIds, targetKind),
+                        clearBulkSelection,
+                      )
+                    }}
+                  >
+                    Applica tipo
+                  </button>
+                </div>
+                {canLinkSelected && (
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    disabled={busy}
+                    onClick={() => mutate(
+                      'Movimenti collegati come trasferimento.',
+                      current => linkMovementsAsTransfer(current, visibleSelectedIds[0], visibleSelectedIds[1]),
+                      clearBulkSelection,
+                    )}
+                  >
+                    Collega come trasferimento
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="rollback-button"
+                  disabled={busy}
+                  onClick={() => setConfirmingBulkDelete(true)}
+                >
+                  Elimina selezionati
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy}
+                  onClick={clearBulkSelection}
+                >
+                  Deseleziona
+                </button>
+              </div>
+            ) : (
+              <div className="bulk-confirm-row">
+                <span>
+                  Eliminare definitivamente {selectedCount} {selectedCount === 1 ? 'movimento' : 'movimenti'}?
+                </span>
+                <button
+                  type="button"
+                  className="rollback-button"
+                  disabled={busy}
+                  onClick={() => {
+                    const count = selectedCount
+                    mutate(
+                      count === 1
+                        ? 'Eliminato 1 movimento dall’archivio privato.'
+                        : `Eliminati ${count} movimenti dall’archivio privato.`,
+                      current => bulkDeleteMovements(current, visibleSelectedIds),
+                      clearBulkSelection,
+                    )
+                  }}
+                >
+                  Conferma eliminazione
+                </button>
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy}
+                  onClick={() => setConfirmingBulkDelete(false)}
+                >
+                  Annulla
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         <LiveStatus
           visuallyHidden
@@ -1561,49 +1761,18 @@ export function PrivateLedger({
           </div>
         ) : (
           <>
-            <div className="bulk-toolbar">
-              <label className="select-all-label">
-                <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} />
-                <span>{visibleSelectedIds.length > 0 ? `${visibleSelectedIds.length} selezionati` : 'Seleziona tutti'}</span>
+            <div className="movement-list-header">
+              <label className="movement-select-all">
+                <input
+                  type="checkbox"
+                  checked={allVisibleSelected}
+                  ref={el => {
+                    if (el) el.indeterminate = someVisibleSelected
+                  }}
+                  onChange={toggleSelectAll}
+                />
+                <span>Seleziona tutti i visibili ({movementsPage.items.length})</span>
               </label>
-              {visibleSelectedIds.length > 0 && <div className="bulk-controls">
-                <select aria-label="Aggiorna conto selezionati" value={bulkAccount} onChange={e => setBulkAccount(e.target.value)}>
-                  <option value="">Conto (invariato)</option>
-                  {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-                <input aria-label="Aggiorna data selezionati" type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)} />
-                <button
-                  type="button"
-                  className="quiet-button"
-                  disabled={busy || (!bulkAccount && !bulkDate)}
-                  onClick={() => mutate(
-                    `Aggiornati ${visibleSelectedIds.length} movimenti.`,
-                    current => bulkUpdateMovements(current, visibleSelectedIds, { account: bulkAccount || undefined, date: bulkDate || undefined }),
-                    () => { setBulkAccount(''); setBulkDate(''); setSelectedMovementIds([]) },
-                  )}
-                >Applica modifiche</button>
-                {canLinkSelected && <button
-                  type="button"
-                  className="quiet-button"
-                  disabled={busy}
-                  onClick={() => mutate(
-                    'Movimenti collegati come trasferimento.',
-                    current => linkMovementsAsTransfer(current, visibleSelectedIds[0], visibleSelectedIds[1]),
-                    () => setSelectedMovementIds([]),
-                  )}
-                >Collega come trasferimento</button>}
-                <button
-                  type="button"
-                  className="quiet-button danger-button"
-                  disabled={busy}
-                  onClick={() => mutate(
-                    `Eliminati ${visibleSelectedIds.length} movimenti.`,
-                    current => bulkDeleteMovements(current, visibleSelectedIds),
-                    () => setSelectedMovementIds([]),
-                  )}
-                >Elimina selezionati</button>
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => setSelectedMovementIds([])}>Deseleziona</button>
-              </div>}
             </div>
             <div className="csv-table-scroll movements-table-scroll">
               <table className="csv-table movements-table">
@@ -1623,7 +1792,7 @@ export function PrivateLedger({
                     const pair = transferPairs.get(m.id)
                     const category = m.categoryId ? categoryMap.get(m.categoryId) : undefined
                     const isEditing = editingMovementId === m.id
-                    const isSelected = visibleSelectedSet.has(m.id)
+                    const isSelected = effectiveSelectedIds.has(m.id)
                     const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
                     if (isEditing) {
                       return (
@@ -1815,7 +1984,7 @@ export function PrivateLedger({
                         <td className="movement-select-col">
                           <input
                             type="checkbox"
-                            aria-label={`Seleziona ${m.label}`}
+                            aria-label={`Seleziona ${m.label} del ${m.date}`}
                             checked={isSelected}
                             onChange={() => toggleMovementSelection(m.id)}
                           />
@@ -1883,7 +2052,12 @@ export function PrivateLedger({
                               onClick={() => mutate(
                                 pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
                                 current => deleteMovement(current, m.id),
-                                () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
+                                () => setSelectedIds(prev => {
+                                  const next = new Set(prev)
+                                  next.delete(m.id)
+                                  if (pair) next.delete(pair.id)
+                                  return next
+                                }),
                               )}
                             >Elimina</button>
                           </div>
@@ -2174,10 +2348,13 @@ export function PrivateLedger({
           context={() => buildPrivateLedgerCopilotContext({
             page,
             ledger,
-            from,
-            through,
+            from: filters.from,
+            through: filters.through,
+            filters,
             periodCount: period.length,
+            periodIncome,
             periodExpenses,
+            periodNet,
             sortedPeriod,
             accountName,
             balance,

@@ -13,6 +13,8 @@ import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
 import { probeLocalCopilotAvailability } from './localCopilotModel'
 import { nativeStorage } from './vaultStorage'
+import { EMPTY_MOVEMENT_FILTERS } from './privateLedgerDerivations'
+import type { MovementFilters } from './privateLedgerDerivations'
 import { formatDocumentTitle } from './documentTitle'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
@@ -33,6 +35,7 @@ function App() {
   const [isDemo, setIsDemo] = useState(false)
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null)
   const toastSeqRef = useRef(0)
+  const [movementFilters, setMovementFilters] = useState<MovementFilters>(EMPTY_MOVEMENT_FILTERS)
   const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
   const [saving, setSaving] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
@@ -80,6 +83,7 @@ function App() {
     setVault(undefined)
     setIsDemo(false)
     setHistory(cleared)
+    setMovementFilters(EMPTY_MOVEMENT_FILTERS)
     setStatusNotice('')
     setStatusError('')
     setVaultFocus('vault-locked')
@@ -401,6 +405,8 @@ function App() {
             vault={vault}
             isDemo={isDemo}
             saving={saving}
+            filters={movementFilters}
+            onFiltersChange={setMovementFilters}
             focusHeading={vaultFocus === 'ledger-unlocked'}
             onFocusHandled={clearVaultFocus}
             onLock={handleLock}

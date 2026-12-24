@@ -10,6 +10,49 @@ import {
 import type { DueScheduleItem } from './recurringSchedules.ts'
 import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
 
+export type MovementKindFilter = '' | Movement['kind']
+
+export type MovementFilters = {
+  query: string
+  account: string
+  kind: MovementKindFilter
+  categoryId: string
+  from: string
+  through: string
+}
+
+export type DeriveMovementFilterOptions = {
+  query?: string
+  account?: string
+  accountId?: string
+  kind?: MovementKindFilter
+  accountNames?: ReadonlyMap<string, string>
+  categoryId?: string
+  validCategoryIds?: ReadonlySet<string>
+  from?: string
+  through?: string
+}
+
+export const EMPTY_MOVEMENT_FILTERS: MovementFilters = {
+  query: '',
+  account: '',
+  kind: '',
+  categoryId: '',
+  from: '',
+  through: '',
+}
+
+export function hasActiveMovementFilters(filters: Partial<MovementFilters>): boolean {
+  return Boolean(
+    filters.query?.trim()
+    || filters.account
+    || filters.kind
+    || filters.categoryId
+    || filters.from
+    || filters.through,
+  )
+}
+
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
   for (const account of accounts) {
@@ -94,32 +137,37 @@ export function deriveVisibleSelection(
   return { visibleSelectedIds, visibleSelectedSet }
 }
 
-export type MovementFilters = {
-  query?: string
-  accountId?: string
-  kind?: Movement['kind'] | ''
-  accountNames?: ReadonlyMap<string, string>
-  categoryId?: string
-  validCategoryIds?: ReadonlySet<string>
-}
-
 export function derivePeriodMovements(
   movements: readonly Movement[] = [],
-  from: string,
-  through: string,
-  filters?: MovementFilters,
-): { period: Movement[]; periodExpenses: number; sortedPeriod: Movement[] } {
-  const normalizedQuery = filters?.query?.trim().toLowerCase() ?? ''
-  const accountId = filters?.accountId ?? ''
-  const kind = filters?.kind ?? ''
-  const accountNames = filters?.accountNames
-  const categoryId = filters?.categoryId ?? ''
-  const validCategoryIds = filters?.validCategoryIds
+  fromOrFilters: string | DeriveMovementFilterOptions = '',
+  through = '',
+  extraFilters?: DeriveMovementFilterOptions,
+): {
+  period: Movement[]
+  periodIncome: number
+  periodExpenses: number
+  periodNet: number
+  sortedPeriod: Movement[]
+} {
+  const from = typeof fromOrFilters === 'string' ? fromOrFilters : (fromOrFilters.from ?? '')
+  const endDate = typeof fromOrFilters === 'string' ? through : (fromOrFilters.through ?? '')
+  const opts: DeriveMovementFilterOptions = typeof fromOrFilters === 'string'
+    ? (extraFilters ?? {})
+    : { ...fromOrFilters, ...extraFilters }
+
+  const normalizedQuery = opts.query?.trim().toLowerCase() ?? ''
+  const accountId = opts.accountId ?? opts.account ?? ''
+  const kind = opts.kind ?? ''
+  const accountNames = opts.accountNames
+  const categoryId = opts.categoryId ?? ''
+  const validCategoryIds = opts.validCategoryIds
+
   const period: Movement[] = []
+  let periodIncome = 0
   let periodExpenses = 0
   for (const movement of movements) {
     if (from && movement.date < from) continue
-    if (through && movement.date > through) continue
+    if (endDate && movement.date > endDate) continue
     if (accountId && movement.account !== accountId) continue
     if (kind && movement.kind !== kind) continue
     if (categoryId) {
@@ -143,10 +191,86 @@ export function derivePeriodMovements(
       }
     }
     period.push(movement)
-    if (movement.kind === 'expense') periodExpenses -= movement.cents
+    if (movement.kind === 'income') periodIncome += movement.cents
+    else if (movement.kind === 'expense') periodExpenses -= movement.cents
   }
+  const periodNet = periodIncome - periodExpenses
   const sortedPeriod = [...period].sort((a, b) => b.date.localeCompare(a.date))
-  return { period, periodExpenses, sortedPeriod }
+  return { period, periodIncome, periodExpenses, periodNet, sortedPeriod }
+}
+
+export function pruneSelectedMovementIds(
+  selectedIds: ReadonlySet<string>,
+  visibleMovements: readonly Movement[],
+): Set<string> {
+  if (selectedIds.size === 0) return new Set()
+  const visibleIds = new Set(visibleMovements.map(m => m.id))
+  const next = new Set<string>()
+  for (const id of selectedIds) {
+    if (visibleIds.has(id)) next.add(id)
+  }
+  return next
+}
+
+export function applyBulkAccountChange(
+  ledger: Ledger,
+  selectedIds: ReadonlySet<string>,
+  targetAccountId: string,
+): Ledger {
+  if (selectedIds.size === 0 || !ledger.accounts.some(a => a.id === targetAccountId)) {
+    return ledger
+  }
+  return {
+    ...ledger,
+    movements: ledger.movements.map(m => (selectedIds.has(m.id) ? { ...m, account: targetAccountId } : m)),
+  }
+}
+
+export function applyBulkKindChange(
+  ledger: Ledger,
+  selectedIds: ReadonlySet<string>,
+  targetKind: 'expense' | 'income',
+): Ledger {
+  if (selectedIds.size === 0) return ledger
+  const affectedTransferGroups = new Set<string>()
+  for (const m of ledger.movements) {
+    if (selectedIds.has(m.id) && m.transferGroup) {
+      affectedTransferGroups.add(m.transferGroup)
+    }
+  }
+  return {
+    ...ledger,
+    movements: ledger.movements.map(m => {
+      if (selectedIds.has(m.id)) {
+        const magnitude = Math.abs(m.cents)
+        const { transferGroup: _removed, ...rest } = m
+        return {
+          ...rest,
+          kind: targetKind,
+          cents: targetKind === 'income' ? magnitude : -magnitude,
+        }
+      }
+      if (m.transferGroup && affectedTransferGroups.has(m.transferGroup)) {
+        const { transferGroup: _removed, ...rest } = m
+        return {
+          ...rest,
+          kind: m.cents < 0 ? 'expense' : 'income',
+        }
+      }
+      return m
+    }),
+  }
+}
+
+export function applyBulkDelete(
+  ledger: Ledger,
+  selectedIds: ReadonlySet<string>,
+): Ledger {
+  if (selectedIds.size === 0) return ledger
+  return {
+    ...ledger,
+    movements: ledger.movements.filter(m => !selectedIds.has(m.id)),
+  }
 }
 
 export function accountBalanceAt(ledger: Ledger, accountId: string, date: string): number {
@@ -249,8 +373,11 @@ export function buildPrivateLedgerCopilotContext({
   ledger,
   from,
   through,
+  filters,
   periodCount,
+  periodIncome,
   periodExpenses,
+  periodNet,
   sortedPeriod,
   accountName,
   balance,
@@ -263,8 +390,11 @@ export function buildPrivateLedgerCopilotContext({
   ledger: Ledger
   from: string
   through: string
+  filters?: Partial<MovementFilters>
   periodCount: number
+  periodIncome?: number
   periodExpenses: number
+  periodNet?: number
   sortedPeriod: readonly Movement[]
   accountName: (id: string) => string
   balance: (id: string, opening: number) => number
@@ -273,12 +403,15 @@ export function buildPrivateLedgerCopilotContext({
   budgetMonth?: string
   dueSchedules?: readonly DueScheduleItem[]
 }): string {
+  const effectiveFrom = filters?.from ?? from
+  const effectiveThrough = filters?.through ?? through
+  const trimmedQuery = filters?.query?.trim() ?? ''
   const categories = ledger.categories ?? []
   const budgets = ledger.budgets ?? []
   const hasCategoriesOrBudgets = categories.length > 0 || budgets.length > 0
   const categoryMap = hasCategoriesOrBudgets ? buildCategoryMap(categories) : undefined
   const activeMonth = hasCategoriesOrBudgets
-    ? (budgetMonth || getDefaultBudgetMonth(ledger.movements, from, through))
+    ? (budgetMonth || getDefaultBudgetMonth(ledger.movements, effectiveFrom, effectiveThrough))
     : ''
   const monthlyBreakdown = hasCategoriesOrBudgets
     ? computeMonthlyCategoryBreakdown(ledger, activeMonth)
@@ -299,7 +432,6 @@ export function buildPrivateLedgerCopilotContext({
           : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
       }))
     : undefined
-
   return JSON.stringify(page === 'Condivisi'
     ? {
       spazi: ledger.spaces,
@@ -322,7 +454,17 @@ export function buildPrivateLedgerCopilotContext({
       }),
       conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
       ...(page !== 'Conti' && {
-        periodo: { dal: from || null, al: through || null, numeroMovimenti: periodCount, uscite: money(periodExpenses) },
+        periodo: {
+          dal: effectiveFrom || null,
+          al: effectiveThrough || null,
+          ...(trimmedQuery ? { ricerca: trimmedQuery } : {}),
+          ...(filters?.account ? { conto: accountName(filters.account) } : {}),
+          ...(filters?.kind ? { tipo: filters.kind } : {}),
+          numeroMovimenti: periodCount,
+          ...(periodIncome !== undefined ? { entrate: money(periodIncome) } : {}),
+          uscite: money(periodExpenses),
+          ...(periodNet !== undefined ? { flussoNetto: periodNet > 0 ? `+${money(periodNet)}` : money(periodNet) } : {}),
+        },
         ...(hasCategoriesOrBudgets && periodCategorySpending && {
           categoriePeriodo: periodCategorySpending.map(entry => ({
             categoria: entry.name,
