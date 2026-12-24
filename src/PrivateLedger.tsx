@@ -541,6 +541,26 @@ export function PrivateLedger({
     })
   }
 
+  // Shows a failed save next to the edited row instead of in the page banner.
+  function commitInline(
+    label: string,
+    update: (current: Ledger) => Ledger,
+    onSuccess: () => void,
+    onError: (message: string) => void,
+  ) {
+    void run(async () => {
+      try {
+        const next = update(vault.ledger)
+        await onCommit(next, label)
+      } catch (err) {
+        onError(err instanceof Error ? err.message : 'Operazione non riuscita')
+        return
+      }
+      setCommitSeq(seq => seq + 1)
+      onSuccess()
+    })
+  }
+
   function mutate(label: string, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
     void run(async () => {
       const next = update(vault.ledger)
@@ -773,7 +793,7 @@ export function PrivateLedger({
               }
               const opening = parsedOpening.ok ? parsedOpening.value : 0
               editAccountErrors.clearAll()
-              mutate(
+              commitInline(
                 `Conto "${a.name}" aggiornato.`,
                 current => updateAccount(current, a.id, {
                   name,
@@ -784,8 +804,10 @@ export function PrivateLedger({
                   editAccountErrors.clearAll()
                   setEditingAccountId(null)
                 },
+                editAccountErrors.setOperationalError,
               )
             }}>
+              <LiveStatus message={editAccountErrors.operationalError} politeness="assertive" className="operational-alert" />
               <FormField compact label="Istituto" id={editAccountErrors.fieldId('provider')}>
                 {props => (
                   <select {...props} name="provider" defaultValue={a.provider}>
@@ -1423,18 +1445,19 @@ export function PrivateLedger({
                               const date = field(d, 'date')
                               const label = field(d, 'label')
                               const account = field(d, 'account')
-                              const kind = pair ? 'transfer' : (field(d, 'kind') as Movement['kind'])
-                              const target = field(d, 'target')
+                              const kind = field(d, 'kind') as Movement['kind']
+                              const target = kind === 'transfer' ? field(d, 'target') : ''
                               const rawCategoryId = field(d, 'categoryId')
                               const categoryId = kind !== 'transfer' && rawCategoryId && validCategoryIds.has(rawCategoryId) ? rawCategoryId : undefined
                               const parsedAmount = parseCentsField(field(d, 'amount'))
                               const nextErrors: FieldErrors = {}
                               if (!date || !isValidIsoDate(date)) nextErrors.date = 'Inserisci una data valida.'
                               if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
-                              if (pair && (!target || target === account)) {
-                                nextErrors.target = 'Scegli due conti diversi per il trasferimento.'
-                              } else if (!pair && kind === 'transfer' && target && target === account) {
-                                nextErrors.target = 'Scegli un conto di destinazione diverso.'
+                              const isUnlinkedTransfer = !pair && m.kind === 'transfer'
+                              if (kind === 'transfer' && (target === account || (!target && !isUnlinkedTransfer))) {
+                                nextErrors.target = pair
+                                  ? 'Scegli due conti diversi per il trasferimento.'
+                                  : 'Scegli un conto di destinazione diverso.'
                               }
                               if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
                               else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
@@ -1446,8 +1469,10 @@ export function PrivateLedger({
                               }
                               const amount = parsedAmount.ok ? parsedAmount.value : 0
                               editMovementErrors.clearAll()
-                              mutate(
-                                pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
+                              commitInline(
+                                pair && kind !== 'transfer'
+                                  ? 'Trasferimento scollegato e movimento aggiornato.'
+                                  : target ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
                                 current => updateMovement(current, m.id, {
                                   account,
                                   date,
@@ -1461,8 +1486,10 @@ export function PrivateLedger({
                                   editMovementErrors.clearAll()
                                   setEditingMovementId(null)
                                 },
+                                editMovementErrors.setOperationalError,
                               )
                             }}>
+                              <LiveStatus message={editMovementErrors.operationalError} politeness="assertive" className="operational-alert" />
                               <FormField compact label="Data" id={editMovementErrors.fieldId('date')} error={editMovementErrors.errors.date}>
                                 {props => (
                                   <input
@@ -1487,20 +1514,38 @@ export function PrivateLedger({
                                   />
                                 )}
                               </FormField>
-                              <FormField compact label={pair ? 'Conto origine' : 'Conto'} id={editMovementErrors.fieldId('account')}>
+                              <FormField compact label={pair && editMovementKind === 'transfer' ? 'Conto origine' : 'Conto'} id={editMovementErrors.fieldId('account')}>
                                 {props => (
                                   <select
                                     {...props}
+                                    key={pair ? (editMovementKind === 'transfer' ? 'origine' : 'conto') : 'conto'}
                                     name="account"
-                                    defaultValue={sourceAccount}
+                                    defaultValue={editMovementKind === 'transfer' ? sourceAccount : m.account}
                                     onChange={() => editMovementErrors.clearField('target')}
                                   >
                                     {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                                   </select>
                                 )}
                               </FormField>
-                              {pair ? (
-                                <FormField compact label="Conto destinazione" id={editMovementErrors.fieldId('target')} error={editMovementErrors.errors.target}>
+                              <FormField compact label="Tipo" id={editMovementErrors.fieldId('kind')}>
+                                {props => (
+                                  <select
+                                    {...props}
+                                    name="kind"
+                                    value={editMovementKind}
+                                    onChange={e => {
+                                      setEditMovementKind(e.target.value as Movement['kind'])
+                                      editMovementErrors.clearField('target')
+                                    }}
+                                  >
+                                    <option value="expense">Spesa</option>
+                                    <option value="income">Entrata</option>
+                                    <option value="transfer">Trasferimento</option>
+                                  </select>
+                                )}
+                              </FormField>
+                              {editMovementKind === 'transfer' && (
+                                <FormField compact label={pair ? 'Conto destinazione' : 'Destinazione'} id={editMovementErrors.fieldId('target')} error={editMovementErrors.errors.target}>
                                   {props => (
                                     <select
                                       {...props}
@@ -1508,56 +1553,24 @@ export function PrivateLedger({
                                       defaultValue={targetAccount}
                                       onChange={() => editMovementErrors.clearField('target')}
                                     >
+                                      <option value="">Scegli conto</option>
                                       {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                                     </select>
                                   )}
                                 </FormField>
-                              ) : <>
-                                <FormField compact label="Tipo" id={editMovementErrors.fieldId('kind')}>
+                              )}
+                              {editMovementKind !== 'transfer' && categories.length > 0 && (
+                                <FormField compact label="Categoria" id={editMovementErrors.fieldId('categoryId')}>
                                   {props => (
-                                    <select
-                                      {...props}
-                                      name="kind"
-                                      value={editMovementKind}
-                                      onChange={e => {
-                                        setEditMovementKind(e.target.value as Movement['kind'])
-                                        editMovementErrors.clearField('target')
-                                      }}
-                                    >
-                                      <option value="expense">Spesa</option>
-                                      <option value="income">Entrata</option>
-                                      <option value="transfer">Trasferimento</option>
+                                    <select {...props} name="categoryId" defaultValue={category ? category.id : ''}>
+                                      <option value="">Senza categoria</option>
+                                      {categories.map(option => (
+                                        <option key={option.id} value={option.id}>{option.name}</option>
+                                      ))}
                                     </select>
                                   )}
                                 </FormField>
-                                {editMovementKind === 'transfer' && (
-                                  <FormField compact label="Destinazione" id={editMovementErrors.fieldId('target')} error={editMovementErrors.errors.target}>
-                                    {props => (
-                                      <select
-                                        {...props}
-                                        name="target"
-                                        defaultValue=""
-                                        onChange={() => editMovementErrors.clearField('target')}
-                                      >
-                                        <option value="">Scegli conto</option>
-                                        {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                                      </select>
-                                    )}
-                                  </FormField>
-                                )}
-                                {editMovementKind !== 'transfer' && categories.length > 0 && (
-                                  <FormField compact label="Categoria" id={editMovementErrors.fieldId('categoryId')}>
-                                    {props => (
-                                      <select {...props} name="categoryId" defaultValue={category ? category.id : ''}>
-                                        <option value="">Senza categoria</option>
-                                        {categories.map(option => (
-                                          <option key={option.id} value={option.id}>{option.name}</option>
-                                        ))}
-                                      </select>
-                                    )}
-                                  </FormField>
-                                )}
-                              </>}
+                              )}
                               <FormField compact label="Importo in EUR" id={editMovementErrors.fieldId('amount')} error={editMovementErrors.errors.amount}>
                                 {props => (
                                   <input
@@ -1574,6 +1587,11 @@ export function PrivateLedger({
                                 <button className="connect" disabled={busy}>Salva</button>
                                 <button type="button" className="quiet-button" disabled={busy} onClick={() => { editMovementErrors.clearAll(); setEditingMovementId(null) }}>Annulla</button>
                               </div>
+                              {pair && editMovementKind !== 'transfer' && (
+                                <p className="inline-edit-note">
+                                  Cambiando tipo da Trasferimento, il movimento collegato su {accountName(pair.account)} verrà scollegato al salvataggio.
+                                </p>
+                              )}
                             </form>
                           </td>
                         </tr>
@@ -1756,15 +1774,17 @@ export function PrivateLedger({
                 return
               }
               editSpaceErrors.clearAll()
-              mutate(
+              commitInline(
                 `Spazio "${space.name}" aggiornato.`,
                 current => updateSpace(current, space.id, { name, member }),
                 () => {
                   editSpaceErrors.clearAll()
                   setEditingSpaceId(null)
                 },
+                editSpaceErrors.setOperationalError,
               )
             }}>
+              <LiveStatus message={editSpaceErrors.operationalError} politeness="assertive" className="operational-alert" />
               <FormField compact label="Spazio" id={editSpaceErrors.fieldId('name')} error={editSpaceErrors.errors.name}>
                 {props => (
                   <input
@@ -1857,7 +1877,7 @@ export function PrivateLedger({
                     }
                     const cents = parsedAmount.ok ? parsedAmount.value : 0
                     editExpenseErrors.clearAll()
-                    mutate(
+                    commitInline(
                       'Spesa condivisa aggiornata.',
                       current => updateSharedExpense(current, space.id, item.id, {
                         label,
@@ -1868,8 +1888,10 @@ export function PrivateLedger({
                         editExpenseErrors.clearAll()
                         setEditingExpenseKey(null)
                       },
+                      editExpenseErrors.setOperationalError,
                     )
                   }}>
+                    <LiveStatus message={editExpenseErrors.operationalError} politeness="assertive" className="operational-alert" />
                     <FormField compact label="Spesa" id={editExpenseErrors.fieldId('label')} error={editExpenseErrors.errors.label}>
                       {props => (
                         <input
