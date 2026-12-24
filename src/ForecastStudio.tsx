@@ -111,6 +111,7 @@ export function ForecastStudio({
   const [goalDateInput, setGoalDateInput] = useState(() => defaultGoalDateIso(todayIso))
   const [goalMonthlyInput, setGoalMonthlyInput] = useState('')
   const [goalBusy, setGoalBusy] = useState(false)
+  const [goalOperationalError, setGoalOperationalError] = useState('')
   const goalErrors = useFieldErrors()
 
   const activeScenarioKey = portfolioScenarioKeys.includes(selectedScenarioKey)
@@ -299,7 +300,8 @@ export function ForecastStudio({
     setGoalTargetInput('')
     setGoalDateInput(defaultGoalDateIso(todayIso))
     setGoalMonthlyInput('')
-    goalErrors.clearAll()
+    goalErrors.clearErrors()
+    setGoalOperationalError('')
     setGoalFormOpen(true)
   }
 
@@ -309,11 +311,12 @@ export function ForecastStudio({
     setGoalTargetInput((goal.targetCents / 100).toFixed(2).replace(/\.00$/, ''))
     setGoalDateInput(goal.targetDate)
     setGoalMonthlyInput(goal.monthlyTargetCents !== undefined ? (goal.monthlyTargetCents / 100).toFixed(2).replace(/\.00$/, '') : '')
-    goalErrors.clearAll()
+    goalErrors.clearErrors()
+    setGoalOperationalError('')
     setGoalFormOpen(true)
   }
 
-  async function handleGoalSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleGoalSubmit(event: React.SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (goalBusy) return
     const nextErrors: Record<string, string> = {}
@@ -349,7 +352,8 @@ export function ForecastStudio({
       return
     }
 
-    goalErrors.clearAll()
+    goalErrors.clearErrors()
+    setGoalOperationalError('')
     setGoalBusy(true)
     try {
       const nextGoal: SavingsGoal = {
@@ -369,7 +373,7 @@ export function ForecastStudio({
       setGoalFormOpen(false)
       setEditingGoalId(null)
     } catch (err) {
-      goalErrors.setOperationalError(err instanceof Error ? err.message : 'Impossibile salvare l’obiettivo.')
+      setGoalOperationalError(err instanceof Error ? err.message : 'Impossibile salvare l’obiettivo.')
     } finally {
       setGoalBusy(false)
     }
@@ -926,8 +930,8 @@ export function ForecastStudio({
               fieldId={goalErrors.fieldId}
               submitCount={goalErrors.submitCount}
             />
-            {goalErrors.operationalError && (
-              <p role="alert" className="operational-alert">{goalErrors.operationalError}</p>
+            {goalOperationalError && (
+              <p role="alert" className="operational-alert">{goalOperationalError}</p>
             )}
             <div className="goal-form-grid">
               <FormField label="Nome obiettivo" id={goalErrors.fieldId('title')} error={goalErrors.errors.title}>

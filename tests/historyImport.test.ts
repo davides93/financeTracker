@@ -16,7 +16,6 @@ import {
   parseCsvRows,
   parseFormattedDate,
   parseFormattedMoney,
-  prepareHistory,
   prepareHistoryWithOptions,
   rollbackImportBatch,
 } from '../src/historyImport.ts'
@@ -395,7 +394,7 @@ test('batched SHA-256 hashing matches direct digest for content and externalId i
     '2026-04-03,Bonifico duplicato,100.00,EUR,COMPLETED,TRANSFER,EXT-001',
   ].join('\n')
 
-  const result = await prepareHistory(csv, 'acc-hash', [])
+  const result = await prepareHistoryWithOptions(csv, 'acc-hash', [])
 
   assert.equal(result.rows, 5)
   assert.equal(result.skipped, 1)
@@ -416,7 +415,7 @@ test('batched SHA-256 hashing matches direct digest for content and externalId i
 
 test('handles empty header-only CSV, single-row CSV, and multi-chunk boundaries without dropping rows', async () => {
   const emptyCsv = 'Data,Descrizione,Importo,Valuta'
-  const emptyResult = await prepareHistory(emptyCsv, 'acc-empty', [])
+  const emptyResult = await prepareHistoryWithOptions(emptyCsv, 'acc-empty', [])
   assert.equal(emptyResult.rows, 0)
   assert.equal(emptyResult.movements.length, 0)
   assert.equal(emptyResult.duplicates, 0)
@@ -424,7 +423,7 @@ test('handles empty header-only CSV, single-row CSV, and multi-chunk boundaries 
   assert.equal(emptyResult.dateRange, null)
 
   const singleCsv = 'Data,Descrizione,Importo,Valuta\n2026-05-01,Singolo,-10.00,EUR'
-  const singleResult = await prepareHistory(singleCsv, 'acc-single', [])
+  const singleResult = await prepareHistoryWithOptions(singleCsv, 'acc-single', [])
   assert.equal(singleResult.rows, 1)
   assert.equal(singleResult.movements.length, 1)
   assert.equal(singleResult.movements[0].cents, -1000)
@@ -438,13 +437,13 @@ test('handles empty header-only CSV, single-row CSV, and multi-chunk boundaries 
       lines.push(`2026-${month}-${day},Row ${i},-1.00,EUR,`)
     }
     const csv = lines.join('\n')
-    const first = await prepareHistory(csv, 'acc-chunk', [])
+    const first = await prepareHistoryWithOptions(csv, 'acc-chunk', [])
     assert.equal(first.rows, count)
     assert.equal(first.movements.length, count)
     assert.equal(first.duplicates, 0)
     assert.equal(first.netCents, -count * 100)
 
-    const reimport = await prepareHistory(csv, 'acc-chunk', first.movements)
+    const reimport = await prepareHistoryWithOptions(csv, 'acc-chunk', first.movements)
     assert.equal(reimport.movements.length, 0)
     assert.equal(reimport.duplicates, count)
   }
@@ -456,7 +455,7 @@ test('handles empty header-only CSV, single-row CSV, and multi-chunk boundaries 
     const label = i === 0 ? 'First Winner' : i === HASH_CHUNK_SIZE ? 'Second Duplicate' : `Item ${i}`
     crossChunkLines.push(`2026-06-01,${label},-5.00,EUR,${extId}`)
   }
-  const crossChunk = await prepareHistory(crossChunkLines.join('\n'), 'acc-cross', [])
+  const crossChunk = await prepareHistoryWithOptions(crossChunkLines.join('\n'), 'acc-cross', [])
   assert.equal(crossChunk.rows, HASH_CHUNK_SIZE + 1)
   assert.equal(crossChunk.movements.length, HASH_CHUNK_SIZE)
   assert.equal(crossChunk.duplicates, 1)
