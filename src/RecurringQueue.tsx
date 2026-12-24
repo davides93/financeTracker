@@ -1,5 +1,7 @@
+import type { SubmitEvent } from 'react'
 import { useState } from 'react'
 import { CategoryBadge } from './CategoriesBudgetsSection'
+import { isValidIsoDate } from './formatters'
 import { Icon } from './Icon'
 import type { Account, Category, RecurringFrequency, RecurringSchedule, SharedExpense, Space, WeekendShift } from './ledgerVault'
 import {
@@ -132,7 +134,7 @@ export function RecurringScheduleRow({
   accounts,
   accountName,
   categories,
-  categoryById,
+  categoryMap,
   spaceById,
   money,
   signedMoney,
@@ -150,7 +152,7 @@ export function RecurringScheduleRow({
   accounts?: readonly Account[]
   accountName: (id: string) => string
   categories?: readonly Category[]
-  categoryById?: ReadonlyMap<string, Category>
+  categoryMap?: ReadonlyMap<string, Category>
   spaceById: Map<string, Space>
   money: (cents: number) => string
   signedMoney: (cents: number) => string
@@ -167,7 +169,6 @@ export function RecurringScheduleRow({
   const [lastDefaultCents, setLastDefaultCents] = useState(schedule.cents)
   const [updateDefault, setUpdateDefault] = useState(false)
   const [rowError, setRowError] = useState('')
-
   const [isEditing, setIsEditing] = useState(false)
   const [editLabel, setEditLabel] = useState(schedule.label)
   const [editAmount, setEditAmount] = useState(defaultInput)
@@ -182,8 +183,8 @@ export function RecurringScheduleRow({
     schedule.scope === 'shared' ? schedule.payer : 'me',
   )
   const [editFrequency, setEditFrequency] = useState<RecurringFrequency>(schedule.frequency)
-  const [editDayOfMonth, setEditDayOfMonth] = useState(
-    String(schedule.dayOfMonth ?? (Number((schedule.baseDueDate ?? schedule.nextDueDate).slice(8, 10)) || 1)),
+  const [editDayOfMonth, setEditDayOfMonth] = useState<number>(
+    schedule.dayOfMonth ?? (Number((schedule.baseDueDate ?? schedule.nextDueDate).slice(8, 10)) || 1),
   )
   const [editNextDueDate, setEditNextDueDate] = useState(schedule.baseDueDate ?? schedule.nextDueDate)
   const [editWeekendShift, setEditWeekendShift] = useState<WeekendShift>(schedule.weekendShift)
@@ -199,6 +200,11 @@ export function RecurringScheduleRow({
   const parsedInline = parseScheduleAmountCents(amountInput)
   const isModified = parsedInline.ok && parsedInline.value !== schedule.cents
   const signedCents = scheduleSignedCents(schedule)
+  const category =
+    schedule.scope === 'personal' && schedule.kind !== 'transfer' && schedule.categoryId
+      ? categoryMap?.get(schedule.categoryId)
+      : undefined
+  const space = schedule.scope === 'shared' ? spaceById.get(schedule.spaceId) : undefined
 
   const accountIds = accounts ? new Set(accounts.map(a => a.id)) : null
   const isMissingAccount =
@@ -218,17 +224,11 @@ export function RecurringScheduleRow({
         ? 'Spazio mancante'
         : null
 
-  const category =
-    schedule.scope === 'personal' && schedule.kind !== 'transfer' && schedule.categoryId
-      ? categoryById?.get(schedule.categoryId)
-      : undefined
-
   const contextLabel = schedule.scope === 'personal'
     ? schedule.kind === 'transfer' && schedule.targetAccount
       ? `${accountName(schedule.account)} → ${accountName(schedule.targetAccount)}`
       : accountName(schedule.account)
     : (() => {
-        const space = spaceById.get(schedule.spaceId)
         const payerLabel = schedule.payer === 'me' ? 'Io' : (space?.member ?? 'Altro')
         return `${space?.name ?? 'Spazio condiviso'} · ${payerLabel}`
       })()
@@ -249,7 +249,7 @@ export function RecurringScheduleRow({
       setEditAccount(validAcc)
       setEditTargetAccount(validTarget)
       setEditCategoryId(
-        schedule.kind !== 'transfer' && schedule.categoryId && (!categoryById || categoryById.has(schedule.categoryId))
+        schedule.kind !== 'transfer' && schedule.categoryId && (!categoryMap || categoryMap.has(schedule.categoryId))
           ? schedule.categoryId
           : '',
       )
@@ -258,7 +258,7 @@ export function RecurringScheduleRow({
     }
     const anchor = schedule.baseDueDate ?? schedule.nextDueDate
     setEditFrequency(schedule.frequency)
-    setEditDayOfMonth(String(schedule.dayOfMonth ?? (Number(anchor.slice(8, 10)) || 1)))
+    setEditDayOfMonth(schedule.dayOfMonth ?? (Number(anchor.slice(8, 10)) || 1))
     setEditNextDueDate(anchor)
     setEditWeekendShift(schedule.weekendShift)
     setEditError('')
@@ -276,7 +276,7 @@ export function RecurringScheduleRow({
     onPost(schedule, parsed.value, isModified && updateDefault)
   }
 
-  function handleEditSubmit(event: React.FormEvent<HTMLFormElement>) {
+  function handleEditSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!onUpdate) return
     const trimmedLabel = editLabel.trim()
@@ -289,18 +289,17 @@ export function RecurringScheduleRow({
       setEditError(parsedAmount.error)
       return
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(editNextDueDate)) {
+    if (!isValidIsoDate(editNextDueDate)) {
       setEditError('Seleziona una data valida per la prossima scadenza.')
       return
     }
     let parsedDayOfMonth: number | undefined
     if (editSupportsDayOfMonth) {
-      const dayNum = Number(editDayOfMonth)
-      if (!Number.isInteger(dayNum) || dayNum < 1 || dayNum > 31) {
+      if (!Number.isInteger(editDayOfMonth) || editDayOfMonth < 1 || editDayOfMonth > 31) {
         setEditError('Inserisci un giorno del mese compreso tra 1 e 31.')
         return
       }
-      parsedDayOfMonth = dayNum
+      parsedDayOfMonth = editDayOfMonth
     }
     if (schedule.scope === 'personal') {
       if (!editAccount) {
@@ -330,15 +329,22 @@ export function RecurringScheduleRow({
           }
         : { payer: editPayer }),
     }
-    onUpdate(schedule, patch, () => setIsEditing(false))
+    onUpdate(schedule, patch, () => {
+      setIsEditing(false)
+      setEditError('')
+    })
   }
 
   if (isEditing && !compact && onUpdate) {
     const idPrefix = `edit-schedule-${schedule.id}`
-    const space = schedule.scope === 'shared' ? spaceById.get(schedule.spaceId) : undefined
     return (
       <div className="recurring-row recurring-queue-row">
-        <form className="recurring-edit-panel" onSubmit={handleEditSubmit} noValidate>
+        <form
+          className="recurring-edit-panel"
+          aria-label={`Modifica ricorrenza ${schedule.label}`}
+          onSubmit={handleEditSubmit}
+          noValidate
+        >
           <div className="recurring-edit-grid">
             <label className="recurring-edit-field" htmlFor={`${idPrefix}-label`}>
               <span>Descrizione</span>
@@ -460,18 +466,19 @@ export function RecurringScheduleRow({
             {editSupportsDayOfMonth && (
               <label className="recurring-edit-field" htmlFor={`${idPrefix}-day`}>
                 <span>Giorno del mese</span>
-                <input
+                <select
                   id={`${idPrefix}-day`}
-                  type="number"
-                  min={1}
-                  max={31}
                   value={editDayOfMonth}
                   onChange={e => {
-                    setEditDayOfMonth(e.target.value)
+                    setEditDayOfMonth(Number(e.target.value))
                     if (editError) setEditError('')
                   }}
                   disabled={busy}
-                />
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                    <option key={day} value={day}>{day}</option>
+                  ))}
+                </select>
               </label>
             )}
             <label className="recurring-edit-field" htmlFor={`${idPrefix}-due`}>
@@ -483,8 +490,8 @@ export function RecurringScheduleRow({
                 onChange={e => {
                   const next = e.target.value
                   setEditNextDueDate(next)
-                  if (/^\d{4}-\d{2}-\d{2}$/.test(next)) {
-                    setEditDayOfMonth(String(Number(next.slice(8, 10)) || 1))
+                  if (isValidIsoDate(next)) {
+                    setEditDayOfMonth(Number(next.slice(8, 10)) || 1)
                   }
                   if (editError) setEditError('')
                 }}
@@ -643,7 +650,7 @@ export function UpcomingSchedulesPanel({
   accounts,
   accountName,
   categories,
-  categoryById,
+  categoryMap,
   spaceById,
   money,
   signedMoney,
@@ -665,7 +672,7 @@ export function UpcomingSchedulesPanel({
   accounts?: readonly Account[]
   accountName: (id: string) => string
   categories?: readonly Category[]
-  categoryById?: ReadonlyMap<string, Category>
+  categoryMap?: ReadonlyMap<string, Category>
   spaceById: Map<string, Space>
   money: (cents: number) => string
   signedMoney: (cents: number) => string
@@ -744,7 +751,7 @@ export function UpcomingSchedulesPanel({
               accounts={accounts}
               accountName={accountName}
               categories={categories}
-              categoryById={categoryById}
+              categoryMap={categoryMap}
               spaceById={spaceById}
               money={money}
               signedMoney={signedMoney}
@@ -752,7 +759,7 @@ export function UpcomingSchedulesPanel({
               compact={compact}
               onPost={onPost}
               onSkip={onSkip}
-              onUpdate={onUpdate}
+              onUpdate={compact ? undefined : onUpdate}
               onTogglePause={onTogglePause}
               onDelete={onDelete}
             />
@@ -782,7 +789,7 @@ export function UpcomingSchedulesPanel({
                 accounts={accounts}
                 accountName={accountName}
                 categories={categories}
-                categoryById={categoryById}
+                categoryMap={categoryMap}
                 spaceById={spaceById}
                 money={money}
                 signedMoney={signedMoney}

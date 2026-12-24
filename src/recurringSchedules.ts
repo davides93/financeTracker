@@ -1,3 +1,5 @@
+import { matchPayeeRule } from './categoriesBudgets.ts'
+import { isValidIsoDate } from './formatters.ts'
 import type {
   Ledger,
   Movement,
@@ -163,13 +165,6 @@ export function deriveDueSchedules(
   return items
 }
 
-function isValidIsoDateString(iso: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false
-  const { year, month, day } = parseIsoDateParts(iso)
-  if (month < 1 || month > 12) return false
-  return day >= 1 && day <= daysInMonth(year, month)
-}
-
 export function createPersonalSchedule(params: {
   id?: string
   label: string
@@ -312,13 +307,16 @@ export function postDueSchedule(
         return { ledger, posted: false, reason: 'missing-target-account' }
       }
     }
-    const validCategoryId =
-      schedule.kind !== 'transfer' &&
-      schedule.categoryId &&
-      (!ledger.categories || ledger.categories.some(c => c.id === schedule.categoryId))
-        ? schedule.categoryId
-        : undefined
     const transferGroup = schedule.kind === 'transfer' && schedule.targetAccount ? crypto.randomUUID() : undefined
+    let resolvedCategoryId: string | undefined
+    if (schedule.kind !== 'transfer') {
+      const validCategoryIds = new Set((ledger.categories ?? []).map(c => c.id))
+      if (schedule.categoryId && validCategoryIds.has(schedule.categoryId)) {
+        resolvedCategoryId = schedule.categoryId
+      } else {
+        resolvedCategoryId = matchPayeeRule(schedule.label, ledger.payeeRules ?? [], validCategoryIds)
+      }
+    }
     const baseMovement: Movement = {
       id: crypto.randomUUID(),
       account: schedule.account,
@@ -326,7 +324,7 @@ export function postDueSchedule(
       label: schedule.label,
       kind: schedule.kind,
       cents: schedule.kind === 'income' ? effectiveCents : -effectiveCents,
-      ...(validCategoryId ? { categoryId: validCategoryId } : {}),
+      ...(resolvedCategoryId ? { categoryId: resolvedCategoryId } : {}),
       ...(transferGroup ? { transferGroup } : {}),
       scheduleId: schedule.id,
       scheduleCycleDate: cycleDate,
@@ -435,7 +433,7 @@ export function updateSchedule(
   const anchorDate = patch.nextDueDate !== undefined
     ? patch.nextDueDate.trim()
     : (existing.baseDueDate ?? existing.nextDueDate)
-  if (!isValidIsoDateString(anchorDate)) {
+  if (!isValidIsoDate(anchorDate)) {
     return { ok: false, error: 'Seleziona una data valida per la prossima scadenza.' }
   }
 
@@ -561,14 +559,6 @@ export function formatFrequencyLabel(frequency: RecurringFrequency): string {
     case 'monthly-last': return 'Ultimo del mese'
     case 'quarterly': return 'Trimestrale'
     case 'yearly': return 'Annuale'
-  }
-}
-
-export function formatWeekendShiftLabel(shift: WeekendShift): string {
-  switch (shift) {
-    case 'none': return 'Nessuno spostamento'
-    case 'previous': return 'Giorno lavorativo precedente'
-    case 'next': return 'Giorno lavorativo successivo'
   }
 }
 
