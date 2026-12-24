@@ -2,9 +2,10 @@ import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { initializeStorage } from '../src/vaultStorage.ts'
 import { unlockVault } from '../src/ledgerVault.ts'
-import type { Ledger } from '../src/ledgerVault.ts'
+import type { Ledger, PayeeRule } from '../src/ledgerVault.ts'
 import {
   applyPayeeRulesToLedger,
+  applyPayeeRulesToMovements,
   assignMovementCategory,
   computeMonthlyCategoryBreakdown,
   createCategory,
@@ -12,7 +13,9 @@ import {
   deleteCategory,
   deletePayeeRule,
   matchPayeeRule,
+  matchPreparedPayeeRule,
   movePayeeRule,
+  preparePayeeRules,
   removeCategoryBudget,
   renameCategory,
   UNCATEGORIZED_FILTER,
@@ -166,6 +169,125 @@ test('ordered keyword payee rules match case-insensitively, reorder cleanly, and
   // Delete rule
   const afterDelete = deletePayeeRule(applied.ledger, 'r2')
   assert.equal(afterDelete.payeeRules?.some(r => r.id === 'r2'), false)
+})
+
+test('preparePayeeRules and matchPreparedPayeeRule match matchPayeeRule parity and early-return semantics', () => {
+  const validCategoryIds = new Set(['cat-market', 'cat-esselunga', 'cat-dining'])
+  const rules: PayeeRule[] = [
+    { id: 'r-blank', keyword: '   \t  ', categoryId: 'cat-market' },
+    { id: 'r-deleted', keyword: 'esselunga', categoryId: 'cat-deleted' },
+    { id: 'r-first', keyword: '  MILANO  ', categoryId: 'cat-market' },
+    { id: 'r-second', keyword: '  EsSeLuNgA ', categoryId: 'cat-esselunga' },
+    { id: 'r-dining', keyword: 'pizzeria', categoryId: 'cat-dining' },
+  ]
+
+  const preparedWithValid = preparePayeeRules(rules, validCategoryIds)
+  assert.deepEqual(preparedWithValid, [
+    { keyword: 'milano', categoryId: 'cat-market' },
+    { keyword: 'esselunga', categoryId: 'cat-esselunga' },
+    { keyword: 'pizzeria', categoryId: 'cat-dining' },
+  ])
+
+  const preparedWithoutValid = preparePayeeRules(rules)
+  assert.deepEqual(preparedWithoutValid, [
+    { keyword: 'esselunga', categoryId: 'cat-deleted' },
+    { keyword: 'milano', categoryId: 'cat-market' },
+    { keyword: 'esselunga', categoryId: 'cat-esselunga' },
+    { keyword: 'pizzeria', categoryId: 'cat-dining' },
+  ])
+
+  const sampleLabels = [
+    'Esselunga Milano',
+    'ESSELUNGA SUPERSTORE',
+    'Pizzeria Da Mario',
+    'Unmatched Merchant',
+    '',
+  ]
+  for (const label of sampleLabels) {
+    assert.equal(
+      matchPreparedPayeeRule(label, preparedWithValid),
+      matchPayeeRule(label, rules, validCategoryIds),
+    )
+    assert.equal(
+      matchPreparedPayeeRule(label, preparedWithoutValid),
+      matchPayeeRule(label, rules),
+    )
+  }
+
+  // Empty prepared rules return undefined
+  assert.equal(matchPreparedPayeeRule('Esselunga Milano', []), undefined)
+
+  // Empty-rule and all-invalid-rule early returns preserve shallow copy and original ledger reference
+  const ledger: Ledger = {
+    ...baseLedger(),
+    categories: [{ id: 'cat-market', name: 'Supermercato', color: 'forest' }],
+    payeeRules: [
+      { id: 'r-space', keyword: '   ', categoryId: 'cat-market' },
+      { id: 'r-stale', keyword: 'esselunga', categoryId: 'cat-missing' },
+    ],
+  }
+  const emptyMovementsRes = applyPayeeRulesToMovements(ledger.movements, [], ledger.categories)
+  assert.equal(emptyMovementsRes.matchedCount, 0)
+  assert.notEqual(emptyMovementsRes.movements, ledger.movements)
+  assert.deepEqual(emptyMovementsRes.movements, ledger.movements)
+
+  const invalidMovementsRes = applyPayeeRulesToMovements(
+    ledger.movements,
+    ledger.payeeRules,
+    ledger.categories,
+  )
+  assert.equal(invalidMovementsRes.matchedCount, 0)
+  assert.notEqual(invalidMovementsRes.movements, ledger.movements)
+  assert.deepEqual(invalidMovementsRes.movements, ledger.movements)
+
+  const ledgerRes = applyPayeeRulesToLedger(ledger)
+  assert.equal(ledgerRes.matchedCount, 0)
+  assert.equal(ledgerRes.ledger, ledger)
+})
+
+test('applyPayeeRulesToMovements and prepareHistoryWithOptions read each rule keyword at most once per batch', async () => {
+  const categories = [
+    { id: 'cat-food', name: 'Spesa alimentare', color: 'forest' as const },
+    { id: 'cat-dining', name: 'Ristoranti', color: 'terracotta' as const },
+  ]
+  const rawKeywords = ['  ESSELUNGA  ', '  Pizzeria ', '   ', 'Stipendio']
+  const rawCategories = ['cat-food', 'cat-dining', 'cat-food', 'cat-deleted']
+
+  const makeTrackedRules = () => {
+    const readCounts = rawKeywords.map(() => 0)
+    const rules: PayeeRule[] = rawKeywords.map((kw, index) => ({
+      id: `r-${index}`,
+      categoryId: rawCategories[index],
+      get keyword() {
+        readCounts[index] += 1
+        return kw
+      },
+    }))
+    return { rules, readCounts }
+  }
+
+  const batch1 = makeTrackedRules()
+  const applied = applyPayeeRulesToMovements(baseLedger().movements, batch1.rules, categories)
+  assert.equal(applied.matchedCount, 2)
+  assert.deepEqual(batch1.readCounts, [1, 1, 1, 1])
+
+  const batch2 = makeTrackedRules()
+  const csv = [
+    'Data,Descrizione,Importo,Valuta',
+    '2026-02-02,ESSELUNGA SUPERSTORE,-64.50,EUR',
+    '2026-02-05,Pizzeria Da Mario,-28.00,EUR',
+    '2026-02-10,Bar Stazione,-4.20,EUR',
+    '2026-02-12,Unmatched Shop,-15.00,EUR',
+  ].join('\n')
+  const preview = await prepareHistoryWithOptions(csv, 'acc-1', [], {
+    payeeRules: batch2.rules,
+    categories,
+  })
+  assert.equal(preview.movements.length, 4)
+  assert.equal(preview.movements[0].categoryId, 'cat-food')
+  assert.equal(preview.movements[1].categoryId, 'cat-dining')
+  assert.equal(preview.movements[2].categoryId, undefined)
+  assert.deepEqual(batch2.readCounts, [1, 1, 1, 1])
 })
 
 test('CSV import evaluates payee rules during preview, preserves deduplication, and persists manual overrides', async () => {

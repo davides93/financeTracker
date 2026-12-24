@@ -713,7 +713,10 @@ export function CategoryManagementPanel({
                         return
                       }
                       void onUpdateLedger(
-                        current => applyPayeeRulesToLedger(current).ledger,
+                        current =>
+                          current === ledger
+                            ? previewResult.ledger
+                            : applyPayeeRulesToLedger(current).ledger,
                         `Regole applicate: ${previewResult.matchedCount} ${previewResult.matchedCount === 1 ? 'movimento categorizzato' : 'movimenti categorizzati'}.`,
                       )
                     }}

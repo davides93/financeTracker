@@ -206,6 +206,38 @@ export function movePayeeRule(
   }
 }
 
+export type PreparedPayeeRule = {
+  keyword: string
+  categoryId: string
+}
+
+export function preparePayeeRules(
+  rules: readonly PayeeRule[] = [],
+  validCategoryIds?: ReadonlySet<string>,
+): PreparedPayeeRule[] {
+  if (rules.length === 0) return []
+  const prepared: PreparedPayeeRule[] = []
+  for (const rule of rules) {
+    const keyword = rule.keyword.trim().toLowerCase()
+    if (!keyword) continue
+    if (validCategoryIds && !validCategoryIds.has(rule.categoryId)) continue
+    prepared.push({ keyword, categoryId: rule.categoryId })
+  }
+  return prepared
+}
+
+export function matchPreparedPayeeRule(
+  label: string,
+  preparedRules: readonly PreparedPayeeRule[],
+): string | undefined {
+  if (preparedRules.length === 0) return undefined
+  const haystack = label.toLowerCase()
+  for (const rule of preparedRules) {
+    if (haystack.includes(rule.keyword)) return rule.categoryId
+  }
+  return undefined
+}
+
 export function matchPayeeRule(
   label: string,
   rules: readonly PayeeRule[] = [],
@@ -231,12 +263,16 @@ export function applyPayeeRulesToMovements(
     return { movements: [...movements], matchedCount: 0 }
   }
   const validIds = categories ? new Set(categories.map(c => c.id)) : undefined
+  const preparedRules = preparePayeeRules(rules, validIds)
+  if (preparedRules.length === 0) {
+    return { movements: [...movements], matchedCount: 0 }
+  }
   let matchedCount = 0
   const updated = movements.map(m => {
     if (m.kind === 'transfer') return m
     const hasValidCategory = Boolean(m.categoryId && (!validIds || validIds.has(m.categoryId)))
     if (hasValidCategory) return m
-    const matched = matchPayeeRule(m.label, rules, validIds)
+    const matched = matchPreparedPayeeRule(m.label, preparedRules)
     if (!matched) return m
     matchedCount++
     return { ...m, categoryId: matched }
