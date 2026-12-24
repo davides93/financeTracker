@@ -571,9 +571,24 @@ export function headerLabel(headers: string[], index: number, fallback: string):
   return fallback
 }
 
+const encoder = new TextEncoder()
+export const HASH_CHUNK_SIZE = 256
+
 async function movementId(account: string, identity: unknown[]) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([account, identity])))
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify([account, identity])))
   return 'csv-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+type ImportCandidate = {
+  cells: string[]
+  rawDateCell: string
+  date: string
+  label: string
+  cents: number
+  category?: string
+  typeVal: string
+  extId: string
+  identity: unknown[]
 }
 
 export async function prepareHistoryWithOptions(
@@ -641,6 +656,7 @@ export async function prepareHistoryWithOptions(
   const occurrences = new Map<string, number>()
   const legacyOccurrences = new Map<string, number>()
   const legacyLabelColumn = legacyMemoLabelColumn(header)
+  const candidates: ImportCandidate[] = []
   const movements: Movement[] = []
   const suggestedTransferIds: string[] = []
   // Other accounts' transfers still waiting for their other side; each one can prove a single row.
@@ -847,7 +863,18 @@ export async function prepareHistoryWithOptions(
     const occurrence = (occurrences.get(fingerprint) ?? 0) + 1
     occurrences.set(fingerprint, occurrence)
     const identity = extId ? ['external', extId] : ['content', fingerprint, occurrence]
-    const id = await movementId(account, identity)
+    candidates.push({ cells, rawDateCell, date, label, cents, category, typeVal, extId, identity })
+  }
+
+  // Hash in parallel chunks, then keep the file order: the first copy of a row wins.
+  const ids: string[] = []
+  for (let start = 0; start < candidates.length; start += HASH_CHUNK_SIZE) {
+    const chunk = candidates.slice(start, start + HASH_CHUNK_SIZE)
+    ids.push(...await Promise.all(chunk.map(candidate => movementId(account, candidate.identity))))
+  }
+
+  for (const [index, { cells, rawDateCell, date, label, cents, category, typeVal, extId }] of candidates.entries()) {
+    const id = ids[index]
     if (known.has(id)) {
       duplicates++
       continue
