@@ -1,4 +1,4 @@
-import type { Account, Ledger, Movement } from './ledgerVault.ts'
+import type { Account, Category, Ledger, Movement } from './ledgerVault.ts'
 import type { NetWorthSummary } from './netWorth.ts'
 import {
   buildCategoryMap,
@@ -7,6 +7,8 @@ import {
   getDefaultBudgetMonth,
   UNCATEGORIZED_FILTER,
 } from './categoriesBudgets.ts'
+import type { DueScheduleItem } from './recurringSchedules.ts'
+import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
 
 export function buildAccountNames(accounts: readonly Account[] = []): Map<string, string> {
   const names = new Map<string, string>()
@@ -22,6 +24,32 @@ export function buildAccountMovementTotals(movements: readonly Movement[] = []):
     totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
   }
   return totals
+}
+
+export function buildAccountMovementStats(movements: readonly Movement[] = []): {
+  totals: Map<string, number>
+  counts: Map<string, number>
+} {
+  const totals = new Map<string, number>()
+  const counts = new Map<string, number>()
+  for (const movement of movements) {
+    totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
+    counts.set(movement.account, (counts.get(movement.account) ?? 0) + 1)
+  }
+  return { totals, counts }
+}
+
+export function countUncategorizedMovements(
+  movements: readonly Movement[] = [],
+  categoryMap: ReadonlyMap<string, Category>,
+): number {
+  let count = 0
+  for (const movement of movements) {
+    if (movement.kind !== 'transfer' && (!movement.categoryId || !categoryMap.has(movement.categoryId))) {
+      count += 1
+    }
+  }
+  return count
 }
 
 export type MovementFilters = {
@@ -92,6 +120,7 @@ export function buildPrivateLedgerCopilotContext({
   money,
   netWorth,
   budgetMonth,
+  dueSchedules,
 }: {
   page: string
   ledger: Ledger
@@ -105,6 +134,7 @@ export function buildPrivateLedgerCopilotContext({
   money: (cents: number) => string
   netWorth?: NetWorthSummary
   budgetMonth?: string
+  dueSchedules?: readonly DueScheduleItem[]
 }): string {
   const categories = ledger.categories ?? []
   const budgets = ledger.budgets ?? []
@@ -119,9 +149,25 @@ export function buildPrivateLedgerCopilotContext({
   const periodCategorySpending = hasCategoriesOrBudgets
     ? computePeriodCategorySpending(sortedPeriod, categories)
     : undefined
+  const spaceNames = new Map(ledger.spaces.map(s => [s.id, s.name]))
+  const formattedDueSchedules = dueSchedules && dueSchedules.length > 0
+    ? dueSchedules.slice(0, 12).map(({ schedule, status }) => ({
+        descrizione: schedule.label,
+        scadenza: schedule.nextDueDate,
+        stato: status === 'overdue' ? 'scaduta' : status === 'today' ? 'oggi' : 'in arrivo',
+        frequenza: formatFrequencyLabel(schedule.frequency),
+        importo: money(scheduleSignedCents(schedule)),
+        ambito: schedule.scope === 'personal'
+          ? accountName(schedule.account)
+          : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
+      }))
+    : undefined
 
   return JSON.stringify(page === 'Condivisi'
-    ? { spazi: ledger.spaces }
+    ? {
+      spazi: ledger.spaces,
+      ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
+    }
     : {
       ...(page === 'Panoramica' && netWorth && {
         patrimonioNetto: {
@@ -175,6 +221,7 @@ export function buildPrivateLedgerCopilotContext({
             ...(categoryName ? { categoria: categoryName } : {}),
           }
         }),
+        ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
       }),
     })
 }

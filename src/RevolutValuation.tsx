@@ -2,12 +2,12 @@ import { useState } from 'react'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatEur } from './formatters'
-import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
-import type { Valuation } from './revolutPricing'
+import { applyValuation, createSavedValuation, getPreviousInitialEur, parseQuotes, valueRevolut } from './revolutPricing'
+import type { SavedValuation, SnapshotSummary, Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
-export type SavedValuation = { value: Valuation; previousReport: Report; snapshot: RevolutSnapshot; confirmedAt: string }
+export type { SavedValuation, SnapshotSummary }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
 export function RevolutValuation({ snapshot, report, saved, save }: {
   snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
@@ -20,7 +20,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
   const stale = preview && (preview.snapshot !== snapshot || preview.report !== report)
   return <article className="panel investment-panel">
     <h2>Valorizza le posizioni Revolut</h2>
-    <p>Import offline di quotazioni JSON in EUR. Ogni prezzo deve avere data, ISIN, ticker, mercato MIC e fonte HTTPS. Nessuna richiesta di mercato automatica. Prezzi di oltre sette giorni e anomalie nello storico bloccano la conferma.</p>
+    <p>Carica le quotazioni JSON in EUR offline. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; prezzi di oltre sette giorni o anomalie nello storico bloccano la conferma.</p>
     {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form noValidate onSubmit={event => {
       event.preventDefault()
       const file = new FormData(event.currentTarget).get('quotes')
@@ -76,19 +76,19 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
       {preview.value.missing.length > 0 && <p>Mancanti: {preview.value.missing.join(', ')}</p>}
       <ul>{preview.value.blockers.map((b, i) => <li key={i}>{b}</li>)}</ul>
       {stale && <p role="alert">Storico o rapporto cambiato: genera una nuova anteprima.</p>}
-      <label><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> Ho verificato fonti, ISIN, mercato, quantità, cassa e corporate action. Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</label>
+      <label><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> Ho verificato fonti, codice ISIN, codice di borsa, quantità, cassa ed eventi societari (come frazionamenti o dividendi). Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</label>
       <button className="connect" disabled={busy || !checked || !!stale || !!preview.value.blockers.length} onClick={() => {
         void run(async () => {
           // Compute only after explicit confirmation; persist report and evidence atomically.
           const next = applyValuation(preview.report, preview.value)
-          await save(next, { value: preview.value, previousReport: preview.report, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() })
+          await save(next, createSavedValuation(preview.value, preview.report, preview.snapshot))
           setPreview(undefined); setChecked(false)
         })
       }}>Conferma valorizzazione e ricalcola scenari</button>
       <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
     </>}
     {saved && <details><summary>Ultima valorizzazione confermata · {saved.value.as_of} · {formatEur(saved.value.total_eur)}</summary>
-      <p>Confermata il {saved.confirmedAt}. Stima precedente conservata: {formatEur(saved.previousReport.config.accounts.revolut.initial_eur)}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
+      <p>Confermata il {saved.confirmedAt}. Stima precedente conservata: {formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
       <ul>{saved.value.rows.map(r => <li key={`${r.broker_ticker}:${r.currency}`}>{r.isin} · {r.market} · {r.quantity} quote · {formatEur(r.price)} · <a href={r.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
     </details>}
   </article>

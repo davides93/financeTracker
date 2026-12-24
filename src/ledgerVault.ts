@@ -1,5 +1,6 @@
 import { clearStorage, readStorage, writeStorage } from './vaultStorage.ts'
-import type { SavedValuation } from './RevolutValuation'
+import { normalizeSavedValuation } from './revolutPricing.ts'
+import type { SavedValuation } from './revolutPricing.ts'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 export type CsvDelimiter = ',' | ';' | '\t'
@@ -51,6 +52,39 @@ export type CategoryBudget = {
   rollover: boolean
   startMonth?: string
 }
+export type RecurringFrequency =
+  | 'weekly'
+  | 'biweekly'
+  | 'monthly'
+  | 'monthly-last'
+  | 'quarterly'
+  | 'yearly'
+export type WeekendShift = 'none' | 'previous' | 'next'
+export type RecurringScheduleBase = {
+  id: string
+  label: string
+  cents: number
+  frequency: RecurringFrequency
+  dayOfMonth?: number
+  weekendShift: WeekendShift
+  nextDueDate: string
+  baseDueDate?: string
+  paused?: boolean
+  lastPostedCycleDate?: string
+}
+export type PersonalRecurringSchedule = RecurringScheduleBase & {
+  scope: 'personal'
+  kind: 'income' | 'expense' | 'transfer'
+  account: string
+  targetAccount?: string
+  categoryId?: string
+}
+export type SharedRecurringSchedule = RecurringScheduleBase & {
+  scope: 'shared'
+  spaceId: string
+  payer: 'me' | 'other'
+}
+export type RecurringSchedule = PersonalRecurringSchedule | SharedRecurringSchedule
 export type Account = { id: string; name: string; provider: string; opening: number }
 export type Movement = {
   id: string
@@ -59,11 +93,21 @@ export type Movement = {
   label: string
   cents: number
   kind: 'income' | 'expense' | 'transfer'
+  categoryId?: string
   transferGroup?: string
   importBatchId?: string
-  categoryId?: string
+  scheduleId?: string
+  scheduleCycleDate?: string
 }
-export type SharedExpense = { id: string; label: string; cents: number; payer: 'me' | 'other' }
+export type SharedExpense = {
+  id: string
+  label: string
+  cents: number
+  payer: 'me' | 'other'
+  date?: string
+  scheduleId?: string
+  scheduleCycleDate?: string
+}
 export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
 export type Ledger = {
   accounts: Account[]
@@ -77,6 +121,7 @@ export type Ledger = {
   categories?: Category[]
   payeeRules?: PayeeRule[]
   budgets?: CategoryBudget[]
+  recurringSchedules?: RecurringSchedule[]
 }
 
 export type VaultErrorCode =
@@ -211,14 +256,19 @@ function parseLedger(plaintext: string): Ledger {
     typeof parsed !== 'object' ||
     !Array.isArray((parsed as Ledger).accounts) ||
     !Array.isArray((parsed as Ledger).movements) ||
-    !Array.isArray((parsed as Ledger).spaces)
+    !Array.isArray((parsed as Ledger).spaces) ||
+    ((parsed as Ledger).recurringSchedules !== undefined && !Array.isArray((parsed as Ledger).recurringSchedules))
   ) {
     throw new VaultError(
       'invalid-schema',
       'La struttura dell’archivio non è valida. Seleziona una copia cifrata compatibile con Orizzonte.',
     )
   }
-  return parsed as Ledger
+  const ledger = parsed as Ledger
+  if (ledger.revolutValuation && typeof ledger.revolutValuation === 'object') {
+    ledger.revolutValuation = normalizeSavedValuation(ledger.revolutValuation)
+  }
+  return ledger
 }
 
 function toStorageError(cause: unknown, fallback: string): VaultError {
@@ -292,14 +342,10 @@ export async function unlockVault(password: string, backup?: string, options?: U
     if (previous !== currentLedger) throw new VaultError('storage-failure', 'Archivio aggiornato durante l’operazione. Riprova.')
     const expected = revision
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
-    let currentStored: string | null
-    try {
-      currentStored = readStorage()
-    } catch (cause) {
-      throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
-    }
-    if (currentStored !== expected) throw new VaultError('storage-failure', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+    const payload: Ledger = next.revolutValuation && typeof next.revolutValuation === 'object'
+      ? { ...next, revolutValuation: normalizeSavedValuation(next.revolutValuation) }
+      : next
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(payload)))
     const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
     try {
       await writeStorage(expected, serialized)
