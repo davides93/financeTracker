@@ -4,8 +4,9 @@
   --control-min-height: 38px;
   --file-button-min-height: 36px;
   --disclosure-gap: 8px;
-  --control-border: #d6d3cb;
-  --control-border-hover: #c4c0b6;
+  --control-border: #6f787d;
+  --control-border-strong: #1e6a50;
+  --control-border-hover: #535c61;
   --control-bg: #ffffff;
   --control-button-bg: #f3f2ed;
   --control-button-hover: #e9e7e0;
@@ -50,6 +51,11 @@
   background: var(--control-bg);
   color: var(--ink);
   transition: border-color 0.15s ease;
+}
+
+:is(.panel, .investment-panel) input:where(:not([type='checkbox']):not([type='radio']):not([type='hidden']):not([type='range'])):focus-visible,
+:is(.panel, .investment-panel) select:focus-visible {
+  border-color: var(--control-border-strong);
 }
 
 :is(.panel, .investment-panel) input[type='file'] {

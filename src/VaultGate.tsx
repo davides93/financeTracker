@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { SubmitEvent } from 'react'
 import { FormErrorSummary, FormField } from './FormField'
 import { hasVault, resetVault, unlockVault } from './ledgerVault'
 import { useFieldErrors } from './useFieldErrors'
@@ -27,6 +27,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
   const [confirmDestructive, setConfirmDestructive] = useState(false)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [operationalError, setOperationalError] = useState('')
   const locked = useRef(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const vaultErrors = useFieldErrors()
@@ -51,19 +52,20 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
     if (locked.current) return
     locked.current = true
     setBusy(true)
-    vaultErrors.clearAll()
+    vaultErrors.clearErrors()
+    setOperationalError('')
     setNotice('')
     try {
       await action()
     } catch (err) {
-      vaultErrors.setOperationalError(err instanceof Error ? err.message : 'Operazione non riuscita.')
+      setOperationalError(err instanceof Error ? err.message : 'Operazione non riuscita.')
     } finally {
       locked.current = false
       setBusy(false)
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const nextErrors: FieldErrors = {}
     if (passphrase.length < 12) {
@@ -73,7 +75,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
       nextErrors.confirmPassphrase = 'Le due passphrase non coincidono. Controlla entrambi i campi prima di continuare.'
     }
     if (Object.keys(nextErrors).length > 0) {
-      vaultErrors.setOperationalError('')
+      setOperationalError('')
       vaultErrors.setErrors(nextErrors)
       setNotice('')
       return
@@ -99,7 +101,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
       nextErrors.passphrase = 'Inserisci nel campo Passphrase la passphrase della copia cifrata (almeno 12 caratteri).'
     }
     if (Object.keys(nextErrors).length > 0) {
-      vaultErrors.setOperationalError('')
+      setOperationalError('')
       vaultErrors.setErrors(nextErrors)
       setNotice('')
       return
@@ -114,7 +116,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
 
   function handleResetVault() {
     if (!confirmDestructive) {
-      vaultErrors.setOperationalError('')
+      setOperationalError('')
       vaultErrors.setFieldError('confirmDestructive', 'Conferma prima di azzerare l’archivio locale.')
       setNotice('')
       return
@@ -235,14 +237,14 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
             )}
           </div>
 
-          {vaultErrors.operationalError && (
+          {operationalError && (
             <div className="vault-alert" role="alert">
               <svg className="vault-alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" />
                 <line x1="12" y1="8" x2="12" y2="12" />
                 <line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
-              <span>{vaultErrors.operationalError}</span>
+              <span>{operationalError}</span>
             </div>
           )}
 
@@ -308,7 +310,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
                       onChange={e => {
                         setBackupFile(e.target.files?.[0] ?? null)
                         vaultErrors.clearField('backupFile')
-                        vaultErrors.setOperationalError('')
+                        setOperationalError('')
                       }}
                     />
                     {backupFile && (
