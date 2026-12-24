@@ -156,7 +156,7 @@ function SpaceExpenseForm({
         }
         const amount = parsedAmount.ok ? parsedAmount.value : 0
         const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-        expenseErrors.clearAll()
+        expenseErrors.clearErrors()
         if (isRecurring) {
           const schedule = createSharedSchedule({
             spaceId: space.id,
@@ -173,7 +173,7 @@ function SpaceExpenseForm({
             `Spesa ricorrente «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
             current => addRecurringSchedule(current, schedule),
             () => {
-              expenseErrors.clearAll()
+              expenseErrors.clearErrors()
               setIsRecurring(false)
             },
           )
@@ -183,7 +183,7 @@ function SpaceExpenseForm({
           form,
           'Spesa condivisa aggiunta.',
           current => addSharedExpense(current, space.id, { label, cents: amount, payer }),
-          () => expenseErrors.clearAll(),
+          () => expenseErrors.clearErrors(),
         )
       }}
     >
@@ -324,9 +324,9 @@ export function PrivateLedger({
     setEditingMovementId(null)
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
-    accountErrors.clearAll()
-    movementErrors.clearAll()
-    spaceErrors.clearAll()
+    accountErrors.clearErrors()
+    movementErrors.clearErrors()
+    spaceErrors.clearErrors()
   }
   function resetFilters() {
     setSearchQuery('')
@@ -341,9 +341,9 @@ export function PrivateLedger({
   function handleLock() {
     clearError()
     resetFilters()
-    accountErrors.clearAll()
-    movementErrors.clearAll()
-    spaceErrors.clearAll()
+    accountErrors.clearErrors()
+    movementErrors.clearErrors()
+    spaceErrors.clearErrors()
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -731,12 +731,12 @@ export function PrivateLedger({
             return
           }
           const opening = parsedOpening.ok ? parsedOpening.value : 0
-          accountErrors.clearAll()
+          accountErrors.clearErrors()
           saveLedger(
             form,
             'Conto aggiunto.',
             current => addAccount(current, { name, provider: field(d, 'provider'), opening }),
-            () => accountErrors.clearAll(),
+            () => accountErrors.clearErrors(),
           )
         }}>
           <FormErrorSummary
@@ -943,7 +943,7 @@ export function PrivateLedger({
             return
           }
           const amount = parsedAmount.ok ? parsedAmount.value : 0
-          movementErrors.clearAll()
+          movementErrors.clearErrors()
           if (movementRecurring) {
             const schedule = createPersonalSchedule({
               label,
@@ -961,7 +961,7 @@ export function PrivateLedger({
               `Ricorrenza «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
               current => addRecurringSchedule(current, schedule),
               () => {
-                movementErrors.clearAll()
+                movementErrors.clearErrors()
                 setMovementRecurring(false)
               },
             )
@@ -979,7 +979,7 @@ export function PrivateLedger({
               targetAccount: target || undefined,
               categoryId: categoryId || undefined,
             }),
-            () => movementErrors.clearAll(),
+            () => movementErrors.clearErrors(),
           )
         }}>
           <FormErrorSummary
@@ -1262,12 +1262,12 @@ export function PrivateLedger({
               spaceErrors.setErrors(nextErrors)
               return
             }
-            spaceErrors.clearAll()
+            spaceErrors.clearErrors()
             saveLedger(
               form,
               'Spazio condiviso creato.',
               current => addSpace(current, { name, member }),
-              () => spaceErrors.clearAll(),
+              () => spaceErrors.clearErrors(),
             )
           }}>
             <FormErrorSummary

@@ -353,7 +353,7 @@ export function CategoryManagementPanel({
               return
             }
 
-            categoryErrors.clearAll()
+            categoryErrors.clearErrors()
             void onUpdateLedger(current => {
               const created = createCategory(current, name, color)
               if (!created.ok) throw new Error(created.error)
@@ -576,7 +576,7 @@ export function CategoryManagementPanel({
                   ruleErrors.setErrors(nextErrors)
                   return
                 }
-                ruleErrors.clearAll()
+                ruleErrors.clearErrors()
                 void onUpdateLedger(current => {
                   const created = createPayeeRule(current, keyword, categoryId)
                   if (!created.ok) throw new Error(created.error)
