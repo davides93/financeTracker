@@ -117,6 +117,7 @@ import {
 import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
 
+type NewMovementKind = 'expense' | 'income' | 'transfer'
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 type PlainExportKind = 'movements-csv' | 'accounts-csv' | 'json'
 
@@ -416,6 +417,7 @@ export function PrivateLedger({
   const today = todayIsoDate()
   const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
   const [movementRecurring, setMovementRecurring] = useState(false)
+  const [movementKind, setMovementKind] = useState<NewMovementKind>('expense')
   const [recFrequency, setRecFrequency] = useState<RecurringFrequency>('monthly')
   const [recDayOfMonth, setRecDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
   const [recWeekendShift, setRecWeekendShift] = useState<WeekendShift>('none')
@@ -1995,6 +1997,7 @@ export function PrivateLedger({
               () => {
                 movementErrors.clearErrors()
                 setCreateNotes('')
+                setMovementKind('expense')
                 setMovementRecurring(false)
               },
             )
@@ -2016,6 +2019,7 @@ export function PrivateLedger({
             () => {
               movementErrors.clearErrors()
               setCreateNotes('')
+              setMovementKind('expense')
             },
           )
         }}>
@@ -2046,25 +2050,35 @@ export function PrivateLedger({
           </FormField>
           <FormField label="Tipo" id={movementErrors.fieldId('kind')}>
             {props => (
-              <select {...props} name="kind" onChange={() => movementErrors.clearField('target')}>
+              <select
+                {...props}
+                name="kind"
+                value={movementKind}
+                onChange={e => {
+                  setMovementKind(e.target.value as NewMovementKind)
+                  movementErrors.clearField('target')
+                }}
+              >
                 <option value="expense">Spesa</option>
                 <option value="income">Entrata</option>
                 <option value="transfer">Trasferimento</option>
               </select>
             )}
           </FormField>
-          <FormField label="Destinazione per trasferimenti" id={movementErrors.fieldId('target')} error={movementErrors.errors.target}>
-            {props => (
-              <select {...props} name="target" onChange={() => movementErrors.clearField('target')}>
-                <option value="">Scegli conto</option>
-                {ledger.accounts.map(a => (
-                  <option key={a.id} value={a.id}>
-                    {accountOptionLabel(a)}
-                  </option>
-                ))}
-              </select>
-            )}
-          </FormField>
+          {movementKind === 'transfer' && (
+            <FormField label="Destinazione per trasferimenti" id={movementErrors.fieldId('target')} error={movementErrors.errors.target}>
+              {props => (
+                <select {...props} name="target" onChange={() => movementErrors.clearField('target')}>
+                  <option value="">Scegli conto</option>
+                  {ledger.accounts.map(a => (
+                    <option key={a.id} value={a.id}>
+                      {accountOptionLabel(a)}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </FormField>
+          )}
           <FormField label="Categoria (facoltativa)" id={movementErrors.fieldId('categoryId')}>
             {props => (
               <select {...props} name="categoryId" defaultValue="">
