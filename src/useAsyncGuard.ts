@@ -14,12 +14,12 @@ export function useAsyncGuard(
   options?: AsyncGuardOptions,
 ) {
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [errorState, setErrorState] = useState({ text: '', seq: 0 })
   const locked = useRef(false)
   const onStart = options?.onStart
 
   const clearError = useCallback(() => {
-    setError('')
+    setErrorState(prev => ({ text: '', seq: prev.seq }))
   }, [])
 
   const run = useCallback(
@@ -27,14 +27,15 @@ export function useAsyncGuard(
       if (locked.current) return
       locked.current = true
       setBusy(true)
-      setError('')
+      setErrorState(prev => ({ text: '', seq: prev.seq }))
       try {
         onStart?.()
         runOptions?.onStart?.()
         await action()
       } catch (err) {
         const fallback = runOptions?.fallbackError ?? defaultFallbackError
-        setError(err instanceof Error ? err.message : fallback)
+        const nextMessage = err instanceof Error ? err.message : fallback
+        setErrorState(prev => ({ text: nextMessage, seq: nextMessage ? prev.seq + 1 : prev.seq }))
       } finally {
         locked.current = false
         setBusy(false)
@@ -43,5 +44,5 @@ export function useAsyncGuard(
     [defaultFallbackError, onStart],
   )
 
-  return { busy, error, clearError, run }
+  return { busy, error: errorState.text, errorSeq: errorState.seq, clearError, run }
 }

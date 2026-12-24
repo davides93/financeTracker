@@ -1,5 +1,6 @@
 import { nativeStorage } from './vaultStorage'
 import { LocalCopilot } from './LocalCopilot'
+import { LiveStatus } from './LiveStatus'
 import { PaginatedList } from './PaginatedList'
 import { useRef, useState } from 'react'
 import { formatEur, formatPac } from './formatters'
@@ -23,16 +24,22 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
   focusHeading?: boolean; onFocusHandled?: () => void
 }) {
   const [preview, setPreview] = useState<Report>()
-  const { busy, error, clearError, run } = useAsyncGuard('Importazione non riuscita.')
+  const { busy, error, errorSeq, clearError, run } = useAsyncGuard('Importazione non riuscita.')
   const headingRef = useRef<HTMLHeadingElement>(null)
   const directaHeadingRef = useRef<HTMLHeadingElement>(null)
   const directaAnalyzeRef = useRef<HTMLButtonElement>(null)
+  const [notice, setNotice] = useState({ text: '', seq: 0 })
+  const [previewStatus, setPreviewStatus] = useState({ text: '', seq: 0 })
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
+  const showNotice = (text: string) => setNotice(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
+  const showPreviewStatus = (text: string) => setPreviewStatus(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   if (prevShowForecast !== showForecast) {
     setPrevShowForecast(showForecast)
     clearError()
+    setNotice(prev => ({ text: '', seq: prev.seq }))
+    setPreviewStatus(prev => ({ text: '', seq: prev.seq }))
     setDirectaOpen(false)
   }
   const reportErrors = useFieldErrors()
@@ -47,14 +54,28 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
     fallbackRef: directaHeadingRef,
     ready: !preview && !busy,
   })
-  function importReport(read: () => Promise<string>, previewOnly = false, restoreDirectaFocus = false) {
+  function importReport(
+    read: () => Promise<string>,
+    previewOnly = false,
+    restoreDirectaFocus = false,
+    successMessage = 'Rapporto investimenti salvato nell’archivio privato.',
+  ) {
     return run(async () => {
+      showNotice('')
       const next = parsePortfolioReport(await read())
-      if (previewOnly) setPreview(next)
-      else {
+      if (previewOnly) {
+        setPreview(next)
+        if (next.directa_history) {
+          showPreviewStatus(
+            `Anteprima Directa pronta: ${formatEur(next.config.accounts.directa.initial_eur)} al ${formatItalianDate(next.directa_history.through)}, ${next.directa_history.valuations} valorizzazioni, ${next.directa_history.movements.length} movimenti.`,
+          )
+        }
+      } else {
         await save(next)
         if (restoreDirectaFocus) directaFocusHandoff.arm()
         setPreview(undefined)
+        showPreviewStatus('')
+        showNotice(successMessage)
       }
     })
   }
@@ -99,6 +120,7 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
         }
         reportErrors.clearErrors()
         void run(async () => {
+          showNotice('')
           let next: Report
           try {
             next = parsePortfolioReport(await file.text())
@@ -108,7 +130,9 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
           }
           await save(next)
           setPreview(undefined)
+          showPreviewStatus('')
           reportErrors.clearErrors()
+          showNotice('Rapporto investimenti salvato nell’archivio privato.')
         })
       }}>
         <FormErrorSummary
@@ -146,6 +170,7 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
         event.preventDefault()
         const file = new FormData(event.currentTarget).get('directa')
         setPreview(undefined)
+        showPreviewStatus('')
         if (!(file instanceof File) || !file.size) {
           clearError()
           directaErrors.setFieldError('directa', 'Seleziona un file CSV Directa.')
@@ -193,13 +218,20 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
         <div className="button-group">
           <button type="button" className="connect" disabled={busy} onClick={() => {
             const payload = { ...preview, config: { ...preview.config, currency: 'EUR' } }
-            void importReport(async () => JSON.stringify(payload), false, true)
+            void importReport(
+              async () => JSON.stringify(payload),
+              false,
+              true,
+              'Aggiornamento Directa confermato e salvato nell’archivio privato.',
+            )
           }}>Conferma aggiornamento Directa</button>
-          <button type="button" className="quiet-button" disabled={busy} onClick={() => { directaFocusHandoff.arm(); setPreview(undefined) }}>Scarta anteprima</button>
+          <button type="button" className="quiet-button" disabled={busy} onClick={() => { directaFocusHandoff.arm(); setPreview(undefined); showPreviewStatus('') }}>Scarta anteprima</button>
         </div>
       </div>}
     </article>}
-    {error && <p role="alert" className="operational-alert">{error}</p>}
+    <LiveStatus politeness="assertive" message={error} announcementKey={errorSeq} className="operational-alert" />
+    <LiveStatus politeness="polite" message={notice.text} announcementKey={notice.seq} />
+    <LiveStatus politeness="polite" visuallyHidden message={previewStatus.text} announcementKey={previewStatus.seq} />
     {!report && (showForecast ? (
       <article className="panel investment-panel guided-empty-state">
         <h2 role="status">Nessun rapporto per le previsioni</h2>

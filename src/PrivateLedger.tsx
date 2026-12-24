@@ -1,5 +1,5 @@
 import type { SubmitEvent } from 'react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   assignMovementCategory,
   buildCategoryMap,
@@ -11,6 +11,7 @@ import { CategoryBadge, CategoryManagementPanel, MonthlyBudgetPanel } from './Ca
 import { CsvImportWizard } from './CsvImportWizard'
 import { FormErrorSummary, FormField } from './FormField'
 import { Icon } from './Icon'
+import { LiveStatus } from './LiveStatus'
 import { LocalCopilot } from './LocalCopilot'
 import { formatCents, formatIsoDateIt, isValidIsoDate } from './formatters'
 import { formatItalianDate, formatItalianDateTime } from './formatDate'
@@ -302,10 +303,13 @@ export function PrivateLedger({
   statusError: string
   onDismissStatus: () => void
 }) {
-  const { busy: localBusy, error, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
+  const { busy: localBusy, error, errorSeq, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const [commitSeq, setCommitSeq] = useState(0)
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
+  const [filterChangeCount, setFilterChangeCount] = useState(0)
+  const [filterAnnouncement, setFilterAnnouncement] = useState({ text: '', seq: 0 })
   const today = todayIsoDate()
   const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
   const [movementRecurring, setMovementRecurring] = useState(false)
@@ -410,6 +414,14 @@ export function PrivateLedger({
     }),
     [ledger.movements, from, through, searchQuery, accountFilter, kindFilter, accountNames, effectiveCategoryFilter, validCategoryIds],
   )
+  useEffect(() => {
+    if (filterChangeCount === 0) return
+    const timer = window.setTimeout(() => {
+      const text = `Uscite nel periodo ${formatCents(periodExpenses)} · ${period.length} movimenti`
+      setFilterAnnouncement(prev => ({ text, seq: prev.seq + 1 }))
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [filterChangeCount, from, through, periodExpenses, period.length])
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
@@ -439,6 +451,7 @@ export function PrivateLedger({
     void run(async () => {
       const next = update(vault.ledger)
       await onCommit(next, label)
+      setCommitSeq(seq => seq + 1)
       form.reset()
       onSuccess?.()
     })
@@ -518,6 +531,7 @@ export function PrivateLedger({
     void run(async () => {
       const next = update(data, vault.ledger)
       await onCommit(next, label)
+      setCommitSeq(seq => seq + 1)
       onSuccess?.()
     })
   }
@@ -526,6 +540,7 @@ export function PrivateLedger({
     void run(async () => {
       const next = update(vault.ledger)
       await onCommit(next, label)
+      setCommitSeq(seq => seq + 1)
       onSuccess?.()
     })
   }
@@ -539,12 +554,16 @@ export function PrivateLedger({
     else setSelectedMovementIds(sortedPeriod.map(m => m.id))
   }
 
-  const displayError = error || statusError
+  const displayError = error || statusError || ''
+  const displayNotice = statusNotice || ''
 
   function updateLedgerDirect(update: (current: Ledger) => Ledger, noticeMessage: string) {
     return run(async () => {
       const next = update(vault.ledger)
-      if (next !== vault.ledger) await onCommit(next, noticeMessage)
+      if (next !== vault.ledger) {
+        await onCommit(next, noticeMessage)
+        setCommitSeq(seq => seq + 1)
+      }
     })
   }
   return <div className="investment private-ledger">
@@ -585,13 +604,16 @@ export function PrivateLedger({
       </div>
     )}
 
-    {displayError && <div className="status-banner status-error" role="alert">
+    <LiveStatus politeness="assertive" visuallyHidden message={displayError} announcementKey={errorSeq} />
+    <LiveStatus politeness="polite" visuallyHidden message={displayNotice} announcementKey={commitSeq} />
+
+    {displayError && <div className="status-banner status-error">
       <span>{displayError}</span>
       <button type="button" className="quiet-button" onClick={() => { clearError(); onDismissStatus() }}>Chiudi</button>
     </div>}
 
-    {statusNotice && <div className="status-banner status-notice" role="status">
-      <span>{statusNotice}</span>
+    {displayNotice && <div className="status-banner status-notice">
+      <span>{displayNotice}</span>
       <div className="status-banner-actions">
         {canUndo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onUndo()}>Annulla</button>}
         {canRedo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onRedo()}>Ripristina</button>}
@@ -790,7 +812,6 @@ export function PrivateLedger({
         })}
         {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
       </div>}
-
       {page === 'Conti' && <article className="panel investment-panel">
         <h2>Aggiungi conto o carta</h2>
         <form noValidate onSubmit={event => {
@@ -858,7 +879,6 @@ export function PrivateLedger({
         </form>
         <p>Registrazione manuale. Il collegamento agli istituti richiede un provider Open Banking configurato.</p>
       </article>}
-
       {page === 'Conti' && ledger.accounts.length > 0 && <CsvImportWizard
         accounts={ledger.accounts}
         existingMovements={ledger.movements}
@@ -869,6 +889,7 @@ export function PrivateLedger({
         onConfirmImport={params => run(async () => {
           const next = applyImportBatch(vault.ledger, params)
           await onCommit(next, `Importati ${params.movements.length} movimenti da ${params.fileName}.`)
+          setCommitSeq(seq => seq + 1)
         })}
       />}
 
@@ -942,6 +963,7 @@ export function PrivateLedger({
             ? `Mostrati ${movementsPage.shown} di ${movementsPage.total} movimenti`
             : `${movementsPage.total} movimenti`}
         </p>
+        <LiveStatus politeness="polite" visuallyHidden message={filterAnnouncement.text} announcementKey={filterAnnouncement.seq} />
         <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
           <label className="history-filter-search">
             <span>Cerca</span>
@@ -986,14 +1008,21 @@ export function PrivateLedger({
           )}
           <label className="history-filter-date">
             <span>Dal</span>
-            <input type="date" value={from} onChange={e => setFrom(e.target.value)} />
+            <input type="date" value={from} onChange={e => { setFrom(e.target.value); setFilterChangeCount(c => c + 1) }} />
           </label>
           <label className="history-filter-date">
             <span>Al</span>
-            <input type="date" value={through} onChange={e => setThrough(e.target.value)} />
+            <input type="date" value={through} onChange={e => { setThrough(e.target.value); setFilterChangeCount(c => c + 1) }} />
           </label>
           {hasActiveFilters && (
-            <button type="button" className="quiet-button history-filter-reset" onClick={resetFilters}>
+            <button
+              type="button"
+              className="quiet-button history-filter-reset"
+              onClick={() => {
+                if (from || through) setFilterChangeCount(c => c + 1)
+                resetFilters()
+              }}
+            >
               Azzera filtri
             </button>
           )}
