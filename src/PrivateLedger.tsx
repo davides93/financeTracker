@@ -11,7 +11,8 @@ import { CsvImportWizard } from './CsvImportWizard'
 import { FormErrorSummary, FormField } from './FormField'
 import { Icon } from './Icon'
 import { LiveStatus } from './LiveStatus'
-import { LocalCopilot } from './LocalCopilot'
+import { LocalCopilotDrawer, LocalCopilotTrigger } from './LocalCopilot'
+import { formatLedgerCopilotScope } from './localCopilotModel'
 import { formatCents, formatIsoDateIt, isValidIsoDate } from './formatters'
 import { formatItalianDate, formatItalianDateTime } from './formatDate'
 import { applyImportBatch, rollbackImportBatch } from './historyImport'
@@ -282,6 +283,10 @@ export function PrivateLedger({
   statusNotice,
   statusError,
   onDismissStatus,
+  copilotAvailable = false,
+  copilotOpen = false,
+  onToggleCopilot,
+  onCloseCopilot,
 }: {
   page: string
   vault: Vault
@@ -303,10 +308,15 @@ export function PrivateLedger({
   statusNotice: string
   statusError: string
   onDismissStatus: () => void
+  copilotAvailable?: boolean
+  copilotOpen?: boolean
+  onToggleCopilot?: () => void
+  onCloseCopilot?: () => void
 }) {
   const { busy: localBusy, error, errorSeq, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [commitSeq, setCommitSeq] = useState(0)
+  const copilotTriggerRef = useRef<HTMLButtonElement>(null)
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const [filterChangeCount, setFilterChangeCount] = useState(0)
@@ -551,6 +561,11 @@ export function PrivateLedger({
 
   const displayError = error || statusError || ''
   const displayNotice = statusNotice || ''
+  const showCopilot = copilotAvailable && page !== 'Profilo'
+  function handleCloseCopilot() {
+    onCloseCopilot?.()
+    copilotTriggerRef.current?.focus()
+  }
 
   async function updateLedgerDirect(update: (current: Ledger) => Ledger, noticeMessage: string): Promise<void> {
     await run(async () => {
@@ -568,6 +583,13 @@ export function PrivateLedger({
         <p>{isDemo ? 'Modalità esempio · dati in memoria non salvati' : nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
       </div>
       <div className="ledger-header-actions">
+        {showCopilot && onToggleCopilot && (
+          <LocalCopilotTrigger
+            open={copilotOpen}
+            onToggle={onToggleCopilot}
+            buttonRef={copilotTriggerRef}
+          />
+        )}
         <button
           type="button"
           className="quiet-button"
@@ -1902,22 +1924,33 @@ export function PrivateLedger({
           </article>
         })}
       </>}
-
-      {page !== 'Profilo' && <LocalCopilot key={page} context={() => buildPrivateLedgerCopilotContext({
-        page,
-        ledger,
-        from,
-        through,
-        periodCount: period.length,
-        periodExpenses,
-        sortedPeriod,
-        accountName,
-        balance,
-        money,
-        netWorth,
-        budgetMonth: activeBudgetMonth,
-        dueSchedules: page === 'Condivisi' ? sharedDueSchedules : dueSchedules,
-      })} />}
+      {showCopilot && copilotOpen && (
+        <LocalCopilotDrawer
+          key={page}
+          onClose={handleCloseCopilot}
+          scopeLabel={formatLedgerCopilotScope({
+            page,
+            totalMovements: sortedPeriod.length,
+            accountCount: ledger.accounts.length,
+            spaceCount: ledger.spaces.length,
+          })}
+          context={() => buildPrivateLedgerCopilotContext({
+            page,
+            ledger,
+            from,
+            through,
+            periodCount: period.length,
+            periodExpenses,
+            sortedPeriod,
+            accountName,
+            balance,
+            money,
+            netWorth,
+            budgetMonth: activeBudgetMonth,
+            dueSchedules: page === 'Condivisi' ? sharedDueSchedules : dueSchedules,
+          })}
+        />
+      )}
       {page === 'Profilo' && <article className="panel investment-panel">
         <h2>Accesso e sincronizzazione</h2>
         {isDemo ? (

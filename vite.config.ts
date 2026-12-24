@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
+import { constants as fsConstants } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fileURLToPath } from 'node:url'
-import { readFile } from 'node:fs/promises'
+import { access, readFile, stat } from 'node:fs/promises'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import type { Plugin } from 'vite'
@@ -51,7 +52,27 @@ function localPortfolio(): Plugin {
     name: 'local-portfolio',
     configureServer(server) {
       let generating = false
+      const copilotBinary = fileURLToPath(new URL('./native/apple/.build/local-copilot', import.meta.url))
       server.middlewares.use('/api/local-copilot', async (req, res) => {
+        if (req.method === 'GET') {
+          if (!isSameOriginRequest(req, false)) {
+            res.writeHead(403).end()
+            return
+          }
+          setNoStoreJsonHeaders(res)
+          try {
+            const info = await stat(copilotBinary)
+            if (!info.isFile()) {
+              res.writeHead(503).end(JSON.stringify({ status: 'unavailable' }))
+              return
+            }
+            await access(copilotBinary, fsConstants.X_OK)
+            res.writeHead(200).end(JSON.stringify({ status: 'ok' }))
+          } catch {
+            res.writeHead(503).end(JSON.stringify({ status: 'unavailable' }))
+          }
+          return
+        }
         if (!assertLocalPost(req, res, 'application/json')) return
         if (generating) { res.writeHead(429).end(); return }
         generating = true
@@ -65,9 +86,8 @@ function localPortfolio(): Plugin {
             res.writeHead(400).end()
             return
           }
-          const binary = fileURLToPath(new URL('./native/apple/.build/local-copilot', import.meta.url))
           await new Promise<void>(resolve => {
-            const child = execFile(binary, { timeout: 30_000, maxBuffer: 65536 }, (error, stdout) => {
+            const child = execFile(copilotBinary, { timeout: 30_000, maxBuffer: 65536 }, (error, stdout) => {
               if (error) res.writeHead(503).end(JSON.stringify({ status: 'unavailable' }))
               else res.end(stdout)
               resolve()

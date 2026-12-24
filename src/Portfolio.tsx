@@ -1,6 +1,7 @@
 import { nativeStorage } from './vaultStorage'
-import { LocalCopilot } from './LocalCopilot'
+import { LocalCopilotDrawer, LocalCopilotTrigger } from './LocalCopilot'
 import { LiveStatus } from './LiveStatus'
+import { formatPortfolioCopilotScope } from './localCopilotModel'
 import { PaginatedList } from './PaginatedList'
 import { useRef, useState } from 'react'
 import { formatEur, formatPac } from './formatters'
@@ -20,7 +21,22 @@ const labels: Record<string, string> = { directa: 'Directa', revolut: 'Revolut',
 const reportFieldLabels: Record<string, string> = { report: 'Rapporto JSON' }
 const directaFieldLabels: Record<string, string> = { directa: 'CSV Directa' }
 
-export function Portfolio({ showForecast, report, save, onNavigate, focusHeading = false, onFocusHandled, isDemo = false, onExitDemo, onLock, onNotify }: {
+export function Portfolio({
+  showForecast,
+  report,
+  save,
+  onNavigate,
+  focusHeading = false,
+  onFocusHandled,
+  isDemo = false,
+  onExitDemo,
+  onLock,
+  onNotify,
+  copilotAvailable = false,
+  copilotOpen = false,
+  onToggleCopilot,
+  onCloseCopilot,
+}: {
   showForecast: boolean
   report?: Report
   save: (report: Report) => Promise<void>
@@ -28,6 +44,10 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
   focusHeading?: boolean; onFocusHandled?: () => void
   onLock?: () => void
   onNotify?: (message: string) => void
+  copilotAvailable?: boolean
+  copilotOpen?: boolean
+  onToggleCopilot?: () => void
+  onCloseCopilot?: () => void
 }) {
   const [preview, setPreview] = useState<Report>()
   const { busy, error, errorSeq, clearError, run } = useAsyncGuard('Importazione non riuscita.')
@@ -36,6 +56,7 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
   const directaAnalyzeRef = useRef<HTMLButtonElement>(null)
   const [notice, setNotice] = useState({ text: '', seq: 0 })
   const [previewStatus, setPreviewStatus] = useState({ text: '', seq: 0 })
+  const copilotTriggerRef = useRef<HTMLButtonElement>(null)
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
@@ -95,6 +116,11 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
   const path = scenario?.path ?? []
   const chart = buildForecastChartGeometry(path)
 
+  function handleCloseCopilot() {
+    onCloseCopilot?.()
+    copilotTriggerRef.current?.focus()
+  }
+
   return <>
     <header className="topbar">
       <div>
@@ -109,6 +135,15 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
           </svg>
           <span>Blocca archivio</span>
         </button>
+      )}
+      {copilotAvailable && onToggleCopilot && (
+        <div className="topbar-actions">
+          <LocalCopilotTrigger
+            open={copilotOpen}
+            onToggle={onToggleCopilot}
+            buttonRef={copilotTriggerRef}
+          />
+        </div>
       )}
     </header>
     {isDemo && (
@@ -395,12 +430,27 @@ export function Portfolio({ showForecast, report, save, onNavigate, focusHeading
           <p className="forecast-note">Scenari deterministici prima delle imposte personali. Il modello AI rimane in sperimentazione.</p>
         </div>
       </article>}
-      <LocalCopilot key={showForecast ? 'forecast' : 'portfolio'} context={JSON.stringify({
-        ...(!showForecast && { conti: accounts, totale: initial }),
-        scenario: scenarioKey,
-        ipotesi: scenario?.rates,
-        risultatoIpotetico: scenario?.final,
-      })} />
     </>}
+    {copilotAvailable && copilotOpen && (
+      <LocalCopilotDrawer
+        key={showForecast ? 'forecast' : 'portfolio'}
+        onClose={handleCloseCopilot}
+        scopeLabel={formatPortfolioCopilotScope({
+          showForecast,
+          accountCount: accounts.length,
+          scenarioLabel: scenarioKey ? (labels[scenarioKey] ?? scenarioKey) : undefined,
+          hasReport: Boolean(report),
+        })}
+        context={() => JSON.stringify(report ? {
+          ...(!showForecast && { conti: accounts, totale: initial }),
+          scenario: scenarioKey,
+          ipotesi: scenario?.rates,
+          risultatoIpotetico: scenario?.final,
+        } : {
+          schermata: showForecast ? 'Previsioni' : 'Portafoglio',
+          rapportoPresente: false,
+        })}
+      />
+    )}
   </>
 }

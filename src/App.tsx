@@ -11,6 +11,8 @@ import type { Ledger, unlockVault } from './ledgerVault'
 import { createSampleLedger } from './sampleLedger'
 import { emptyHistory, popRedo, popUndo, pushHistory } from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
+import { probeLocalCopilotAvailability } from './localCopilotModel'
+import { nativeStorage } from './vaultStorage'
 import { formatDocumentTitle } from './documentTitle'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
@@ -44,6 +46,8 @@ function App() {
   )
   const [menuOpen, setMenuOpen] = useState(false)
   const drawerOpen = !locked && menuOpen
+  const [copilotAvailable, setCopilotAvailable] = useState(false)
+  const [copilotOpen, setCopilotOpen] = useState(false)
 
   const vaultRef = useRef<Vault | undefined>(vault)
   const historyRef = useRef<LedgerHistory>(history)
@@ -72,6 +76,7 @@ function App() {
     vaultRef.current = undefined
     historyRef.current = cleared
     setMenuOpen(false)
+    setCopilotOpen(false)
     setVault(undefined)
     setIsDemo(false)
     setHistory(cleared)
@@ -216,6 +221,12 @@ function App() {
   const notify = useCallback((message: string) => {
     toastSeqRef.current += 1
     setToast({ id: toastSeqRef.current, message })
+    if (nativeStorage) return
+    let active = true
+    void probeLocalCopilotAvailability({ nativeStorage }).then(available => {
+      if (active) setCopilotAvailable(available)
+    })
+    return () => { active = false }
   }, [])
 
   useEffect(() => {
@@ -247,15 +258,20 @@ function App() {
 
   const clearVaultFocus = useCallback(() => setVaultFocus(null), [])
 
+  const toggleCopilot = useCallback(() => setCopilotOpen(open => !open), [])
+  const closeCopilot = useCallback(() => setCopilotOpen(false), [])
+
   const navigateTo = useCallback((target: string) => {
     setVaultFocus(null)
     setActiveNav(target)
+    if (target === 'Profilo') setCopilotOpen(false)
   }, [])
 
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
     setVaultFocus(null)
     setActiveNav(target)
+    if (target === 'Profilo') closeCopilot()
     if (isMobile) {
       setMenuOpen(false)
       if (moveFocusToWorkspace) {
@@ -376,7 +392,7 @@ function App() {
             onStartDemo={startDemo}
           />
         : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
+        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
           {activeNav === 'Portafoglio' && <RevolutInvestments onNotify={notify} snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')} />}
           {activeNav === 'Portafoglio' && <RevolutValuation onNotify={notify} snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />}
         </div>
@@ -401,6 +417,10 @@ function App() {
             statusNotice={statusNotice}
             statusError={statusError}
             onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
+            copilotAvailable={copilotAvailable}
+            copilotOpen={copilotOpen}
+            onToggleCopilot={toggleCopilot}
+            onCloseCopilot={closeCopilot}
           />}
     </section>
   </main>

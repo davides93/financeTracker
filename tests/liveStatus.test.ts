@@ -24,7 +24,7 @@ describe('LiveStatus component and persistent live regions across core views', a
   const { Portfolio } = await vite.ssrLoadModule('/src/Portfolio.tsx')
   const { RevolutInvestments } = await vite.ssrLoadModule('/src/RevolutInvestments.tsx')
   const { RevolutValuation } = await vite.ssrLoadModule('/src/RevolutValuation.tsx')
-  const { LocalCopilot } = await vite.ssrLoadModule('/src/LocalCopilot.tsx')
+  const { LocalCopilotDrawer } = await vite.ssrLoadModule('/src/LocalCopilot.tsx')
 
   test('LiveStatus renders persistent polite and assertive containers when idle and populated', () => {
     const emptyPolite = renderToStaticMarkup(React.createElement(LiveStatus, { message: '' }))
@@ -165,7 +165,7 @@ describe('LiveStatus component and persistent live regions across core views', a
     assert.match(revolutValHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/)
 
     const copilotHtml = renderToStaticMarkup(
-      React.createElement(LocalCopilot, { context: '{}' }),
+      React.createElement(LocalCopilotDrawer, { context: '{}', scopeLabel: 'Contesto: prova', onClose: () => {} }),
     )
     assert.match(copilotHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/)
     assert.match(copilotHtml, /role="log"[^>]*aria-live="polite"/)
