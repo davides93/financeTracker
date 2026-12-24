@@ -2,6 +2,7 @@
 
 import csv
 import hashlib
+import json
 import math
 from datetime import datetime
 from itertools import pairwise
@@ -75,6 +76,16 @@ def write_price_series_csv(path, rows):
                 timestamp, value = row
                 writer.writerow([timestamp, value])
     return hashlib.sha256(target.read_bytes()).hexdigest()
+
+
+def save_json(path: str | Path, value: object) -> None:
+    """Write a JSON document exclusively in UTF-8 without NaN/Infinity values."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # Never overwrite an existing artifact.
+    with destination.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, indent=2, allow_nan=False)
+        stream.write("\n")
 
 
 def directional_metrics(actual, predicted):
