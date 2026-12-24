@@ -1,7 +1,10 @@
+import type { FormEvent } from 'react'
 import { useState } from 'react'
+import { CategoryBadge } from './CategoriesBudgetsSection'
 import { FormField } from './FormField'
+import { isValidIsoDate } from './formatters'
 import { Icon } from './Icon'
-import type { RecurringFrequency, RecurringSchedule, Space, WeekendShift } from './ledgerVault'
+import type { Account, Category, RecurringFrequency, RecurringSchedule, SharedExpense, Space, WeekendShift } from './ledgerVault'
 import { useFieldErrors } from './useFieldErrors'
 import {
   formatCentsInput,
@@ -9,7 +12,7 @@ import {
   formatFrequencyLabel,
   scheduleSignedCents,
 } from './recurringSchedules'
-import type { DueScheduleItem, UpcomingWindowDays } from './recurringSchedules'
+import type { DueScheduleItem, UpcomingWindowDays, UpdateScheduleInput } from './recurringSchedules'
 
 function parseScheduleAmountCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
   const normalized = value.trim().replace(',', '.')
@@ -131,6 +134,9 @@ export function RecurringScheduleRow({
   status,
   today,
   accountName,
+  accounts = [],
+  categories = [],
+  categoryMap,
   spaceById,
   money,
   signedMoney,
@@ -140,11 +146,15 @@ export function RecurringScheduleRow({
   onSkip,
   onTogglePause,
   onDelete,
+  onUpdate,
 }: {
   schedule: RecurringSchedule
   status?: DueScheduleItem['status']
   today: string
   accountName: (id: string) => string
+  accounts?: Account[]
+  categories?: Category[]
+  categoryMap?: Map<string, Category>
   spaceById: Map<string, Space>
   money: (cents: number) => string
   signedMoney: (cents: number) => string
@@ -154,35 +164,132 @@ export function RecurringScheduleRow({
   onSkip: (schedule: RecurringSchedule) => void
   onTogglePause?: (schedule: RecurringSchedule) => void
   onDelete?: (schedule: RecurringSchedule) => void
+  onUpdate?: (schedule: RecurringSchedule, updates: UpdateScheduleInput, onSuccess: () => void) => void
 }) {
   const defaultInput = formatCentsInput(schedule.cents)
   const [amountInput, setAmountInput] = useState(defaultInput)
   const [lastDefaultCents, setLastDefaultCents] = useState(schedule.cents)
   const [updateDefault, setUpdateDefault] = useState(false)
   const amountErrors = useFieldErrors()
+  const [editing, setEditing] = useState(false)
+  const [editLabel, setEditLabel] = useState(schedule.label)
+  const [editAmount, setEditAmount] = useState(defaultInput)
+  const [editCategoryId, setEditCategoryId] = useState(
+    schedule.scope === 'personal' && schedule.kind !== 'transfer' ? (schedule.categoryId ?? '') : '',
+  )
+  const [editAccount, setEditAccount] = useState(schedule.scope === 'personal' ? schedule.account : '')
+  const [editTargetAccount, setEditTargetAccount] = useState(
+    schedule.scope === 'personal' ? (schedule.targetAccount ?? '') : '',
+  )
+  const [editPayer, setEditPayer] = useState<SharedExpense['payer']>(
+    schedule.scope === 'shared' ? schedule.payer : 'me',
+  )
+  const [editFrequency, setEditFrequency] = useState<RecurringFrequency>(schedule.frequency)
+  const [editDayOfMonth, setEditDayOfMonth] = useState<number>(
+    schedule.dayOfMonth ?? (Number((schedule.baseDueDate ?? schedule.nextDueDate).slice(8, 10)) || 1),
+  )
+  const [editWeekendShift, setEditWeekendShift] = useState<WeekendShift>(schedule.weekendShift)
+  const [editStartDate, setEditStartDate] = useState(schedule.baseDueDate ?? schedule.nextDueDate)
+  const [editError, setEditError] = useState('')
 
   if (lastDefaultCents !== schedule.cents) {
     setLastDefaultCents(schedule.cents)
     setAmountInput(defaultInput)
     setUpdateDefault(false)
-    amountErrors.clearAll()
+    amountErrors.clearErrors()
   }
 
   const parsedInline = parseScheduleAmountCents(amountInput)
   const isModified = parsedInline.ok && parsedInline.value !== schedule.cents
   const signedCents = scheduleSignedCents(schedule)
+  const category = schedule.scope === 'personal' && schedule.kind !== 'transfer' && schedule.categoryId
+    ? categoryMap?.get(schedule.categoryId)
+    : undefined
+  const space = schedule.scope === 'shared' ? spaceById.get(schedule.spaceId) : undefined
 
   const contextLabel = schedule.scope === 'personal'
     ? schedule.kind === 'transfer' && schedule.targetAccount
       ? `${accountName(schedule.account)} → ${accountName(schedule.targetAccount)}`
       : accountName(schedule.account)
     : (() => {
-        const space = spaceById.get(schedule.spaceId)
         const payerLabel = schedule.payer === 'me' ? 'Io' : (space?.member ?? 'Altro')
         return `${space?.name ?? 'Spazio condiviso'} · ${payerLabel}`
       })()
 
   const dueText = formatDueRelativeLabel(schedule.nextDueDate, today)
+  const editSupportsDayOfMonth =
+    editFrequency === 'monthly' || editFrequency === 'quarterly' || editFrequency === 'yearly'
+
+  function openEdit() {
+    const anchorDate = schedule.baseDueDate ?? schedule.nextDueDate
+    setEditLabel(schedule.label)
+    setEditAmount(formatCentsInput(schedule.cents))
+    setEditCategoryId(
+      schedule.scope === 'personal' && schedule.kind !== 'transfer' && schedule.categoryId && categoryMap?.has(schedule.categoryId)
+        ? schedule.categoryId
+        : '',
+    )
+    setEditAccount(schedule.scope === 'personal' ? schedule.account : '')
+    setEditTargetAccount(schedule.scope === 'personal' ? (schedule.targetAccount ?? '') : '')
+    setEditPayer(schedule.scope === 'shared' ? schedule.payer : 'me')
+    setEditFrequency(schedule.frequency)
+    setEditDayOfMonth(schedule.dayOfMonth ?? (Number(anchorDate.slice(8, 10)) || 1))
+    setEditWeekendShift(schedule.weekendShift)
+    setEditStartDate(anchorDate)
+    setEditError('')
+    setEditing(true)
+  }
+
+  function handleEditSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!onUpdate) return
+    const trimmedLabel = editLabel.trim()
+    if (!trimmedLabel) {
+      setEditError('Inserisci una descrizione per la ricorrenza.')
+      return
+    }
+    const parsed = parseScheduleAmountCents(editAmount)
+    if (!parsed.ok) {
+      setEditError(parsed.error)
+      return
+    }
+    if (!isValidIsoDate(editStartDate)) {
+      setEditError('Seleziona una data valida per la prossima scadenza.')
+      return
+    }
+    if (schedule.scope === 'personal') {
+      if (!editAccount) {
+        setEditError('Seleziona un conto.')
+        return
+      }
+      if (schedule.kind === 'transfer' && (!editTargetAccount || editTargetAccount === editAccount)) {
+        setEditError('Scegli un conto di destinazione diverso.')
+        return
+      }
+    }
+    setEditError('')
+    const updates: UpdateScheduleInput = {
+      label: trimmedLabel,
+      cents: parsed.value,
+      startDate: editStartDate,
+      frequency: editFrequency,
+      dayOfMonth: editSupportsDayOfMonth ? editDayOfMonth : undefined,
+      weekendShift: editWeekendShift,
+      ...(schedule.scope === 'personal'
+        ? {
+            kind: schedule.kind,
+            account: editAccount,
+            ...(schedule.kind === 'transfer'
+              ? { targetAccount: editTargetAccount }
+              : { categoryId: editCategoryId || undefined }),
+          }
+        : { payer: editPayer }),
+    }
+    onUpdate(schedule, updates, () => {
+      setEditing(false)
+      setEditError('')
+    })
+  }
 
   function handlePostClick() {
     const parsed = parseScheduleAmountCents(amountInput)
@@ -192,7 +299,7 @@ export function RecurringScheduleRow({
       queueMicrotask(() => amountErrors.focusFirstInvalid(nextErrors))
       return
     }
-    amountErrors.clearAll()
+    amountErrors.clearErrors()
     onPost(schedule, parsed.value, isModified && updateDefault)
   }
 
@@ -201,6 +308,7 @@ export function RecurringScheduleRow({
       <div className="recurring-row-info">
         <div className="recurring-row-title-line">
           <strong>{schedule.label}</strong>
+          {category && <CategoryBadge category={category} />}
           {status === 'overdue' && !schedule.paused && <span className="recurring-badge recurring-badge-overdue">Scaduta</span>}
           {schedule.paused && <span className="recurring-badge recurring-badge-paused">In pausa</span>}
         </div>
@@ -262,7 +370,7 @@ export function RecurringScheduleRow({
                 className="quiet-button recurring-btn-secondary"
                 disabled={busy}
                 onClick={() => {
-                  amountErrors.clearAll()
+                  amountErrors.clearErrors()
                   onSkip(schedule)
                 }}
               >
@@ -270,13 +378,23 @@ export function RecurringScheduleRow({
               </button>
             </>
           )}
+          {!compact && onUpdate && !editing && (
+            <button
+              type="button"
+              className="quiet-button recurring-btn-secondary"
+              disabled={busy}
+              onClick={openEdit}
+            >
+              Modifica
+            </button>
+          )}
           {!compact && onTogglePause && (
             <button
               type="button"
               className="quiet-button recurring-btn-subtle"
               disabled={busy}
               onClick={() => {
-                amountErrors.clearAll()
+                amountErrors.clearErrors()
                 onTogglePause(schedule)
               }}
             >
@@ -295,6 +413,206 @@ export function RecurringScheduleRow({
           )}
         </div>
       </div>
+      {!compact && onUpdate && editing && (
+        <form
+          className="recurring-edit-panel"
+          noValidate
+          aria-label={`Modifica ricorrenza ${schedule.label}`}
+          onSubmit={handleEditSubmit}
+        >
+          <div className="recurring-edit-grid">
+            <label className="recurring-edit-field">
+              <span>Descrizione</span>
+              <input
+                type="text"
+                maxLength={120}
+                value={editLabel}
+                onChange={e => {
+                  setEditLabel(e.target.value)
+                  if (editError) setEditError('')
+                }}
+                disabled={busy}
+                required
+              />
+            </label>
+            <label className="recurring-edit-field">
+              <span>Importo in EUR</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={editAmount}
+                onChange={e => {
+                  setEditAmount(e.target.value)
+                  if (editError) setEditError('')
+                }}
+                disabled={busy}
+                required
+              />
+            </label>
+            {schedule.scope === 'personal' ? (
+              schedule.kind === 'transfer' ? (
+                <>
+                  <label className="recurring-edit-field">
+                    <span>Conto origine</span>
+                    <select
+                      value={editAccount}
+                      onChange={e => {
+                        setEditAccount(e.target.value)
+                        if (editError) setEditError('')
+                      }}
+                      disabled={busy}
+                    >
+                      {accounts.map(acc => (
+                        <option key={acc.id} value={acc.id}>{acc.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="recurring-edit-field">
+                    <span>Conto destinazione</span>
+                    <select
+                      value={editTargetAccount}
+                      onChange={e => {
+                        setEditTargetAccount(e.target.value)
+                        if (editError) setEditError('')
+                      }}
+                      disabled={busy}
+                    >
+                      <option value="">Scegli conto</option>
+                      {accounts.map(acc => (
+                        <option key={acc.id} value={acc.id}>{acc.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label className="recurring-edit-field">
+                    <span>Categoria</span>
+                    <select
+                      value={editCategoryId}
+                      onChange={e => setEditCategoryId(e.target.value)}
+                      disabled={busy}
+                    >
+                      <option value="">Senza categoria</option>
+                      {categories.map(cat => (
+                        <option key={cat.id} value={cat.id}>{cat.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="recurring-edit-field">
+                    <span>Conto</span>
+                    <select
+                      value={editAccount}
+                      onChange={e => {
+                        setEditAccount(e.target.value)
+                        if (editError) setEditError('')
+                      }}
+                      disabled={busy}
+                    >
+                      {accounts.map(acc => (
+                        <option key={acc.id} value={acc.id}>{acc.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )
+            ) : (
+              <label className="recurring-edit-field">
+                <span>Pagato da</span>
+                <select
+                  value={editPayer}
+                  onChange={e => setEditPayer(e.target.value === 'other' ? 'other' : 'me')}
+                  disabled={busy}
+                >
+                  <option value="me">Io</option>
+                  <option value="other">{space?.member ?? 'Altro'}</option>
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="recurring-edit-grid">
+            <label className="recurring-edit-field">
+              <span>Frequenza</span>
+              <select
+                value={editFrequency}
+                onChange={e => setEditFrequency(e.target.value as RecurringFrequency)}
+                disabled={busy}
+              >
+                <option value="weekly">Settimanale</option>
+                <option value="biweekly">Ogni 2 settimane</option>
+                <option value="monthly">Mensile</option>
+                <option value="monthly-last">Ultimo del mese</option>
+                <option value="quarterly">Trimestrale</option>
+                <option value="yearly">Annuale</option>
+              </select>
+            </label>
+            {editSupportsDayOfMonth && (
+              <label className="recurring-edit-field">
+                <span>Giorno del mese</span>
+                <select
+                  value={editDayOfMonth}
+                  onChange={e => setEditDayOfMonth(Number(e.target.value))}
+                  disabled={busy}
+                >
+                  {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                    <option key={day} value={day}>{day}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="recurring-edit-field">
+              <span>Fine settimana</span>
+              <select
+                value={editWeekendShift}
+                onChange={e => setEditWeekendShift(e.target.value as WeekendShift)}
+                disabled={busy}
+              >
+                <option value="none">Nessuno spostamento</option>
+                <option value="previous">Giorno lavorativo precedente</option>
+                <option value="next">Giorno lavorativo successivo</option>
+              </select>
+            </label>
+            <label className="recurring-edit-field">
+              <span>Prossima scadenza</span>
+              <input
+                type="date"
+                value={editStartDate}
+                onChange={e => {
+                  const next = e.target.value
+                  setEditStartDate(next)
+                  if (isValidIsoDate(next)) {
+                    setEditDayOfMonth(Number(next.slice(8, 10)) || 1)
+                  }
+                  if (editError) setEditError('')
+                }}
+                disabled={busy}
+                required
+              />
+            </label>
+          </div>
+          {editError && <p className="recurring-row-error" role="alert">{editError}</p>}
+          <div className="recurring-edit-actions">
+            <button
+              type="button"
+              className="quiet-button recurring-btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false)
+                setEditError('')
+              }}
+            >
+              Annulla
+            </button>
+            <button
+              type="submit"
+              className="connect recurring-btn-primary"
+              disabled={busy}
+            >
+              Salva
+            </button>
+          </div>
+        </form>
+      )}
     </div>
   )
 }
@@ -307,6 +625,9 @@ export function UpcomingSchedulesPanel({
   onWindowDaysChange,
   today,
   accountName,
+  accounts = [],
+  categories = [],
+  categoryMap,
   spaceById,
   money,
   signedMoney,
@@ -317,6 +638,7 @@ export function UpcomingSchedulesPanel({
   onSkip,
   onTogglePause,
   onDelete,
+  onUpdate,
 }: {
   title?: string
   dueItems: DueScheduleItem[]
@@ -325,6 +647,9 @@ export function UpcomingSchedulesPanel({
   onWindowDaysChange: (days: UpcomingWindowDays) => void
   today: string
   accountName: (id: string) => string
+  accounts?: Account[]
+  categories?: Category[]
+  categoryMap?: Map<string, Category>
   spaceById: Map<string, Space>
   money: (cents: number) => string
   signedMoney: (cents: number) => string
@@ -335,6 +660,7 @@ export function UpcomingSchedulesPanel({
   onSkip: (schedule: RecurringSchedule) => void
   onTogglePause: (schedule: RecurringSchedule) => void
   onDelete: (schedule: RecurringSchedule) => void
+  onUpdate?: (schedule: RecurringSchedule, updates: UpdateScheduleInput, onSuccess: () => void) => void
 }) {
   const visibleDue = compact ? dueItems.slice(0, 4) : dueItems
   const overdueCount = dueItems.filter(item => item.status === 'overdue').length
@@ -400,6 +726,9 @@ export function UpcomingSchedulesPanel({
               status={item.status}
               today={today}
               accountName={accountName}
+              accounts={accounts}
+              categories={categories}
+              categoryMap={categoryMap}
               spaceById={spaceById}
               money={money}
               signedMoney={signedMoney}
@@ -409,6 +738,7 @@ export function UpcomingSchedulesPanel({
               onSkip={onSkip}
               onTogglePause={onTogglePause}
               onDelete={onDelete}
+              onUpdate={compact ? undefined : onUpdate}
             />
           ))}
           {compact && dueItems.length > visibleDue.length && onNavigateSpese && (
@@ -434,6 +764,9 @@ export function UpcomingSchedulesPanel({
                 schedule={schedule}
                 today={today}
                 accountName={accountName}
+                accounts={accounts}
+                categories={categories}
+                categoryMap={categoryMap}
                 spaceById={spaceById}
                 money={money}
                 signedMoney={signedMoney}
@@ -442,6 +775,7 @@ export function UpcomingSchedulesPanel({
                 onSkip={onSkip}
                 onTogglePause={onTogglePause}
                 onDelete={onDelete}
+                onUpdate={onUpdate}
               />
             ))}
           </div>

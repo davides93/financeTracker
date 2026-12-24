@@ -35,7 +35,6 @@ export function focusFirstInvalid(
 export function useFieldErrors() {
   const prefix = useId()
   const [errors, setErrorsState] = useState<FieldErrors>({})
-  const [operationalError, setOperationalError] = useState('')
   const [submitCount, setSubmitCount] = useState(0)
 
   const fieldId = useCallback((field: string) => `${prefix}-${field}`, [prefix])
@@ -65,28 +64,21 @@ export function useFieldErrors() {
     setErrorsState({})
   }, [])
 
-  const clearAll = useCallback(() => {
-    setErrorsState({})
-    setOperationalError('')
-  }, [])
-
   const focusFirstInvalidField = useCallback(
     (nextErrors: FieldErrors, fieldOrder?: readonly string[]) =>
       focusFirstInvalid(nextErrors, fieldId, fieldOrder),
     [fieldId],
   )
 
+
   return {
     errors,
-    operationalError,
     submitCount,
     fieldId,
     setErrors,
     setFieldError,
     clearField,
     clearErrors,
-    setOperationalError,
-    clearAll,
     focusFirstInvalid: focusFirstInvalidField,
   }
 }

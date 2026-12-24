@@ -40,7 +40,7 @@ import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, We
 import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
 import type { InvestmentAccountSummary } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
-import { buildAccountMovementTotals, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
+import { buildAccountMovementStats, buildAccountNames, buildPrivateLedgerCopilotContext, derivePeriodMovements } from './privateLedgerDerivations'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
@@ -53,8 +53,9 @@ import {
   skipDueSchedule,
   todayIsoDate,
   togglePauseSchedule,
+  updateSchedule,
 } from './recurringSchedules'
-import type { UpcomingWindowDays } from './recurringSchedules'
+import type { UpcomingWindowDays, UpdateScheduleInput } from './recurringSchedules'
 import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
@@ -155,7 +156,7 @@ function SpaceExpenseForm({
         }
         const amount = parsedAmount.ok ? parsedAmount.value : 0
         const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-        expenseErrors.clearAll()
+        expenseErrors.clearErrors()
         if (isRecurring) {
           const schedule = createSharedSchedule({
             spaceId: space.id,
@@ -172,7 +173,7 @@ function SpaceExpenseForm({
             `Spesa ricorrente «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
             current => addRecurringSchedule(current, schedule),
             () => {
-              expenseErrors.clearAll()
+              expenseErrors.clearErrors()
               setIsRecurring(false)
             },
           )
@@ -182,7 +183,7 @@ function SpaceExpenseForm({
           form,
           'Spesa condivisa aggiunta.',
           current => addSharedExpense(current, space.id, { label, cents: amount, payer }),
-          () => expenseErrors.clearAll(),
+          () => expenseErrors.clearErrors(),
         )
       }}
     >
@@ -309,7 +310,6 @@ export function PrivateLedger({
 
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
-
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
@@ -327,15 +327,14 @@ export function PrivateLedger({
     setEditingMovementId(null)
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
-    accountErrors.clearAll()
-    movementErrors.clearAll()
-    spaceErrors.clearAll()
-    editAccountErrors.clearAll()
-    editMovementErrors.clearAll()
-    editSpaceErrors.clearAll()
-    editExpenseErrors.clearAll()
+    accountErrors.clearErrors()
+    movementErrors.clearErrors()
+    spaceErrors.clearErrors()
+    editAccountErrors.clearErrors()
+    editMovementErrors.clearErrors()
+    editSpaceErrors.clearErrors()
+    editExpenseErrors.clearErrors()
   }
-
   function resetFilters() {
     setSearchQuery('')
     setAccountFilter('')
@@ -349,13 +348,13 @@ export function PrivateLedger({
   function handleLock() {
     clearError()
     resetFilters()
-    accountErrors.clearAll()
-    movementErrors.clearAll()
-    spaceErrors.clearAll()
-    editAccountErrors.clearAll()
-    editMovementErrors.clearAll()
-    editSpaceErrors.clearAll()
-    editExpenseErrors.clearAll()
+    accountErrors.clearErrors()
+    movementErrors.clearErrors()
+    spaceErrors.clearErrors()
+    editAccountErrors.clearErrors()
+    editMovementErrors.clearErrors()
+    editSpaceErrors.clearErrors()
+    editExpenseErrors.clearErrors()
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -371,7 +370,10 @@ export function PrivateLedger({
   const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
-  const accountMovementTotals = useMemo(() => buildAccountMovementTotals(ledger.movements), [ledger.movements])
+  const { totals: accountMovementTotals, counts: accountMovementCounts } = useMemo(
+    () => buildAccountMovementStats(ledger.movements),
+    [ledger.movements],
+  )
   const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
   const validCategoryIds = useMemo(() => new Set(categoryMap.keys()), [categoryMap])
@@ -379,7 +381,10 @@ export function PrivateLedger({
     page === 'Spese' && categoryFilter && (categoryFilter === UNCATEGORIZED_FILTER || validCategoryIds.has(categoryFilter))
       ? categoryFilter
       : ''
-  const activeBudgetMonth = selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through)
+  const activeBudgetMonth = useMemo(
+    () => selectedBudgetMonth || getDefaultBudgetMonth(ledger.movements, from, through),
+    [selectedBudgetMonth, ledger.movements, from, through],
+  )
   const monthlyBreakdown = useMemo(
     () => computeMonthlyCategoryBreakdown(ledger, activeBudgetMonth),
     [ledger, activeBudgetMonth],
@@ -409,12 +414,12 @@ export function PrivateLedger({
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}`, DEFAULT_PAGE_SIZE)
+  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}`, DEFAULT_PAGE_SIZE)
   const movementPage = paginateItems(sortedPeriod, visibleCount)
 
   const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
   const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
-  const canLinkSelected = ledger ? canLinkAsTransfer(ledger.movements, visibleSelectedIds) : false
+  const canLinkSelected = canLinkAsTransfer(ledger.movements, visibleSelectedIds)
 
   async function run(action: () => Promise<void>) {
     if (saving) return
@@ -480,6 +485,23 @@ export function PrivateLedger({
       await onCommit(next, `Ricorrenza «${schedule.label}» eliminata.`)
     })
   }
+  function handleUpdateSchedule(
+    schedule: RecurringSchedule,
+    updates: UpdateScheduleInput,
+    onSuccess: () => void,
+  ) {
+    void run(async () => {
+      const result = updateSchedule(vault.ledger, schedule.id, updates)
+      if (!result.ok) {
+        throw new Error(result.error)
+      }
+      await onCommit(
+        result.ledger,
+        `Ricorrenza «${result.schedule.label}» salvata (prossima scadenza: ${formatIsoDateIt(result.schedule.nextDueDate)}).`,
+      )
+      onSuccess()
+    })
+  }
 
   function mutate(label: string, update: (current: Ledger) => Ledger, onSuccess?: () => void) {
     void run(async () => {
@@ -506,7 +528,6 @@ export function PrivateLedger({
       if (next !== vault.ledger) await onCommit(next, noticeMessage)
     })
   }
-
   return <div className="investment private-ledger">
     <header className="topbar">
       <div>
@@ -613,6 +634,7 @@ export function PrivateLedger({
         onWindowDaysChange={setWindowDays}
         today={today}
         accountName={accountName}
+        categoryMap={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
@@ -626,7 +648,7 @@ export function PrivateLedger({
       />}
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
-          const movementCount = ledger.movements.filter(m => m.account === a.id).length
+          const movementCount = accountMovementCounts.get(a.id) ?? 0
           const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
           const isEditing = editingAccountId === a.id
           const isDeleting = deletingAccountId === a.id
@@ -647,7 +669,7 @@ export function PrivateLedger({
                 return
               }
               const opening = parsedOpening.ok ? parsedOpening.value : 0
-              editAccountErrors.clearAll()
+              editAccountErrors.clearErrors()
               mutate(
                 `Conto "${a.name}" aggiornato.`,
                 current => updateAccount(current, a.id, {
@@ -656,7 +678,7 @@ export function PrivateLedger({
                   opening,
                 }),
                 () => {
-                  editAccountErrors.clearAll()
+                  editAccountErrors.clearErrors()
                   setEditingAccountId(null)
                 },
               )
@@ -694,13 +716,13 @@ export function PrivateLedger({
               </FormField>
               <div className="inline-actions">
                 <button className="connect" disabled={busy}>Salva</button>
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editAccountErrors.clearAll(); setEditingAccountId(null) }}>Annulla</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editAccountErrors.clearErrors(); setEditingAccountId(null) }}>Annulla</button>
               </div>
             </form> : <>
               <div className="card-header">
                 <h2>{a.name}</h2>
                 <div className="inline-actions">
-                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { editAccountErrors.clearAll(); setDeletingAccountId(null); setEditingAccountId(a.id) }}>Modifica</button>
+                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { editAccountErrors.clearErrors(); setDeletingAccountId(null); setEditingAccountId(a.id) }}>Modifica</button>
                   <button
                     type="button"
                     className="quiet-button danger-button"
@@ -709,7 +731,7 @@ export function PrivateLedger({
                       if (movementCount === 0) {
                         mutate(`Conto "${a.name}" eliminato.`, current => deleteAccount(current, a.id, { mode: 'empty' }))
                       } else {
-                        editAccountErrors.clearAll()
+                        editAccountErrors.clearErrors()
                         setEditingAccountId(null)
                         setDeletingAccountId(a.id)
                         setReassignTargetId(otherAccounts[0]?.id ?? '')
@@ -776,12 +798,12 @@ export function PrivateLedger({
             return
           }
           const opening = parsedOpening.ok ? parsedOpening.value : 0
-          accountErrors.clearAll()
+          accountErrors.clearErrors()
           saveLedger(
             form,
             'Conto aggiunto.',
             current => addAccount(current, { name, provider: field(d, 'provider'), opening }),
-            () => accountErrors.clearAll(),
+            () => accountErrors.clearErrors(),
           )
         }}>
           <FormErrorSummary
@@ -874,6 +896,9 @@ export function PrivateLedger({
         onWindowDaysChange={setWindowDays}
         today={today}
         accountName={accountName}
+        accounts={ledger.accounts}
+        categories={categories}
+        categoryMap={categoryMap}
         spaceById={spaceById}
         money={money}
         signedMoney={signedMoney}
@@ -882,8 +907,8 @@ export function PrivateLedger({
         onSkip={handleSkipSchedule}
         onTogglePause={handleTogglePauseSchedule}
         onDelete={handleDeleteSchedule}
+        onUpdate={handleUpdateSchedule}
       />}
-
       {(page === 'Spese' || page === 'Panoramica') && monthlyBreakdown && (
         <MonthlyBudgetPanel
           breakdown={monthlyBreakdown}
@@ -988,7 +1013,7 @@ export function PrivateLedger({
             return
           }
           const amount = parsedAmount.ok ? parsedAmount.value : 0
-          movementErrors.clearAll()
+          movementErrors.clearErrors()
           if (movementRecurring) {
             const schedule = createPersonalSchedule({
               label,
@@ -996,6 +1021,7 @@ export function PrivateLedger({
               kind,
               account,
               targetAccount: kind === 'transfer' ? target : undefined,
+              categoryId: kind !== 'transfer' ? categoryId : undefined,
               startDate: date,
               frequency: recFrequency,
               dayOfMonth: recDayOfMonth,
@@ -1006,7 +1032,7 @@ export function PrivateLedger({
               `Ricorrenza «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
               current => addRecurringSchedule(current, schedule),
               () => {
-                movementErrors.clearAll()
+                movementErrors.clearErrors()
                 setMovementRecurring(false)
               },
             )
@@ -1024,7 +1050,7 @@ export function PrivateLedger({
               targetAccount: target || undefined,
               categoryId: categoryId || undefined,
             }),
-            () => movementErrors.clearAll(),
+            () => movementErrors.clearErrors(),
           )
         }}>
           <FormErrorSummary
@@ -1176,6 +1202,7 @@ export function PrivateLedger({
           <ul className="ledger-list">
             {movementPage.items.map(m => {
               const pair = findTransferPair(ledger.movements, m)
+              const cat = m.categoryId ? categoryMap.get(m.categoryId) : undefined
               const isEditing = editingMovementId === m.id
               const isSelected = visibleSelectedIds.includes(m.id)
               const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
@@ -1189,6 +1216,8 @@ export function PrivateLedger({
                   const account = field(d, 'account')
                   const kind = pair ? 'transfer' : (field(d, 'kind') as Movement['kind'])
                   const target = field(d, 'target')
+                  const rawCat = field(d, 'categoryId')
+                  const nextCategoryId = kind !== 'transfer' && rawCat && validCategoryIds.has(rawCat) ? rawCat : undefined
                   const parsedAmount = parseCentsField(field(d, 'amount'))
                   const nextErrors: FieldErrors = {}
                   if (!date || !isValidIsoDate(date)) nextErrors.date = 'Inserisci una data valida.'
@@ -1207,7 +1236,7 @@ export function PrivateLedger({
                     return
                   }
                   const amount = parsedAmount.ok ? parsedAmount.value : 0
-                  editMovementErrors.clearAll()
+                  editMovementErrors.clearErrors()
                   mutate(
                     pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
                     current => updateMovement(current, m.id, {
@@ -1217,9 +1246,10 @@ export function PrivateLedger({
                       amount,
                       kind,
                       targetAccount: target || undefined,
+                      categoryId: nextCategoryId,
                     }),
                     () => {
-                      editMovementErrors.clearAll()
+                      editMovementErrors.clearErrors()
                       setEditingMovementId(null)
                     },
                   )
@@ -1306,6 +1336,18 @@ export function PrivateLedger({
                         )}
                       </FormField>
                     )}
+                    {editMovementKind !== 'transfer' && categories.length > 0 && (
+                      <FormField compact label="Categoria" id={editMovementErrors.fieldId('categoryId')}>
+                        {props => (
+                          <select {...props} name="categoryId" defaultValue={cat ? cat.id : ''}>
+                            <option value="">Senza categoria</option>
+                            {categories.map(option => (
+                              <option key={option.id} value={option.id}>{option.name}</option>
+                            ))}
+                          </select>
+                        )}
+                      </FormField>
+                    )}
                   </>}
                   <FormField compact label="Importo in EUR" id={editMovementErrors.fieldId('amount')} error={editMovementErrors.errors.amount}>
                     {props => (
@@ -1321,7 +1363,7 @@ export function PrivateLedger({
                   </FormField>
                   <div className="inline-actions">
                     <button className="connect" disabled={busy}>Salva</button>
-                    <button type="button" className="quiet-button" disabled={busy} onClick={() => { editMovementErrors.clearAll(); setEditingMovementId(null) }}>Annulla</button>
+                    <button type="button" className="quiet-button" disabled={busy} onClick={() => { editMovementErrors.clearErrors(); setEditingMovementId(null) }}>Annulla</button>
                   </div>
                 </form> : <>
                   <div className="ledger-row-main">
@@ -1334,13 +1376,14 @@ export function PrivateLedger({
                     <span className="ledger-row-text">
                       {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
                       {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
+                      {!pair && m.kind === 'transfer' && <span className="category-pill transfer-tag">Trasferimento</span>}
                       {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
                       {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
                         <select
                           className="movement-category-select"
                           aria-label={`Categoria per ${m.label} del ${m.date}`}
                           disabled={busy}
-                          value={m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : ''}
+                          value={cat ? cat.id : ''}
                           onChange={e => {
                             const nextCategoryId = e.target.value || undefined
                             void updateLedgerDirect(
@@ -1352,7 +1395,7 @@ export function PrivateLedger({
                           <option value="">Senza categoria</option>
                           {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
                         </select>
-                      ) : m.categoryId && categoryMap.get(m.categoryId) ? <CategoryBadge category={categoryMap.get(m.categoryId)!} /> : null)}
+                      ) : cat ? <CategoryBadge category={cat} /> : null)}
                     </span>
                   </div>
                   <div className="inline-actions">
@@ -1360,7 +1403,7 @@ export function PrivateLedger({
                       type="button"
                       className="quiet-button"
                       disabled={busy}
-                      onClick={() => { editMovementErrors.clearAll(); setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
+                      onClick={() => { editMovementErrors.clearErrors(); setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
                     >Modifica</button>
                     {pair && m.transferGroup && <button
                       type="button"
@@ -1405,12 +1448,12 @@ export function PrivateLedger({
               spaceErrors.setErrors(nextErrors)
               return
             }
-            spaceErrors.clearAll()
+            spaceErrors.clearErrors()
             saveLedger(
               form,
               'Spazio condiviso creato.',
               current => addSpace(current, { name, member }),
-              () => spaceErrors.clearAll(),
+              () => spaceErrors.clearErrors(),
             )
           }}>
             <FormErrorSummary
@@ -1470,12 +1513,12 @@ export function PrivateLedger({
                 queueMicrotask(() => editSpaceErrors.focusFirstInvalid(nextErrors))
                 return
               }
-              editSpaceErrors.clearAll()
+              editSpaceErrors.clearErrors()
               mutate(
                 `Spazio "${space.name}" aggiornato.`,
                 current => updateSpace(current, space.id, { name, member }),
                 () => {
-                  editSpaceErrors.clearAll()
+                  editSpaceErrors.clearErrors()
                   setEditingSpaceId(null)
                 },
               )
@@ -1506,7 +1549,7 @@ export function PrivateLedger({
               </FormField>
               <div className="inline-actions">
                 <button className="connect" disabled={busy}>Salva</button>
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearAll(); setEditingSpaceId(null) }}>Annulla</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearErrors(); setEditingSpaceId(null) }}>Annulla</button>
               </div>
             </form> : <div className="card-header">
               <div>
@@ -1514,7 +1557,7 @@ export function PrivateLedger({
                 <p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
               </div>
               <div className="inline-actions">
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearAll(); setEditingSpaceId(space.id) }}>Modifica spazio</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearErrors(); setEditingSpaceId(space.id) }}>Modifica spazio</button>
                 <button
                   type="button"
                   className="quiet-button danger-button"
@@ -1544,6 +1587,7 @@ export function PrivateLedger({
                     onSkip={handleSkipSchedule}
                     onTogglePause={handleTogglePauseSchedule}
                     onDelete={handleDeleteSchedule}
+                    onUpdate={handleUpdateSchedule}
                   />
                 ))}
               </div>
@@ -1570,7 +1614,7 @@ export function PrivateLedger({
                       return
                     }
                     const cents = parsedAmount.ok ? parsedAmount.value : 0
-                    editExpenseErrors.clearAll()
+                    editExpenseErrors.clearErrors()
                     mutate(
                       'Spesa condivisa aggiornata.',
                       current => updateSharedExpense(current, space.id, item.id, {
@@ -1579,7 +1623,7 @@ export function PrivateLedger({
                         payer: field(d, 'payer') === 'me' ? 'me' : 'other',
                       }),
                       () => {
-                        editExpenseErrors.clearAll()
+                        editExpenseErrors.clearErrors()
                         setEditingExpenseKey(null)
                       },
                     )
@@ -1618,12 +1662,12 @@ export function PrivateLedger({
                     </FormField>
                     <div className="inline-actions">
                       <button className="connect" disabled={busy}>Salva</button>
-                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearAll(); setEditingExpenseKey(null) }}>Annulla</button>
+                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearErrors(); setEditingExpenseKey(null) }}>Annulla</button>
                     </div>
                   </form> : <>
                     <span>{item.date ? `${item.date} · ` : ''}{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</span>
                     <div className="inline-actions">
-                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearAll(); setEditingExpenseKey(key) }}>Modifica</button>
+                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearErrors(); setEditingExpenseKey(key) }}>Modifica</button>
                       <button
                         type="button"
                         className="quiet-button danger-button"

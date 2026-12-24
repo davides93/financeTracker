@@ -109,7 +109,7 @@ test('all four PrivateLedger inline edit forms use noValidate, compact FormField
     assert.match(source, new RegExp(`const ${hookName} = useFieldErrors\\(\\)`))
     assert.match(source, new RegExp(`${hookName}\\.focusFirstInvalid\\(`))
     assert.match(source, new RegExp(`${hookName}\\.clearField\\(`))
-    assert.match(source, new RegExp(`${hookName}\\.clearAll\\(`))
+    assert.match(source, new RegExp(`${hookName}\\.clearErrors\\(`))
   }
 })
 
@@ -129,7 +129,7 @@ test('CategoriesBudgetsSection inline edit row uses compact FormField with hideL
 test('RecurringQueue amount override input uses compact FormField with hideLabel and focusFirstInvalid', () => {
   const source = readFileSync(new URL('../src/RecurringQueue.tsx', import.meta.url), 'utf8')
 
-  assert.doesNotMatch(source, /className="recurring-row-error"/, 'Unlinked recurring-row-error paragraph should be removed')
+  assert.doesNotMatch(source, /const \[rowError, setRowError\]/, 'Unlinked rowError state should be removed')
   assert.match(source, /const amountErrors = useFieldErrors\(\)/)
   assert.match(source, /amountErrors\.focusFirstInvalid\(/)
   assert.match(source, /amountErrors\.clearField\('amount'\)/)
