@@ -2,14 +2,14 @@ import { useState } from 'react'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatEur } from './formatters'
-import { parseQuotes, valueRevolut } from './revolutPricing'
+import { createSavedValuation, getPreviousInitialEur, parseQuotes, valueRevolut } from './revolutPricing'
+import type { SavedValuation, SnapshotSummary, Valuation } from './revolutPricing'
 import { applyRevolutValuation } from './manualPortfolio'
 import type { ManualPortfolioAccount } from './manualPortfolio'
-import type { Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
-export type SavedValuation = { value: Valuation; previousReport?: Report; snapshot: RevolutSnapshot; confirmedAt: string }
+export type { SavedValuation, SnapshotSummary }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
 const returnPercent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2, signDisplay: 'exceptZero' })
 export function RevolutValuation({ snapshot, report, manualAccounts, saved, save }: {
@@ -91,14 +91,14 @@ export function RevolutValuation({ snapshot, report, manualAccounts, saved, save
         void run(async () => {
           // Compute only after explicit confirmation; persist report and evidence atomically.
           const next = applyRevolutValuation(preview.report, manualAccounts ?? [], preview.value)
-          await save(next.report, { value: preview.value, previousReport: next.previousReport, snapshot: preview.snapshot, confirmedAt: new Date().toISOString() }, manualAccounts && next.manualAccounts)
+          await save(next.report, createSavedValuation(preview.value, next.previousReport, preview.snapshot), manualAccounts && next.manualAccounts)
           setPreview(undefined); setChecked(false)
         })
       }}>Conferma valorizzazione e ricalcola scenari</button>
       <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
     </>}
     {saved && <details><summary>Ultima valorizzazione confermata · {saved.value.as_of} · {formatEur(saved.value.total_eur)}</summary>
-      <p>Confermata il {saved.confirmedAt}. Stima precedente conservata: {saved.previousReport?.config.accounts.revolut ? formatEur(saved.previousReport.config.accounts.revolut.initial_eur) : 'Nessuna (primo rapporto)'}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
+      <p>Confermata il {saved.confirmedAt}. Stima precedente conservata: {formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
       <ul>{saved.value.rows.map(r => <li key={`${r.broker_ticker}:${r.currency}`}>{r.isin} · {r.market} · {r.quantity} quote · {formatEur(r.price)} · <a href={r.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
     </details>}
   </article>

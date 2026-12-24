@@ -6,7 +6,8 @@ import statistics
 import time
 from types import SimpleNamespace
 
-from .lab import load_pipeline, predict, save_json
+from .core import save_json
+from .lab import load_pipeline, predict
 
 
 def main():

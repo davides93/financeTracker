@@ -228,7 +228,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
         )
     persistManual(nextManualAccounts, () => {
       setAccountDraft(null)
-      accountErrors.clearAll()
+      accountErrors.clearErrors()
     })
   }
 
@@ -266,7 +266,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
     })
     persistManual(nextManualAccounts, () => {
       setHoldingDraft(null)
-      holdingErrors.clearAll()
+      holdingErrors.clearErrors()
     })
   }
 
@@ -339,7 +339,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
             className="connect"
             disabled={busy}
             onClick={() => {
-              accountErrors.clearAll()
+              accountErrors.clearErrors()
               setHoldingDraft(null)
               setPendingDelete(null)
               setAccountDraft(newAccountDraft())
@@ -452,7 +452,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
           </div>
           <div className="manual-actions">
             <button type="submit" className="connect" disabled={busy}>Salva conto</button>
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => { setAccountDraft(null); accountErrors.clearAll() }}>Annulla</button>
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => { setAccountDraft(null); accountErrors.clearErrors() }}>Annulla</button>
           </div>
         </form>
       )}
@@ -508,7 +508,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
                     className="quiet-button"
                     disabled={busy}
                     onClick={() => {
-                      holdingErrors.clearAll()
+                      holdingErrors.clearErrors()
                       setAccountDraft(null)
                       setPendingDelete(null)
                       setHoldingDraft(newHoldingDraft(manual.id))
@@ -521,7 +521,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
                     className="quiet-button"
                     disabled={busy}
                     onClick={() => {
-                      accountErrors.clearAll()
+                      accountErrors.clearErrors()
                       setHoldingDraft(null)
                       setPendingDelete(null)
                       setAccountDraft(editAccountDraft(manual))
@@ -687,7 +687,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
                 </div>
                 <div className="manual-actions">
                   <button type="submit" className="connect" disabled={busy}>Salva modifiche</button>
-                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { setAccountDraft(null); accountErrors.clearAll() }}>Annulla</button>
+                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { setAccountDraft(null); accountErrors.clearErrors() }}>Annulla</button>
                 </div>
               </form>
             )}
@@ -791,7 +791,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
                 </div>
                 <div className="manual-actions">
                   <button type="submit" className="connect" disabled={busy}>Salva titolo</button>
-                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { setHoldingDraft(null); holdingErrors.clearAll() }}>Annulla</button>
+                  <button type="button" className="quiet-button" disabled={busy} onClick={() => { setHoldingDraft(null); holdingErrors.clearErrors() }}>Annulla</button>
                 </div>
               </form>
             )}
@@ -837,7 +837,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
                                 className="quiet-button"
                                 disabled={busy}
                                 onClick={() => {
-                                  holdingErrors.clearAll()
+                                  holdingErrors.clearErrors()
                                   setAccountDraft(null)
                                   setPendingDelete(null)
                                   setHoldingDraft(editHoldingDraft(manual.id, holding))
@@ -930,7 +930,7 @@ export function Portfolio({ showForecast, report, manualAccounts = [], save, sav
           }
           await saveImported(next)
           setPreview(undefined)
-          reportErrors.clearAll()
+          reportErrors.clearErrors()
         })
       }}>
         <FormErrorSummary
