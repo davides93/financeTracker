@@ -54,7 +54,7 @@ test('VaultGate associates passphrase input with visible 12-character hint via F
   assert.match(inputTag, /minLength=\{12\}/)
   assert.match(inputTag, /\brequired\b/)
 
-  assert.match(formFieldSource, /<label htmlFor=\{controlId\}>\{label\}<\/label>/)
+  assert.match(formFieldSource, /<label htmlFor=\{controlId\}[^>]*>\s*\{label\}\s*<\/label>/)
   assert.match(formFieldSource, /'aria-describedby': describedBy/)
   assert.match(formFieldSource, /<p id=\{hintId\} className="form-field-hint">\s*\{hint\}\s*<\/p>/)
 })

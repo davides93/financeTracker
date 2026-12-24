@@ -2,8 +2,10 @@ import type { FormEvent } from 'react'
 import { useState } from 'react'
 import { CategoryBadge } from './CategoriesBudgetsSection'
 import { isValidIsoDate } from './formatters'
+import { FormField } from './FormField'
 import { Icon } from './Icon'
 import type { Account, Category, RecurringFrequency, RecurringSchedule, SharedExpense, Space, WeekendShift } from './ledgerVault'
+import { useFieldErrors } from './useFieldErrors'
 import {
   formatCentsInput,
   formatDueRelativeLabel,
@@ -168,7 +170,7 @@ export function RecurringScheduleRow({
   const [amountInput, setAmountInput] = useState(defaultInput)
   const [lastDefaultCents, setLastDefaultCents] = useState(schedule.cents)
   const [updateDefault, setUpdateDefault] = useState(false)
-  const [rowError, setRowError] = useState('')
+  const amountErrors = useFieldErrors()
   const [editing, setEditing] = useState(false)
   const [editLabel, setEditLabel] = useState(schedule.label)
   const [editAmount, setEditAmount] = useState(defaultInput)
@@ -194,7 +196,7 @@ export function RecurringScheduleRow({
     setLastDefaultCents(schedule.cents)
     setAmountInput(defaultInput)
     setUpdateDefault(false)
-    setRowError('')
+    amountErrors.clearAll()
   }
 
   const parsedInline = parseScheduleAmountCents(amountInput)
@@ -292,10 +294,12 @@ export function RecurringScheduleRow({
   function handlePostClick() {
     const parsed = parseScheduleAmountCents(amountInput)
     if (!parsed.ok) {
-      setRowError(parsed.error)
+      const nextErrors = { amount: parsed.error }
+      amountErrors.setErrors(nextErrors)
+      queueMicrotask(() => amountErrors.focusFirstInvalid(nextErrors))
       return
     }
-    setRowError('')
+    amountErrors.clearAll()
     onPost(schedule, parsed.value, isModified && updateDefault)
   }
 
@@ -311,7 +315,6 @@ export function RecurringScheduleRow({
         <small>
           {contextLabel} · {formatFrequencyLabel(schedule.frequency)} · {dueText}
         </small>
-        {rowError && <p className="recurring-row-error" role="alert">{rowError}</p>}
         {!compact && isModified && (
           <label className="recurring-update-default">
             <input
@@ -328,18 +331,28 @@ export function RecurringScheduleRow({
           {signedMoney(signedCents)}
         </b>
         {!compact && !schedule.paused && (
-          <input
-            type="text"
-            inputMode="decimal"
-            className="recurring-amount-input"
-            aria-label={`Importo per ${schedule.label}`}
-            value={amountInput}
-            onChange={e => {
-              setAmountInput(e.target.value)
-              if (rowError) setRowError('')
-            }}
-            disabled={busy}
-          />
+          <FormField
+            compact
+            hideLabel
+            label={`Importo per ${schedule.label}`}
+            id={amountErrors.fieldId('amount')}
+            error={amountErrors.errors.amount}
+          >
+            {props => (
+              <input
+                {...props}
+                type="text"
+                inputMode="decimal"
+                className="recurring-amount-input"
+                value={amountInput}
+                onChange={e => {
+                  setAmountInput(e.target.value)
+                  amountErrors.clearField('amount')
+                }}
+                disabled={busy}
+              />
+            )}
+          </FormField>
         )}
         <div className="recurring-button-group">
           {!schedule.paused && (
@@ -356,7 +369,10 @@ export function RecurringScheduleRow({
                 type="button"
                 className="quiet-button recurring-btn-secondary"
                 disabled={busy}
-                onClick={() => onSkip(schedule)}
+                onClick={() => {
+                  amountErrors.clearAll()
+                  onSkip(schedule)
+                }}
               >
                 Salta
               </button>
@@ -377,7 +393,10 @@ export function RecurringScheduleRow({
               type="button"
               className="quiet-button recurring-btn-subtle"
               disabled={busy}
-              onClick={() => onTogglePause(schedule)}
+              onClick={() => {
+                amountErrors.clearAll()
+                onTogglePause(schedule)
+              }}
             >
               {schedule.paused ? 'Riprendi' : 'Pausa'}
             </button>
@@ -571,7 +590,7 @@ export function RecurringScheduleRow({
               />
             </label>
           </div>
-          {editError && <p className="recurring-row-error" role="alert">{editError}</p>}
+          {editError && <p className="form-field-error" role="alert">{editError}</p>}
           <div className="recurring-edit-actions">
             <button
               type="button"

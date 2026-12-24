@@ -2,6 +2,36 @@ import { useCallback, useId, useState } from 'react'
 
 export type FieldErrors = Record<string, string>
 
+export function focusFirstInvalid(
+  errors: FieldErrors,
+  fieldId: (field: string) => string,
+  fieldOrder?: readonly string[],
+): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  const invalidKeys = (fieldOrder ?? Object.keys(errors)).filter(key => Boolean(errors[key]))
+  if (invalidKeys.length === 0) return null
+
+  const elements: HTMLElement[] = []
+  for (const key of invalidKeys) {
+    const element = document.getElementById(fieldId(key))
+    if (element) elements.push(element)
+  }
+  if (elements.length === 0) return null
+
+  if (elements.length > 1 && typeof elements[0].compareDocumentPosition === 'function') {
+    elements.sort((a, b) => {
+      if (a === b) return 0
+      const position = a.compareDocumentPosition(b)
+      if (position & 4) return -1
+      if (position & 2) return 1
+      return 0
+    })
+  }
+
+  elements[0].focus()
+  return elements[0]
+}
+
 export function useFieldErrors() {
   const prefix = useId()
   const [errors, setErrorsState] = useState<FieldErrors>({})
@@ -40,6 +70,12 @@ export function useFieldErrors() {
     setOperationalError('')
   }, [])
 
+  const focusFirstInvalidField = useCallback(
+    (nextErrors: FieldErrors, fieldOrder?: readonly string[]) =>
+      focusFirstInvalid(nextErrors, fieldId, fieldOrder),
+    [fieldId],
+  )
+
   return {
     errors,
     operationalError,
@@ -51,5 +87,6 @@ export function useFieldErrors() {
     clearErrors,
     setOperationalError,
     clearAll,
+    focusFirstInvalid: focusFirstInvalidField,
   }
 }

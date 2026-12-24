@@ -14,12 +14,18 @@ export function FormField({
   id,
   error,
   hint,
+  compact = false,
+  hideLabel = false,
+  className,
   children,
 }: {
   label: string
   id?: string
   error?: string
   hint?: string
+  compact?: boolean
+  hideLabel?: boolean
+  className?: string
   children: (props: FormFieldControlProps) => ReactNode
 }) {
   const generatedId = useId()
@@ -33,9 +39,20 @@ export function FormField({
     ...(describedBy ? { 'aria-describedby': describedBy } : {}),
   }
 
+  const classes = [
+    'form-field',
+    compact ? 'form-field-compact' : '',
+    error ? 'form-field-invalid' : '',
+    className ?? '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
   return (
-    <div className={error ? 'form-field form-field-invalid' : 'form-field'}>
-      <label htmlFor={controlId}>{label}</label>
+    <div className={classes}>
+      <label htmlFor={controlId} className={hideLabel ? 'sr-only' : undefined}>
+        {label}
+      </label>
       {children(controlProps)}
       {hint && (
         <p id={hintId} className="form-field-hint">
