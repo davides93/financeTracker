@@ -75,6 +75,7 @@ type Props = {
   categories?: Category[]
   payeeRules?: PayeeRule[]
   busy: boolean
+  onFileChange?: () => void
   onConfirmImport: (params: {
     account: string
     fileName: string
@@ -169,6 +170,7 @@ export function CsvImportWizard({
   categories = [],
   payeeRules = [],
   busy,
+  onFileChange,
   onConfirmImport,
 }: Props) {
   const [step, setStep] = useState<1 | 2 | 3>(1)
@@ -250,6 +252,7 @@ export function CsvImportWizard({
   }
 
   async function handleFileChange(file: File | undefined) {
+    onFileChange?.()
     showWizardError('')
     showPreviewStatus('')
     setPreview(undefined)

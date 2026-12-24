@@ -8,6 +8,7 @@ import {
 } from './categoriesBudgets'
 import { CategoryBadge, CategoryManagementPanel, MonthlyBudgetPanel } from './CategoriesBudgetsSection'
 import { CsvImportWizard } from './CsvImportWizard'
+import { DestructiveConfirm } from './DestructiveConfirm'
 import { FormErrorSummary, FormField } from './FormField'
 import { Icon } from './Icon'
 import { LiveStatus } from './LiveStatus'
@@ -24,7 +25,7 @@ import {
   SUPPORTED_CURRENCIES,
 } from './formatters'
 import { formatItalianDate, formatItalianDateTime } from './formatDate'
-import { applyImportBatch, rollbackImportBatch } from './historyImport'
+import { applyImportBatch, confirmImportRollback, describeImportRollbacks } from './historyImport'
 import {
   addAccount,
   addMovement,
@@ -380,7 +381,12 @@ export function PrivateLedger({
   const filters = controlledFilters ?? internalFilters
   const [filterChangeCount, setFilterChangeCount] = useState(0)
   const [filterAnnouncement, setFilterAnnouncement] = useState({ text: '', seq: 0 })
-  const [confirmingRollbackId, setConfirmingRollbackId] = useState<string | null>(null)
+  const [pendingRollback, setPendingRollback] = useState<{ batchId: string; key: string } | null>(null)
+  const restoreRollbackFocusIdRef = useRef<string | null>(null)
+  const focusAfterRollbackRef = useRef(false)
+  const rollbackButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const batchesHeadingRef = useRef<HTMLHeadingElement>(null)
+  const statusRef = useRef<HTMLDivElement>(null)
   const [reconcilingAccountId, setReconcilingAccountId] = useState<string | null>(null)
   const [reconcileBalanceInput, setReconcileBalanceInput] = useState('')
   const [reconcileDateInput, setReconcileDateInput] = useState('')
@@ -431,7 +437,7 @@ export function PrivateLedger({
   if (prevPage !== page) {
     setPrevPage(page)
     clearError()
-    setConfirmingRollbackId(null)
+    setPendingRollback(null)
     setReconcilingAccountId(null)
     setReconcileError('')
     setConfirmingBulkDelete(false)
@@ -477,6 +483,23 @@ export function PrivateLedger({
 
   const busy = localBusy || saving
   const ledger = vault.ledger
+  const rollbackPreviews = useMemo(() => describeImportRollbacks(ledger), [ledger])
+  if (pendingRollback && rollbackPreviews.get(pendingRollback.batchId)?.key !== pendingRollback.key) {
+    setPendingRollback(null)
+  }
+  const batchCount = ledger.importBatches?.length ?? 0
+  useEffect(() => {
+    const targetId = restoreRollbackFocusIdRef.current
+    if (!targetId || pendingRollback) return
+    restoreRollbackFocusIdRef.current = null
+    rollbackButtonRefs.current.get(targetId)?.focus()
+  }, [pendingRollback])
+  useEffect(() => {
+    if (!focusAfterRollbackRef.current || pendingRollback) return
+    focusAfterRollbackRef.current = false
+    const target = batchesHeadingRef.current ?? statusRef.current
+    target?.focus()
+  }, [pendingRollback, batchCount])
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
   const accountCurrencies = useMemo(
     () => new Map(ledger.accounts.map(a => [a.id, accountCurrency(a)])),
@@ -911,7 +934,7 @@ export function PrivateLedger({
       <button type="button" className="quiet-button" onClick={() => { clearError(); onDismissStatus() }}>Chiudi</button>
     </div>}
 
-    {displayNotice && <div className="status-banner status-notice">
+    {displayNotice && <div ref={statusRef} tabIndex={-1} className="status-banner status-notice">
       <span>{displayNotice}</span>
       <div className="status-banner-actions">
         {canUndo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onUndo()}>Annulla</button>}
@@ -1652,7 +1675,9 @@ export function PrivateLedger({
         categories={categories}
         payeeRules={ledger.payeeRules}
         busy={busy}
+        onFileChange={() => setPendingRollback(null)}
         onConfirmImport={params => run(async () => {
+          setPendingRollback(null)
           const next = applyImportBatch(vault.ledger, params)
           await onCommit(next, `Importati ${params.movements.length} movimenti da ${params.fileName}.`)
           setCommitSeq(seq => seq + 1)
@@ -1660,57 +1685,71 @@ export function PrivateLedger({
       />}
 
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
-        <h2>Importazioni recenti</h2>
-        <p>Ogni importazione CSV è tracciata come batch cifrato. Seleziona «Annulla importazione» e conferma la rimozione per eliminare tutti i movimenti del batch e ripristinare il saldo precedente.</p>
+        <h2 ref={batchesHeadingRef} tabIndex={-1}>Importazioni recenti</h2>
+        <p>Ogni importazione CSV è tracciata come batch cifrato. Prima di annullare un batch puoi verificare i movimenti e la variazione di saldo che verranno rimossi.</p>
         <ul className="batch-list">
           {(ledger.importBatches ?? []).map(batch => {
-            const isConfirming = confirmingRollbackId === batch.id
-            const movementLabel = batch.rowCount === 1 ? 'movimento' : 'movimenti'
+            const preview = rollbackPreviews.get(batch.id)
+            if (!preview) return null
+            const confirming = pendingRollback?.batchId === batch.id && pendingRollback.key === preview.key
+            const movementLabel = preview.count === 1 ? 'movimento' : 'movimenti'
+            const accountChanges = [...preview.centsByAccount]
+              .map(([account, cents]) => `${accountName(account)}: ${signedMoney(cents, accountCurrencyById(account))}`)
+              .join(' · ')
             return (
-              <li key={batch.id} className={isConfirming ? 'batch-item batch-item-confirming' : 'batch-item'}>
+              <li key={batch.id} className={confirming ? 'batch-item batch-item-confirming' : 'batch-item'}>
                 <div className="batch-meta">
                   <strong>{batch.fileName}</strong>
                   <span>
-                    {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {batch.rowCount} {movementLabel} · variazione {formatCents(batch.netCents, accountCurrencyById(batch.account))}
+                    {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {preview.count} {movementLabel}{accountChanges && ` · variazione all’annullamento ${accountChanges}`}
                   </span>
                 </div>
-                {isConfirming ? (
-                  <div className="batch-confirm-panel" role="group" aria-label={`Conferma rimozione ${batch.fileName}`}>
-                    <p className="batch-confirm-prompt">
-                      Rimuovere {batch.rowCount} {movementLabel} da {batch.fileName} e ripristinare il saldo?
-                    </p>
-                    <div className="batch-confirm-actions">
-                      <button
-                        type="button"
-                        className="rollback-confirm-button"
-                        disabled={busy}
-                        onClick={() => mutate(
-                          `Importazione "${batch.fileName}" annullata (${batch.rowCount} ${movementLabel} rimossi).`,
-                          current => rollbackImportBatch(current, batch.id),
-                          () => setConfirmingRollbackId(null),
-                        )}
-                      >
-                        Conferma rimozione
-                      </button>
-                      <button
-                        type="button"
-                        className="quiet-button"
-                        disabled={busy}
-                        onClick={() => setConfirmingRollbackId(null)}
-                      >
-                        Mantieni importazione
-                      </button>
-                    </div>
-                  </div>
-                ) : (
+                {!confirming && (
                   <button
+                    ref={node => {
+                      if (node) rollbackButtonRefs.current.set(batch.id, node)
+                      else rollbackButtonRefs.current.delete(batch.id)
+                    }}
                     type="button"
                     className="rollback-button"
+                    aria-label={`Annulla importazione ${batch.fileName}`}
                     disabled={busy}
-                    onClick={() => setConfirmingRollbackId(batch.id)}
+                    onClick={() => {
+                      clearError()
+                      onDismissStatus()
+                      setPendingRollback({ batchId: batch.id, key: preview.key })
+                    }}
                   >
                     Annulla importazione
                   </button>
+                )}
+                {confirming && (
+                  <DestructiveConfirm
+                    focusKey={batch.id}
+                    title={`Confermare l’annullamento di ${batch.fileName}?`}
+                    description={
+                      <p>
+                        {preview.count === 0
+                          ? 'Non restano movimenti da rimuovere. Verrà rimossa solo la voce di importazione.'
+                          : `${preview.count === 1 ? 'Verrà rimosso 1 movimento' : `Verranno rimossi ${preview.count} movimenti`}. ${accountChanges}`}
+                      </p>
+                    }
+                    confirmLabel="Conferma annullamento"
+                    cancelLabel="Mantieni importazione"
+                    busy={busy}
+                    onCancel={() => {
+                      restoreRollbackFocusIdRef.current = batch.id
+                      setPendingRollback(null)
+                    }}
+                    onConfirm={() => mutate(
+                      `Importazione "${batch.fileName}" annullata (${preview.count} ${preview.count === 1 ? 'movimento rimosso' : 'movimenti rimossi'}).`,
+                      current => confirmImportRollback(current, batch.id, preview.key),
+                      () => {
+                        focusAfterRollbackRef.current = true
+                        setPendingRollback(null)
+                      },
+                    )}
+                  />
                 )}
               </li>
             )

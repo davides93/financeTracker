@@ -15,6 +15,10 @@ export type Scenario = { final: Point; path: Point[]; rates: Record<string, numb
 export type DirectaHistory = { valuations: number; from: string; through: string; movements: { date: string; description: string; amount: number }[] }
 export type Report = { config: { currency?: 'EUR'; accounts: Record<string, Account> }; results: Record<string, Scenario>; audit: { snapshot_cash_difference_eur: number | null }; directa_history?: DirectaHistory }
 
+export function portfolioTotalCents(report: Report): number {
+  return Object.values(report.config.accounts).reduce((sum, account) => sum + Math.round(account.initial_eur * 100), 0)
+}
+
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Struttura del rapporto non valida.')
   return value as Record<string, unknown>

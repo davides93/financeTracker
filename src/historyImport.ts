@@ -978,6 +978,35 @@ export function applyImportBatch(
   }
 }
 
+export function describeImportRollbacks(ledger: Ledger) {
+  const movementsByBatch = new Map<string, Movement[]>()
+  for (const movement of ledger.movements) {
+    if (!movement.importBatchId) continue
+    const group = movementsByBatch.get(movement.importBatchId) ?? []
+    group.push(movement)
+    movementsByBatch.set(movement.importBatchId, group)
+  }
+  return new Map((ledger.importBatches ?? []).map(batch => {
+    const movements = movementsByBatch.get(batch.id) ?? []
+    const centsByAccount = new Map<string, number>()
+    for (const movement of movements) {
+      centsByAccount.set(movement.account, (centsByAccount.get(movement.account) ?? 0) - movement.cents)
+    }
+    const key = JSON.stringify([
+      batch.id, batch.fileName, batch.account, batch.importedAt,
+      movements.map(({ id, account, date, label, cents }) => [id, account, date, label, cents]),
+    ])
+    return [batch.id, { key, count: movements.length, centsByAccount }] as const
+  }))
+}
+
+export function confirmImportRollback(ledger: Ledger, batchId: string, expectedKey: string): Ledger {
+  if (describeImportRollbacks(ledger).get(batchId)?.key !== expectedKey) {
+    throw new Error('I movimenti dell’importazione sono cambiati. Rivedi il riepilogo prima di confermare.')
+  }
+  return rollbackImportBatch(ledger, batchId)
+}
+
 export function rollbackImportBatch(ledger: Ledger, batchId: string): Ledger {
   return {
     ...ledger,

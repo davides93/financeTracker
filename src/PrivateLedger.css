@@ -478,25 +478,17 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
   flex-direction: column; align-items: stretch;
   border-color: #eed3ce; background: #fdf5f3;
 }
+.batch-item .batch-meta { flex: 1 1 240px; min-width: 0; }
+.batch-item-confirming .batch-meta { flex: none; }
 .batch-meta { display: grid; gap: 3px; }
 .batch-meta strong { font-size: 14px; color: var(--ink); }
 .batch-meta span { font-size: 12px; color: var(--muted); }
-.batch-confirm-panel { display: grid; gap: 10px; }
-.batch-confirm-prompt { margin: 0; font-size: 13px; font-weight: 600; color: #7a271a; line-height: 1.4; }
-.batch-confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .rollback-button {
   border: 1px solid #dfb6af; border-radius: 7px; background: #fff5f3; color: #9c3426;
   font-size: 12px; font-weight: 600; padding: 8px 12px; cursor: pointer;
 }
 .rollback-button:hover:not(:disabled) { background: #fbe4df; }
 .rollback-button:disabled { opacity: 0.5; cursor: not-allowed; }
-.rollback-confirm-button {
-  border: 1px solid #c94a38; border-radius: 7px; background: #c94a38; color: #ffffff;
-  font-size: 12px; font-weight: 600; padding: 8px 12px; cursor: pointer;
-}
-.rollback-confirm-button:hover:not(:disabled) { background: #b23d2d; border-color: #b23d2d; }
-.rollback-confirm-button:disabled { opacity: 0.5; cursor: not-allowed; }
-.batch-confirm-actions .quiet-button { background: #ffffff; }
 
 .account-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .account-card-head h2 { margin: 0; }
@@ -666,8 +658,6 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
   }
   .csv-actions .quiet-button { width: 100%; text-align: center; padding: 9px 12px; font-size: 12.5px; }
   .csv-actions-secondary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; }
-  .batch-confirm-actions { display: grid; grid-template-columns: 1fr; }
-  .batch-confirm-actions button { width: 100%; text-align: center; padding: 9px 12px; }
   .reconcile-actions { margin-left: 0; width: 100%; }
   .private-ledger .reconcile-field input { width: 100%; }
   .private-ledger .period-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
