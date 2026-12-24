@@ -139,7 +139,7 @@ export function RevolutInvestments({ snapshot, save, embedded = false }: {
         <div className="form-submit-slot">
           <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
           {embedded && snapshot && editingCsv && !preview && (
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => { setEditingCsv(false); revolutErrors.clearAll(); clearError() }}>Annulla</button>
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => { setEditingCsv(false); revolutErrors.clearErrors(); clearError() }}>Annulla</button>
           )}
         </div>
       </form>
