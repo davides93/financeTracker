@@ -281,7 +281,7 @@ function SpaceCard({
     setSetAmount(centsToInputValue(transfer.cents))
     setSetDate(todayIsoDate())
     setSetNote('')
-    settlementErrors.clearAll()
+    settlementErrors.clearErrors()
   }
 
   function handleAddParticipant(event: React.FormEvent) {
@@ -314,7 +314,7 @@ function SpaceCard({
     setEqualSelected({})
     setLinkExpMovement(false)
     setIsRecurring(false)
-    expenseErrors.clearAll()
+    expenseErrors.clearErrors()
   }
 
   function setExpenseDate(next: string) {
@@ -339,7 +339,7 @@ function SpaceCard({
       ? Object.fromEntries(splits.map(s => [s.participantId, ((s.percentageBps ?? 0) / 100).toFixed(2)])) : {})
     setLinkExpMovement(Boolean(expense.linkedMovementId && movementIdSet.has(expense.linkedMovementId)))
     setConfirmExpenseId(null)
-    expenseErrors.clearAll()
+    expenseErrors.clearErrors()
     setActiveTab('expense')
   }
 
@@ -370,7 +370,7 @@ function SpaceCard({
         dayOfMonth,
         weekendShift,
       })
-      expenseErrors.clearAll()
+      expenseErrors.clearErrors()
       onSaveLedger(
         current => addRecurringSchedule(current, schedule),
         `Spesa ricorrente «${trimmedLabel}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
@@ -423,7 +423,7 @@ function SpaceCard({
     const finalSplits = resolvedSplits.splits
     const shouldLink = linkExpMovement && Boolean(effectiveExpAccountId) &&
       (expPayer === LOCAL_PARTICIPANT_ID || finalSplits.some(s => s.participantId === LOCAL_PARTICIPANT_ID && s.cents > 0))
-    expenseErrors.clearAll()
+    expenseErrors.clearErrors()
     onSaveLedger(
       current => recordSharedExpense(current, {
         spaceId: normalized.id,
@@ -458,7 +458,7 @@ function SpaceCard({
 
     const involvesMe = setFrom === LOCAL_PARTICIPANT_ID || setTo === LOCAL_PARTICIPANT_ID
     const shouldLink = linkSetMovement && involvesMe && Boolean(effectiveSetAccountId)
-    settlementErrors.clearAll()
+    settlementErrors.clearErrors()
     onSaveLedger(
       current => recordSettlement(current, {
         spaceId: normalized.id,
@@ -474,7 +474,7 @@ function SpaceCard({
         setSetAmount('')
         setSetNote('')
         setLinkSetMovement(false)
-        settlementErrors.clearAll()
+        settlementErrors.clearErrors()
       },
     )
   }
@@ -841,7 +841,7 @@ function SpaceCard({
               enabled={isRecurring}
               onToggle={next => {
                 setIsRecurring(next)
-                expenseErrors.clearAll()
+                expenseErrors.clearErrors()
               }}
               frequency={frequency}
               onFrequencyChange={setFrequency}
@@ -1221,7 +1221,7 @@ export function SharedSpacesSection({
               spaceErrors.setErrors(nextErrors)
               return
             }
-            spaceErrors.clearAll()
+            spaceErrors.clearErrors()
             const created = createSpace(trimmedName, parsedMembers.names)
             onSaveLedger(
               current => ({ ...current, spaces: [...current.spaces, created] }),
@@ -1229,7 +1229,7 @@ export function SharedSpacesSection({
               () => {
                 setSpaceName('')
                 setMembersInput('')
-                spaceErrors.clearAll()
+                spaceErrors.clearErrors()
               },
             )
           }}

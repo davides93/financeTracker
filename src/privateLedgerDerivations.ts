@@ -1,4 +1,4 @@
-import type { Account, Ledger, Movement } from './ledgerVault.ts'
+import type { Account, Category, Ledger, Movement } from './ledgerVault.ts'
 import type { NetWorthSummary } from './netWorth.ts'
 import { buildSpaceCopilotSummary } from './sharedSpaces.ts'
 import {
@@ -25,6 +25,32 @@ export function buildAccountMovementTotals(movements: readonly Movement[] = []):
     totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
   }
   return totals
+}
+
+export function buildAccountMovementStats(movements: readonly Movement[] = []): {
+  totals: Map<string, number>
+  counts: Map<string, number>
+} {
+  const totals = new Map<string, number>()
+  const counts = new Map<string, number>()
+  for (const movement of movements) {
+    totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
+    counts.set(movement.account, (counts.get(movement.account) ?? 0) + 1)
+  }
+  return { totals, counts }
+}
+
+export function countUncategorizedMovements(
+  movements: readonly Movement[] = [],
+  categoryMap: ReadonlyMap<string, Category>,
+): number {
+  let count = 0
+  for (const movement of movements) {
+    if (movement.kind !== 'transfer' && (!movement.categoryId || !categoryMap.has(movement.categoryId))) {
+      count += 1
+    }
+  }
+  return count
 }
 
 export type MovementFilters = {
