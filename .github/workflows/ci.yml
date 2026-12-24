@@ -7,8 +7,11 @@ on:
   workflow_dispatch:
   workflow_call:
 
+# The literal prefix keeps this group apart from the one in release.yml: when CI is
+# called from there, github.workflow is the caller's name ("Release") and group names
+# are case-insensitive, so both would otherwise resolve to release-<ref>.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
