@@ -452,7 +452,7 @@ export function computeMonthlyCategoryBreakdown(
     const ym = m.date.slice(0, 7)
     if (!isValidYearMonth(ym)) continue
     const { eurCents, currency } = toEur(m)
-    const expenseCents = eurCents === null ? 0 : -eurCents
+    const expenseCents = eurCents === null ? 0 : m.personalExpenseCents ?? -eurCents
     const validCategoryId = m.categoryId && categoryIds.has(m.categoryId) ? m.categoryId : undefined
     if (eurCents === null) {
       const feedsRollover = validCategoryId && ym < targetMonth && budgetByCategory.get(validCategoryId)?.rollover
@@ -571,7 +571,7 @@ export function computePeriodCategorySpending(
     const cents = toEur ? toEur(m).eurCents : m.cents
     if (cents === null) continue
     const key = m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : null
-    totals.set(key, (totals.get(key) ?? 0) - cents)
+    totals.set(key, (totals.get(key) ?? 0) + (m.personalExpenseCents ?? -cents))
   }
   const result: PeriodCategoryTotal[] = []
   for (const cat of categories) {

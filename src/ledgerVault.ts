@@ -84,7 +84,7 @@ export type PersonalRecurringSchedule = RecurringScheduleBase & {
 export type SharedRecurringSchedule = RecurringScheduleBase & {
   scope: 'shared'
   spaceId: string
-  payer: 'me' | 'other'
+  payer: string // Participant id; 'other' in two-person spaces.
 }
 export type RecurringSchedule = PersonalRecurringSchedule | SharedRecurringSchedule
 export type AccountClassification = 'asset' | 'liability'
@@ -111,6 +111,7 @@ export type Movement = {
   label: string
   cents: number
   kind: 'income' | 'expense' | 'transfer' | 'adjustment'
+  personalExpenseCents?: number // Personal share when it differs from the bank movement.
   categoryId?: string
   notes?: string
   transferGroup?: string
@@ -118,16 +119,49 @@ export type Movement = {
   scheduleId?: string
   scheduleCycleDate?: string
 }
+export type SpaceParticipant = {
+  id: string
+  name: string
+  isLocal?: boolean
+}
+export type SplitMode = 'equal' | 'exact' | 'percentage'
+export type ExpenseShare = {
+  participantId: string
+  cents: number
+  percentageBps?: number
+}
 export type SharedExpense = {
   id: string
+  date?: string
   label: string
   cents: number
-  payer: 'me' | 'other'
-  date?: string
+  payer: string
+  splitMode?: SplitMode
+  splits?: ExpenseShare[]
+  linkedMovementId?: string
+  linkedAccountId?: string
   scheduleId?: string
   scheduleCycleDate?: string
 }
-export type Space = { id: string; name: string; member: string; expenses: SharedExpense[] }
+export type SpaceSettlement = {
+  id: string
+  date: string
+  fromParticipantId: string
+  toParticipantId: string
+  cents: number
+  note?: string
+  voidedAt?: string
+  linkedMovementId?: string
+  linkedAccountId?: string
+}
+export type Space = {
+  id: string
+  name: string
+  member?: string
+  participants?: SpaceParticipant[]
+  expenses: SharedExpense[]
+  settlements?: SpaceSettlement[]
+}
 export type Ledger = {
   accounts: Account[]
   movements: Movement[]

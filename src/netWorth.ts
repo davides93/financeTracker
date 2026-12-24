@@ -1,5 +1,6 @@
 import { accountCurrency, DEFAULT_CURRENCY, isValidIsoDate, normalizeCurrency } from './formatters.ts'
 import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Space } from './ledgerVault'
+import { computeSpaceBalances, LOCAL_PARTICIPANT_ID, normalizeSpace } from './sharedSpaces.ts'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -82,6 +83,7 @@ export type NetWorthSummary = {
   sharedLiabilitiesCents: number
   totalAssetsCents: number
   liabilitiesCents: number
+  offAccountSettlementCents: number
   totalNetWorthCents: number
   bankAccountCount: number
   assetAccountCount: number
@@ -130,10 +132,28 @@ export function accountBalanceCents(ledger: Ledger, accountId: string): number {
 }
 
 export function spaceNetBalanceCents(space: Space): number {
-  return space.expenses.reduce(
-    (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
-    0,
-  )
+  return computeSpaceBalances(space).myNetCents
+}
+
+// My settlements whose money is not visible in the account balances (positive: received).
+// An active settlement with no movement was paid outside the accounts; a voided one whose
+// movement was kept leaves cash on the account that no longer settles anything.
+function offAccountSettlements(ledger: Ledger): number {
+  let movementIds: Set<string> | undefined
+  let total = 0
+  for (const space of ledger.spaces) {
+    for (const settlement of normalizeSpace(space).settlements) {
+      const sign = settlement.toParticipantId === LOCAL_PARTICIPANT_ID
+        ? 1
+        : settlement.fromParticipantId === LOCAL_PARTICIPANT_ID ? -1 : 0
+      if (sign === 0) continue
+      const onAccount = settlement.linkedMovementId !== undefined &&
+        (movementIds ??= new Set(ledger.movements.map(m => m.id))).has(settlement.linkedMovementId)
+      if (!settlement.voidedAt && !onAccount) total += sign * settlement.cents
+      else if (settlement.voidedAt && onAccount) total -= sign * settlement.cents
+    }
+  }
+  return total
 }
 
 const precomputedMonthlyDeltas = new WeakMap<
@@ -369,14 +389,17 @@ export function computeNetWorth(
   liabilitiesCents += sharedLiabilitiesCents
 
   const totalAssetsCents = bankCashCents + positiveInvestments + sharedAssetsCents
-  const totalNetWorthCents = totalAssetsCents - liabilitiesCents
+  const offAccountSettlementCents = offAccountSettlements(ledger)
 
-  const grossTotal = totalAssetsCents + liabilitiesCents
+  const totalNetWorthCents = totalAssetsCents - liabilitiesCents + offAccountSettlementCents
+
+  const sharedAllocationCents = Math.max(0, sharedAssetsCents + offAccountSettlementCents)
+  const grossTotal = bankCashCents + positiveInvestments + sharedAllocationCents + liabilitiesCents
   const allocation: NetWorthAllocation = grossTotal > 0
     ? {
         bankPct: (bankCashCents / grossTotal) * 100,
         investmentsPct: (positiveInvestments / grossTotal) * 100,
-        sharedPct: (sharedAssetsCents / grossTotal) * 100,
+        sharedPct: (sharedAllocationCents / grossTotal) * 100,
         liabilitiesPct: (liabilitiesCents / grossTotal) * 100,
       }
     : { bankPct: 0, investmentsPct: 0, sharedPct: 0, liabilitiesPct: 0 }
@@ -396,6 +419,7 @@ export function computeNetWorth(
     sharedLiabilitiesCents,
     totalAssetsCents,
     liabilitiesCents,
+    offAccountSettlementCents,
     totalNetWorthCents,
     bankAccountCount: ledger.accounts.length,
     assetAccountCount,

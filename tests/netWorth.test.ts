@@ -8,6 +8,14 @@ import {
   spaceNetBalanceCents,
 } from '../src/netWorth.ts'
 import { buildAccountMovementTotals } from '../src/privateLedgerDerivations.ts'
+import {
+  addSpaceParticipant,
+  calculateEqualSplits,
+  createSpace,
+  recordSettlement,
+  recordSharedExpense,
+  voidSettlement,
+} from '../src/sharedSpaces.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 import type { Report } from '../src/portfolioReport.ts'
 
@@ -89,15 +97,15 @@ test('handles negative shared balances without zero-clamping and preserves odd-c
       ],
     }],
   }
-  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), -5001 + 150)
+  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), -5000 + 150)
   const summary = computeNetWorth(ledger)
-  assert.equal(summary.sharedNetCents, -4851)
+  assert.equal(summary.sharedNetCents, -4850)
   assert.equal(summary.sharedAssetsCents, 0)
-  assert.equal(summary.sharedLiabilitiesCents, 4851)
-  assert.equal(summary.liabilitiesCents, 4851)
+  assert.equal(summary.sharedLiabilitiesCents, 4850)
+  assert.equal(summary.liabilitiesCents, 4850)
   assert.equal(summary.negativeSharedSpaceCount, 1)
   assert.equal(summary.investmentsCents, 0)
-  assert.equal(summary.totalNetWorthCents, 50_000 - 4851)
+  assert.equal(summary.totalNetWorthCents, 50_000 - 4850)
   assert.ok(summary.allocation.liabilitiesPct > 0)
   assert.equal(summary.allocation.investmentsPct, 0)
   assert.equal(summary.allocation.sharedPct, 0)
@@ -403,4 +411,124 @@ test('converts non-EUR accounts into EUR using fxRatesToEur and excludes unprice
   assert.deepEqual(summary.unpricedAccounts, [
     { accountId: 'acc-gbp', accountName: 'Revolut GBP', currency: 'GBP', balanceCents: 100_000 },
   ])
+})
+
+function equalShares(cents: number, ids: string[], payer: string) {
+  const result = calculateEqualSplits(cents, ids, payer)
+  assert.ok(result.ok)
+  return result.splits
+}
+
+// Net-worth rules: account 1,000 EUR, one 100 EUR expense shared 50/50 => 950 EUR at every step.
+function sharedScenario(payer: 'me' | 'other') {
+  const space = createSpace('Casa', ['Alex'])
+  const other = space.participants[1].id
+  const ledger = recordSharedExpense(
+    { accounts: [{ id: 'acc-1', name: 'Conto', provider: 'ING', opening: 100_000 }], movements: [], spaces: [space] },
+    {
+      spaceId: space.id,
+      date: '2026-12-01',
+      label: 'Spesa comune',
+      cents: 10_000,
+      payer: payer === 'me' ? 'me' : other,
+      splitMode: 'equal',
+      splits: equalShares(10_000, ['me', other], payer === 'me' ? 'me' : other),
+      linkAccountId: payer === 'me' ? 'acc-1' : undefined,
+    },
+  )
+  const settle = (linkAccountId?: string) => recordSettlement(ledger, {
+    spaceId: space.id,
+    date: '2026-12-02',
+    fromParticipantId: payer === 'me' ? other : 'me',
+    toParticipantId: payer === 'me' ? 'me' : other,
+    cents: 5_000,
+    linkAccountId,
+  })
+  return { ledger, spaceId: space.id, settle }
+}
+
+function totals(ledger: Ledger) {
+  const { bankCashCents, sharedNetCents, offAccountSettlementCents, totalNetWorthCents } = computeNetWorth(ledger)
+  return [bankCashCents, sharedNetCents, offAccountSettlementCents, totalNetWorthCents]
+}
+
+test('a shared expense I paid from the account leaves a credit and net worth at 950', () => {
+  assert.deepEqual(totals(sharedScenario('me').ledger), [90_000, 5_000, 0, 95_000])
+})
+
+test('a shared expense paid by someone else leaves the account untouched and net worth at 950', () => {
+  assert.deepEqual(totals(sharedScenario('other').ledger), [100_000, -5_000, 0, 95_000])
+})
+
+for (const payer of ['me', 'other'] as const) {
+  // Bank balance once my side of the settlement is on the account, and the cash it moves outside it.
+  const settledBank = 95_000
+  const offAccount = payer === 'me' ? 5_000 : -5_000
+  const unsettledBank = payer === 'me' ? 90_000 : 100_000
+
+  test(`settlement linked to the account keeps net worth at 950 (paid by ${payer})`, () => {
+    const { spaceId, settle } = sharedScenario(payer)
+    const settled = settle('acc-1')
+    assert.deepEqual(totals(settled), [settledBank, 0, 0, 95_000])
+    const settlementId = settled.spaces[0].settlements![0].id
+
+    const kept = voidSettlement(settled, spaceId, settlementId, false)
+    assert.deepEqual(totals(kept), [settledBank, offAccount, -offAccount, 95_000])
+    const removed = voidSettlement(settled, spaceId, settlementId, true)
+    assert.deepEqual(totals(removed), [unsettledBank, offAccount, 0, 95_000])
+  })
+
+  test(`settlement without a movement keeps net worth at 950 (paid by ${payer})`, () => {
+    const { spaceId, settle } = sharedScenario(payer)
+    const settled = settle()
+    assert.deepEqual(totals(settled), [unsettledBank, 0, offAccount, 95_000])
+    const settlementId = settled.spaces[0].settlements![0].id
+    for (const removeLinkedMovement of [false, true]) {
+      const voided = voidSettlement(settled, spaceId, settlementId, removeLinkedMovement)
+      assert.deepEqual(totals(voided), [unsettledBank, offAccount, 0, 95_000])
+    }
+  })
+
+  test(`deleting the linked settlement movement from the ledger keeps net worth at 950 (paid by ${payer})`, () => {
+    const { settle } = sharedScenario(payer)
+    const settled = settle('acc-1')
+    const linkedId = settled.spaces[0].settlements![0].linkedMovementId
+    const without = { ...settled, movements: settled.movements.filter(m => m.id !== linkedId) }
+    assert.deepEqual(totals(without), [unsettledBank, 0, offAccount, 95_000])
+  })
+}
+
+test('a settlement between two other participants does not move my net worth', () => {
+  const added = addSpaceParticipant(createSpace('Viaggio', ['Alex']), 'Sam')
+  assert.ok(added.ok)
+  const [, alex, sam] = added.space.participants
+  const ledger: Ledger = { accounts: [], movements: [], spaces: [added.space] }
+  const settled = recordSettlement(ledger, {
+    spaceId: added.space.id, date: '2026-12-02', fromParticipantId: alex.id, toParticipantId: sam.id, cents: 1_000,
+  })
+  assert.deepEqual(totals(settled), [0, 0, 0, 0])
+})
+
+test('odd cents: shares add up to the total', () => {
+  for (const ids of [['me', 'a'], ['me', 'a', 'b']]) {
+    for (const cents of [1, 2, 301, 10_001]) {
+      for (const payer of ids) {
+        assert.equal(equalShares(cents, ids, payer).reduce((sum, share) => sum + share.cents, 0), cents)
+      }
+    }
+  }
+})
+
+test('odd cents on saved two-person data differ from the previous formula by one cent per expense paid by the other', () => {
+  const expenses = [
+    { id: 'exp-1', label: 'Cena', cents: 10_001, payer: 'other' },
+    { id: 'exp-2', label: 'Caffe', cents: 301, payer: 'me' },
+    { id: 'exp-3', label: 'Pane', cents: 199, payer: 'other' },
+  ]
+  // Formula on main before multi-member spaces: the odd cent was mine when the other person paid.
+  const previous = expenses.reduce((sum, e) => sum + (e.payer === 'me' ? Math.floor(e.cents / 2) : -Math.ceil(e.cents / 2)), 0)
+  const current = spaceNetBalanceCents({ id: 'space-1', name: 'Viaggio', member: 'Sam', expenses })
+  assert.equal(previous, -4_951)
+  assert.equal(current, -4_949)
+  assert.equal(current - previous, expenses.filter(e => e.payer === 'other' && e.cents % 2 === 1).length)
 })

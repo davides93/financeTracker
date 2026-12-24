@@ -20,6 +20,7 @@ import {
   togglePauseSchedule,
   updateSchedule,
 } from '../src/recurringSchedules.ts'
+import { addSpaceParticipant, computeSpaceBalances, createSpace, recordSharedExpense } from '../src/sharedSpaces.ts'
 
 const store = new Map<string, string>()
 
@@ -393,8 +394,12 @@ test('posts recurring shared expenses in Condivisi and updates spaceNetBalanceCe
   const post2 = postDueSchedule(ledger, 'sh-net')
   assert.equal(post2.posted, true)
   if (post2.posted) ledger = post2.ledger
-  // Other paid 30.01 EUR -> -ceil(3001/2) = -1501 cents
-  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), 60_000 - 1_501)
+  // Other paid 30.01 EUR: the payer carries the odd cent (1501), I owe 1500 (main charged me 1501).
+  assert.equal(spaceNetBalanceCents(ledger.spaces[0]), 60_000 - 1_500)
+  assert.deepEqual(ledger.spaces[0].expenses[1].splits, [
+    { participantId: 'me', cents: 1_500 },
+    { participantId: 'other', cents: 1_501 },
+  ])
   assert.equal(ledger.spaces[0].expenses.length, 2)
   assert.equal(ledger.spaces[0].expenses[0].scheduleId, 'sh-rent')
   assert.equal(ledger.spaces[0].expenses[0].scheduleCycleDate, '2026-12-17')
@@ -1022,4 +1027,62 @@ test('transfer schedules between accounts in different currencies are neither sa
   const repaired = updateSchedule(ledger, 'fx-transfer', { targetAccount: 'acc-eur-2' })
   assert.equal(repaired.ok, true)
   if (repaired.ok) assert.equal(postDueSchedule(repaired.ledger, 'fx-transfer').posted, true)
+})
+
+test('a recurring expense in a space with more than two members charges a real participant and balances to zero', () => {
+  const schedule = (spaceId: string, payer: string) => createSharedSchedule({
+    id: `sh-${spaceId}-${payer}`,
+    spaceId,
+    label: 'Affitto',
+    cents: 10_000,
+    payer,
+    startDate: '2026-12-17',
+    frequency: 'monthly',
+    weekendShift: 'none',
+  })
+  const balances = (ledger: Ledger) => computeSpaceBalances(ledger.spaces[0]).balances
+
+  // A two-person space that later gained a member keeps 'other' as a real participant.
+  const added = addSpaceParticipant({ id: 'sp-old', name: 'Casa', member: 'Giulia', expenses: [] }, 'Marco')
+  assert.ok(added.ok)
+  let migrated: Ledger = { accounts: [], movements: [], spaces: [added.space] }
+  migrated = addRecurringSchedule(migrated, schedule('sp-old', 'other'))
+  const posted = postDueSchedule(migrated, 'sh-sp-old-other')
+  assert.equal(posted.posted, true)
+  assert.equal(posted.ledger.spaces[0].expenses[0].payer, 'other')
+  assert.equal(balances(posted.ledger).reduce((sum, b) => sum + b.cents, 0), 0)
+  assert.deepEqual(balances(posted.ledger).map(b => b.cents), [-3_333, 6_666, -3_333])
+
+  // A space born with three members has no 'other': refuse instead of inventing a payer.
+  const space = createSpace('Viaggio', ['Alex', 'Sam'])
+  let native: Ledger = { accounts: [], movements: [], spaces: [space] }
+  native = addRecurringSchedule(native, schedule(space.id, 'other'))
+  const refused = postDueSchedule(native, `sh-${space.id}-other`)
+  assert.equal(refused.posted, false)
+  assert.equal(!refused.posted && refused.reason, 'invalid-payer')
+  assert.equal(refused.ledger, native)
+
+  // Choosing a real member works, and the saved schedule survives validation by id.
+  const sam = space.participants[2].id
+  native = addRecurringSchedule(native, schedule(space.id, sam))
+  const bySam = postDueSchedule(native, `sh-${space.id}-${sam}`)
+  assert.equal(bySam.posted, true)
+  assert.equal(bySam.ledger.spaces[0].expenses[0].payer, sam)
+  assert.equal(balances(bySam.ledger).reduce((sum, b) => sum + b.cents, 0), 0)
+  assert.deepEqual(balances(bySam.ledger).map(b => b.cents), [-3_333, -3_333, 6_666])
+
+  // Editing the posted expense keeps the link to its cycle, so it cannot be posted twice.
+  const expense = bySam.ledger.spaces[0].expenses[0]
+  const edited = recordSharedExpense(bySam.ledger, {
+    spaceId: space.id,
+    expenseId: expense.id,
+    date: expense.date,
+    label: 'Affitto corretto',
+    cents: expense.cents,
+    payer: sam,
+    splitMode: 'equal',
+    splits: expense.splits!,
+  })
+  assert.equal(edited.spaces[0].expenses[0].scheduleId, `sh-${space.id}-${sam}`)
+  assert.equal(edited.spaces[0].expenses[0].scheduleCycleDate, '2026-12-17')
 })

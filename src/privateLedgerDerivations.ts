@@ -1,6 +1,8 @@
 import type { Account, Category, Ledger, Movement } from './ledgerVault.ts'
 import type { NetWorthSummary } from './netWorth.ts'
 import { registerAccountMonthlyDeltas } from './netWorth.ts'
+import { buildSpaceCopilotSummary } from './sharedSpaces.ts'
+import { indexMovementLinks, linkedMovementMessage, withoutShare } from './movementLinks.ts'
 import {
   buildCategoryMap,
   computeMonthlyCategoryBreakdown,
@@ -244,7 +246,7 @@ export function derivePeriodMovements(
       cents = eurCents
     }
     if (movement.kind === 'income') periodIncome += cents
-    else periodExpenses -= cents
+    else periodExpenses += movement.personalExpenseCents ?? -cents
   }
   const periodNet = periodIncome - periodExpenses
   const sortedPeriod = [...period].sort((a, b) => b.date.localeCompare(a.date))
@@ -284,6 +286,16 @@ export function applyBulkKindChange(
   targetKind: 'expense' | 'income',
 ): Ledger {
   if (selectedIds.size === 0) return ledger
+  const links = indexMovementLinks(ledger)
+  const linkedGroups = new Map(ledger.movements.flatMap(m => {
+    const link = links.get(m.id)
+    return m.transferGroup && link ? [[m.transferGroup, link] as const] : []
+  }))
+  for (const m of ledger.movements) {
+    if (!selectedIds.has(m.id)) continue
+    const link = links.get(m.id) ?? (m.transferGroup ? linkedGroups.get(m.transferGroup) : undefined)
+    if (link && m.kind !== targetKind) throw new Error(linkedMovementMessage(link))
+  }
   const affectedTransferGroups = new Set<string>()
   for (const m of ledger.movements) {
     if (selectedIds.has(m.id) && m.transferGroup) {
@@ -295,7 +307,8 @@ export function applyBulkKindChange(
     movements: ledger.movements.map(m => {
       if (selectedIds.has(m.id)) {
         const magnitude = Math.abs(m.cents)
-        const { transferGroup: _removed, ...rest } = m
+        if (links.has(m.id)) return m
+        const { transferGroup: _removed, ...rest } = withoutShare(m)
         return {
           ...rest,
           kind: targetKind,
@@ -497,7 +510,7 @@ export function buildPrivateLedgerCopilotContext({
     : undefined
   return JSON.stringify(page === 'Condivisi'
     ? {
-      spazi: ledger.spaces,
+      spazi: ledger.spaces.map(space => buildSpaceCopilotSummary(space, money)),
       ...(formattedDueSchedules && { scadenzeInArrivo: formattedDueSchedules }),
     }
     : {
@@ -519,6 +532,9 @@ export function buildPrivateLedgerCopilotContext({
           })),
           numeroSpaziCondivisi: netWorth.sharedSpaceCount,
           ...(netWorth.unpricedCurrencies.length > 0 && { contiEsclusiSenzaCambio: netWorth.unpricedCurrencies }),
+          ...(netWorth.offAccountSettlementCents !== 0 && {
+            rimborsiFuoriDaiConti: money(netWorth.offAccountSettlementCents),
+          }),
         },
       }),
       conti: ledger.accounts.map(a => ({ nome: a.name, saldo: accountMoney(balance(a.id, a.opening), a.id) })),

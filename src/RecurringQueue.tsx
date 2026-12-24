@@ -12,6 +12,7 @@ import {
   formatFrequencyLabel,
   scheduleSignedCents,
 } from './recurringSchedules'
+import { LOCAL_PARTICIPANT_ID, normalizeSpace, resolveSchedulePayer } from './sharedSpaces'
 import type { DueScheduleItem, UpcomingWindowDays, UpdateScheduleInput } from './recurringSchedules'
 
 function parseScheduleAmountCents(value: string): { ok: true; value: number } | { ok: false; error: string } {
@@ -129,6 +130,10 @@ export function RecurringFields({
   )
 }
 
+function resolvePayerId(space: Space | undefined, payer: string): string {
+  return (space && resolveSchedulePayer(space, payer)?.id) ?? ''
+}
+
 export function RecurringScheduleRow({
   schedule,
   status,
@@ -166,6 +171,7 @@ export function RecurringScheduleRow({
   onDelete?: (schedule: RecurringSchedule) => void
   onUpdate?: (schedule: RecurringSchedule, updates: UpdateScheduleInput, onSuccess: () => void) => void
 }) {
+  const space = schedule.scope === 'shared' ? spaceById.get(schedule.spaceId) : undefined
   const accountList = accounts ?? []
   const currencyOf = (accountId?: string) => accountCurrency(accountList.find(acc => acc.id === accountId))
   // Without the account list a missing account cannot be told apart from an unknown one.
@@ -186,7 +192,7 @@ export function RecurringScheduleRow({
     schedule.scope === 'personal' ? (schedule.targetAccount ?? '') : '',
   )
   const [editPayer, setEditPayer] = useState<SharedExpense['payer']>(
-    schedule.scope === 'shared' ? schedule.payer : 'me',
+    schedule.scope === 'shared' ? resolvePayerId(space, schedule.payer) : LOCAL_PARTICIPANT_ID,
   )
   const [editFrequency, setEditFrequency] = useState<RecurringFrequency>(schedule.frequency)
   const [editDayOfMonth, setEditDayOfMonth] = useState<number>(
@@ -209,7 +215,6 @@ export function RecurringScheduleRow({
   const category = schedule.scope === 'personal' && schedule.kind !== 'transfer' && schedule.categoryId
     ? categoryMap?.get(schedule.categoryId)
     : undefined
-  const space = schedule.scope === 'shared' ? spaceById.get(schedule.spaceId) : undefined
 
   const isMissingAccount = schedule.scope === 'personal' && !accountExists(schedule.account)
   const isMissingTargetAccount =
@@ -232,7 +237,9 @@ export function RecurringScheduleRow({
       ? `${accountName(schedule.account)} → ${accountName(schedule.targetAccount)}`
       : accountName(schedule.account)
     : (() => {
-        const payerLabel = schedule.payer === 'me' ? 'Io' : (space?.member ?? 'Altro')
+        const payerLabel = schedule.payer === LOCAL_PARTICIPANT_ID
+          ? 'Io'
+          : (space && resolveSchedulePayer(space, schedule.payer)?.name) || 'Pagante non identificato'
         return `${space?.name ?? 'Spazio condiviso'} · ${payerLabel}`
       })()
 
@@ -251,7 +258,7 @@ export function RecurringScheduleRow({
     )
     setEditAccount(schedule.scope === 'personal' && !isMissingAccount ? schedule.account : '')
     setEditTargetAccount(schedule.scope === 'personal' && !isMissingTargetAccount ? (schedule.targetAccount ?? '') : '')
-    setEditPayer(schedule.scope === 'shared' ? schedule.payer : 'me')
+    setEditPayer(schedule.scope === 'shared' ? resolvePayerId(space, schedule.payer) : LOCAL_PARTICIPANT_ID)
     setEditFrequency(schedule.frequency)
     setEditDayOfMonth(schedule.dayOfMonth ?? (Number(anchorDate.slice(8, 10)) || 1))
     setEditWeekendShift(schedule.weekendShift)
@@ -546,11 +553,15 @@ export function RecurringScheduleRow({
                 <span>Pagato da</span>
                 <select
                   value={editPayer}
-                  onChange={e => setEditPayer(e.target.value === 'other' ? 'other' : 'me')}
+                  onChange={e => setEditPayer(e.target.value)}
                   disabled={busy}
                 >
-                  <option value="me">Io</option>
-                  <option value="other">{space?.member ?? 'Altro'}</option>
+                  {!editPayer && <option value="">Scegli chi paga</option>}
+                  {(space ? normalizeSpace(space).participants : []).map(participant => (
+                    <option key={participant.id} value={participant.id}>
+                      {participant.id === LOCAL_PARTICIPANT_ID ? 'Io' : participant.name}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}

@@ -28,16 +28,12 @@ import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import {
   addAccount,
   addMovement,
-  addSharedExpense,
-  addSpace,
   bulkDeleteMovements,
   bulkUpdateMovements,
   canLinkAsTransfer,
   CROSS_CURRENCY_TRANSFER_ERROR,
   deleteAccount,
   deleteMovement,
-  deleteSharedExpense,
-  deleteSpace,
   NEW_TRANSFER_LEG,
   oppositeLegs,
   formatCentsInput,
@@ -47,9 +43,8 @@ import {
   unlinkTransfer,
   updateAccount,
   updateMovement,
-  updateSharedExpense,
-  updateSpace,
 } from './ledgerOperations'
+import { indexMovementLinks } from './movementLinks'
 import { encryptedBackup } from './ledgerVault'
 import type {
   Account,
@@ -59,7 +54,6 @@ import type {
   Movement,
   RecurringFrequency,
   RecurringSchedule,
-  Space,
   WeekendShift,
   unlockVault,
 } from './ledgerVault'
@@ -70,7 +64,6 @@ import {
   convertCentsToEur,
   defaultClassificationForProvider,
   getAccountClassification,
-  spaceNetBalanceCents,
 } from './netWorth'
 import type { InvestmentAccountSummary, NetWorthSummary, NetWorthTrendPoint } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
@@ -93,11 +86,11 @@ import {
   type MovementFilters,
   type MovementKindFilter,
 } from './privateLedgerDerivations'
+import { SharedSpacesSection } from './SharedSpacesSection'
 import { useAsyncGuard } from './useAsyncGuard'
 import {
   addRecurringSchedule,
   createPersonalSchedule,
-  createSharedSchedule,
   deleteSchedule,
   deriveDueSchedules,
   getRecurringSchedules,
@@ -323,150 +316,6 @@ const movementFieldLabels: Record<string, string> = {
   notes: 'Note (facoltative)',
 }
 
-const spaceFieldLabels: Record<string, string> = {
-  name: 'Spazio',
-  member: 'Partecipante',
-}
-
-const expenseFieldLabels: Record<string, string> = {
-  label: 'Spesa',
-  amount: 'Importo in EUR',
-}
-
-function SpaceExpenseForm({
-  space,
-  busy,
-  today,
-  onSave,
-}: {
-  space: Space
-  busy: boolean
-  today: string
-  onSave: (form: HTMLFormElement, label: string, update: (current: Ledger) => Ledger, onSuccess: () => void) => void
-}) {
-  const expenseErrors = useFieldErrors()
-  const [isRecurring, setIsRecurring] = useState(false)
-  const [startDate, setStartDate] = useState(today)
-  const [frequency, setFrequency] = useState<RecurringFrequency>('monthly')
-  const [dayOfMonth, setDayOfMonth] = useState(() => Number(today.slice(8, 10)) || 1)
-  const [weekendShift, setWeekendShift] = useState<WeekendShift>('none')
-
-  return (
-    <form
-      noValidate
-      onSubmit={event => {
-        event.preventDefault()
-        const form = event.currentTarget
-        const d = new FormData(form)
-        const label = field(d, 'label')
-        const parsedAmount = parseCentsField(field(d, 'amount'))
-        const nextErrors: FieldErrors = {}
-        if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
-        if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
-        else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
-        if (isRecurring && !isValidIsoDate(startDate)) {
-          nextErrors.startDate = 'Seleziona una data valida per la prima scadenza.'
-        }
-        if (Object.keys(nextErrors).length > 0) {
-          expenseErrors.setErrors(nextErrors)
-          return
-        }
-        const amount = parsedAmount.ok ? parsedAmount.value : 0
-        const payer = field(d, 'payer') === 'me' ? 'me' : 'other'
-        expenseErrors.clearErrors()
-        if (isRecurring) {
-          const schedule = createSharedSchedule({
-            spaceId: space.id,
-            label,
-            cents: amount,
-            payer,
-            startDate,
-            frequency,
-            dayOfMonth,
-            weekendShift,
-          })
-          onSave(
-            form,
-            `Spesa ricorrente «${label}» salvata (prossima scadenza: ${formatIsoDateIt(schedule.nextDueDate)}).`,
-            current => addRecurringSchedule(current, schedule),
-            () => {
-              expenseErrors.clearErrors()
-              setIsRecurring(false)
-            },
-          )
-          return
-        }
-        onSave(
-          form,
-          'Spesa condivisa aggiunta.',
-          current => addSharedExpense(current, space.id, { label, cents: amount, payer }),
-          () => expenseErrors.clearErrors(),
-        )
-      }}
-    >
-      <FormErrorSummary
-        errors={expenseErrors.errors}
-        fieldLabels={{ ...expenseFieldLabels, startDate: 'Prima scadenza' }}
-        fieldId={expenseErrors.fieldId}
-        submitCount={expenseErrors.submitCount}
-      />
-      <FormField label="Spesa" id={expenseErrors.fieldId('label')} error={expenseErrors.errors.label}>
-        {props => (
-          <input
-            {...props}
-            name="label"
-            maxLength={120}
-            required
-            onChange={() => expenseErrors.clearField('label')}
-          />
-        )}
-      </FormField>
-      <FormField label="Importo in EUR" id={expenseErrors.fieldId('amount')} error={expenseErrors.errors.amount}>
-        {props => (
-          <input
-            {...props}
-            name="amount"
-            required
-            inputMode="decimal"
-            onChange={() => expenseErrors.clearField('amount')}
-          />
-        )}
-      </FormField>
-      <FormField label="Pagato da" id={expenseErrors.fieldId('payer')}>
-        {props => (
-          <select {...props} name="payer">
-            <option value="me">Io</option>
-            <option value="other">{space.member}</option>
-          </select>
-        )}
-      </FormField>
-      <div className="form-submit-slot">
-        <button className="connect" disabled={busy}>
-          {isRecurring ? 'Salva spesa ricorrente' : 'Aggiungi spesa'}
-        </button>
-      </div>
-      <RecurringFields
-        enabled={isRecurring}
-        onToggle={setIsRecurring}
-        frequency={frequency}
-        onFrequencyChange={setFrequency}
-        dayOfMonth={dayOfMonth}
-        onDayOfMonthChange={setDayOfMonth}
-        weekendShift={weekendShift}
-        onWeekendShiftChange={setWeekendShift}
-        showStartDate
-        startDate={startDate}
-        onStartDateChange={next => {
-          setStartDate(next)
-          if (isValidIsoDate(next)) setDayOfMonth(Number(next.slice(8, 10)) || 1)
-          expenseErrors.clearField('startDate')
-        }}
-        idPrefix={`space-${space.id}`}
-      />
-    </form>
-  )
-}
-
 export function PrivateLedger({
   page,
   vault,
@@ -524,6 +373,7 @@ export function PrivateLedger({
 }) {
   const { busy: localBusy, error, errorSeq, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const [localNotice, setLocalNotice] = useState('')
   const [commitSeq, setCommitSeq] = useState(0)
   const copilotTriggerRef = useRef<HTMLButtonElement>(null)
   const [internalFilters, setInternalFilters] = useState<MovementFilters>(EMPTY_MOVEMENT_FILTERS)
@@ -573,17 +423,11 @@ export function PrivateLedger({
   const [bulkKind, setBulkKind] = useState<'' | 'expense' | 'income'>('')
   const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false)
 
-  const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
-  const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
-
   const [prevPage, setPrevPage] = useState(page)
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
-  const spaceErrors = useFieldErrors()
   const editAccountErrors = useFieldErrors()
   const editMovementErrors = useFieldErrors()
-  const editSpaceErrors = useFieldErrors()
-  const editExpenseErrors = useFieldErrors()
   if (prevPage !== page) {
     setPrevPage(page)
     clearError()
@@ -591,19 +435,15 @@ export function PrivateLedger({
     setReconcilingAccountId(null)
     setReconcileError('')
     setConfirmingBulkDelete(false)
+    setLocalNotice('')
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
-    setEditingSpaceId(null)
-    setEditingExpenseKey(null)
     setFxRateError('')
     accountErrors.clearErrors()
     movementErrors.clearErrors()
-    spaceErrors.clearErrors()
     editAccountErrors.clearAll()
     editMovementErrors.clearAll()
-    editSpaceErrors.clearAll()
-    editExpenseErrors.clearAll()
   }
   useFocusHandoff({
     targetRef: headingRef,
@@ -667,6 +507,7 @@ export function PrivateLedger({
     [ledger.movements],
   )
   const transferPairs = useMemo(() => buildTransferPairMap(ledger.movements), [ledger.movements])
+  const movementLinks = useMemo(() => indexMovementLinks(ledger), [ledger])
   const allTags = useMemo(() => collectLedgerTags(ledger.movements), [ledger.movements])
   const selectedTags = filters.tags
   const effectiveSelectedTags = useMemo(
@@ -766,6 +607,7 @@ export function PrivateLedger({
 
   async function run(action: () => Promise<void>): Promise<boolean> {
     if (saving) return false
+    setLocalNotice('')
     return guardRun(action)
   }
 
@@ -833,6 +675,8 @@ export function PrivateLedger({
             throw new Error(`Il conto di destinazione della ricorrenza «${schedule.label}» non esiste più. Usa «Modifica» per selezionare un conto valido o elimina la ricorrenza.`)
           case 'missing-space':
             throw new Error(`Lo spazio condiviso collegato alla ricorrenza «${schedule.label}» non esiste più. Elimina la ricorrenza o ricreala in uno spazio attivo.`)
+          case 'invalid-payer':
+            throw new Error(`Chi paga «${schedule.label}» non è più identificabile nello spazio: elimina la ricorrenza e creala di nuovo.`)
           case 'invalid-transfer':
             throw new Error(`Il trasferimento ricorrente «${schedule.label}» richiede due conti diversi. Usa «Modifica» per correggerlo.`)
           case 'currency-mismatch':
@@ -879,6 +723,47 @@ export function PrivateLedger({
       const next = deleteSchedule(vault.ledger, schedule.id)
       await onCommit(next, `Ricorrenza «${schedule.label}» eliminata.`)
     })
+  }
+
+  function renderSpaceSchedules(spaceId: string) {
+    const spaceSchedules = allSchedules.filter(s => s.scope === 'shared' && s.spaceId === spaceId)
+    if (spaceSchedules.length === 0) return null
+    const dueStatus = new Map(
+      deriveDueSchedules(spaceSchedules, today, windowDays, { scope: 'shared', spaceId })
+        .map(item => [item.schedule.id, item.status]),
+    )
+    return (
+      <div className="space-recurring-block">
+        <h3><Icon name="repeat" size={15} /> Spese ricorrenti dello spazio</h3>
+        {spaceSchedules.map(schedule => (
+          <RecurringScheduleRow
+            key={schedule.id}
+            schedule={schedule}
+            status={dueStatus.get(schedule.id)}
+            today={today}
+            accounts={ledger.accounts}
+            accountName={accountName}
+            spaceById={spaceById}
+            money={money}
+            signedMoney={signedMoney}
+            busy={busy}
+            onUpdate={handleUpdateSchedule}
+            onPost={handlePostSchedule}
+            onSkip={handleSkipSchedule}
+            onTogglePause={handleTogglePauseSchedule}
+            onDelete={handleDeleteSchedule}
+          />
+        ))}
+      </div>
+    )
+  }
+
+  function saveLedgerState(
+    update: (current: Ledger) => Ledger,
+    noticeText = 'Salvato nell’archivio privato.',
+    onSuccess?: () => void,
+  ) {
+    mutate(noticeText, update, onSuccess)
   }
   function handleUpdateSchedule(
     schedule: RecurringSchedule,
@@ -951,7 +836,7 @@ export function PrivateLedger({
   }
 
   const displayError = error || statusError || ''
-  const displayNotice = statusNotice || ''
+  const displayNotice = localNotice || statusNotice || ''
   const showCopilot = copilotAvailable && page !== 'Profilo'
   function handleCloseCopilot() {
     onCloseCopilot?.()
@@ -1031,7 +916,7 @@ export function PrivateLedger({
       <div className="status-banner-actions">
         {canUndo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onUndo()}>Annulla</button>}
         {canRedo && <button type="button" className="quiet-button" disabled={busy} onClick={() => void onRedo()}>Ripristina</button>}
-        <button type="button" className="quiet-button" onClick={onDismissStatus}>Chiudi</button>
+        <button type="button" className="quiet-button" onClick={() => { setLocalNotice(''); onDismissStatus() }}>Chiudi</button>
       </div>
     </div>}
 
@@ -1159,6 +1044,9 @@ export function PrivateLedger({
               </strong>
               <p className="net-worth-pillar-detail">{formatLiabilityDetail(netWorth, ledger.accounts)}</p>
             </div>
+            {netWorth.offAccountSettlementCents !== 0 && <p className="net-worth-pillar-detail">
+              Rimborsi fuori dai conti, inclusi nel totale: {signedMoney(netWorth.offAccountSettlementCents)}
+            </p>}
           </div>
         </div>
         {netWorth.unpricedAccounts.length > 0 && <div className="net-worth-fx-warning">
@@ -2419,6 +2307,7 @@ export function PrivateLedger({
                     const category = m.categoryId ? categoryMap.get(m.categoryId) : undefined
                     const isEditing = editingMovementId === m.id
                     const isSelected = effectiveSelectedIds.has(m.id)
+                    const link = movementLinks.get(m.id) ?? (pair ? movementLinks.get(pair.id) : undefined)
                     const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
                     const noteDisplay = splitNotesAndTags(m.notes)
                     if (isEditing) {
@@ -2430,17 +2319,18 @@ export function PrivateLedger({
                               const d = new FormData(event.currentTarget)
                               const date = field(d, 'date')
                               const label = field(d, 'label')
-                              const account = field(d, 'account')
-                              const kind = field(d, 'kind') as Movement['kind']
-                              const target = kind === 'transfer' ? field(d, 'target') : ''
+                              // A linked movement has no inputs for these: they keep their current values.
+                              const account = link ? sourceAccount : field(d, 'account')
+                              const kind = link ? m.kind : field(d, 'kind') as Movement['kind']
+                              const target = !link && kind === 'transfer' ? field(d, 'target') : ''
                               const rawCategoryId = field(d, 'categoryId')
                               const categoryId = kind !== 'transfer' && rawCategoryId && validCategoryIds.has(rawCategoryId) ? rawCategoryId : undefined
-                              const parsedAmount = parseCentsField(field(d, 'amount'))
+                              const parsedAmount = link ? { ok: true as const, value: Math.abs(m.cents) } : parseCentsField(field(d, 'amount'))
                               const nextErrors: FieldErrors = {}
                               if (!date || !isValidIsoDate(date)) nextErrors.date = 'Inserisci una data valida.'
                               if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
                               const isUnlinkedTransfer = !pair && m.kind === 'transfer'
-                              if (kind === 'transfer' && (target === account || (!target && !isUnlinkedTransfer))) {
+                              if (!link && kind === 'transfer' && (target === account || (!target && !isUnlinkedTransfer))) {
                                 nextErrors.target = pair
                                   ? 'Scegli due conti diversi per il trasferimento.'
                                   : 'Scegli un conto di destinazione diverso.'
@@ -2448,7 +2338,7 @@ export function PrivateLedger({
                                 nextErrors.target = CROSS_CURRENCY_TRANSFER_ERROR
                               }
                               if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
-                              else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
+                              else if (parsedAmount.value <= 0 && m.cents !== 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
                               if (Object.keys(nextErrors).length > 0) {
                                 clearError()
                                 editMovementErrors.setErrors(nextErrors)
@@ -2505,6 +2395,12 @@ export function PrivateLedger({
                                   />
                                 )}
                               </FormField>
+                              {link && (
+                                <p className="inline-edit-note">
+                                  Importo ({money(Math.abs(m.cents), accountCurrencyById(sourceAccount))}), conto ({accountName(sourceAccount)}) e tipo si modificano nello spazio condiviso «{link.spaceName}».
+                                </p>
+                              )}
+                              {!link && <>
                               <FormField compact label={pair && editMovementKind === 'transfer' ? 'Conto origine' : 'Conto'} id={editMovementErrors.fieldId('account')}>
                                 {props => (
                                   <select
@@ -2573,6 +2469,7 @@ export function PrivateLedger({
                                   )}
                                 </FormField>
                               )}
+                              </>}
                               {editMovementKind !== 'transfer' && categories.length > 0 && (
                                 <FormField compact label="Categoria" id={editMovementErrors.fieldId('categoryId')}>
                                   {props => (
@@ -2585,6 +2482,7 @@ export function PrivateLedger({
                                   )}
                                 </FormField>
                               )}
+                              {!link && (
                               <FormField compact label={`Importo in ${activeEditMovementCurrency}`} id={editMovementErrors.fieldId('amount')} error={editMovementErrors.errors.amount}>
                                 {props => (
                                   <input
@@ -2597,6 +2495,7 @@ export function PrivateLedger({
                                   />
                                 )}
                               </FormField>
+                              )}
                               <FormField
                                 compact
                                 label="Note (facoltative)"
@@ -2654,6 +2553,9 @@ export function PrivateLedger({
                         <td className="movement-date">{formatItalianDate(m.date)}</td>
                         <td className="movement-label">
                           <span>{m.label}</span>
+                          {m.personalExpenseCents !== undefined && m.personalExpenseCents > 0 && m.personalExpenseCents !== -m.cents && (
+                            <span className="movement-personal-share"> · Quota personale {money(m.personalExpenseCents)}</span>
+                          )}
                           {(pair || m.importBatchId || showCategoryControl) && (
                             <span className="movement-meta-badges">
                               {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
@@ -2761,264 +2663,15 @@ export function PrivateLedger({
           </>
         )}
       </article>}
-
-      {page === 'Condivisi' && <>
-        <article className="panel investment-panel">
-          <h2>Spazi condivisi locali</h2>
-          <p>Divisione a metà tra due persone. I partecipanti e le spese sono registrati su questo dispositivo.</p>
-          <form noValidate onSubmit={event => {
-            event.preventDefault()
-            const form = event.currentTarget
-            const d = new FormData(form)
-            const name = field(d, 'name')
-            const member = field(d, 'member')
-            const nextErrors: FieldErrors = {}
-            if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
-            if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
-            if (Object.keys(nextErrors).length > 0) {
-              clearError()
-              spaceErrors.setErrors(nextErrors)
-              return
-            }
-            spaceErrors.clearErrors()
-            saveLedger(
-              form,
-              'Spazio condiviso creato.',
-              current => addSpace(current, { name, member }),
-              () => spaceErrors.clearErrors(),
-            )
-          }}>
-            <FormErrorSummary
-              errors={spaceErrors.errors}
-              fieldLabels={spaceFieldLabels}
-              fieldId={spaceErrors.fieldId}
-              submitCount={spaceErrors.submitCount}
-            />
-            <FormField label="Spazio" id={spaceErrors.fieldId('name')} error={spaceErrors.errors.name}>
-              {props => (
-                <input
-                  {...props}
-                  name="name"
-                  maxLength={80}
-                  required
-                  onChange={() => spaceErrors.clearField('name')}
-                />
-              )}
-            </FormField>
-            <FormField label="Partecipante" id={spaceErrors.fieldId('member')} error={spaceErrors.errors.member}>
-              {props => (
-                <input
-                  {...props}
-                  name="member"
-                  maxLength={80}
-                  required
-                  onChange={() => spaceErrors.clearField('member')}
-                />
-              )}
-            </FormField>
-            <div className="form-submit-slot">
-              <button className="connect" disabled={busy}>Crea spazio</button>
-            </div>
-          </form>
-        </article>
-
-        {ledger.spaces.map(space => {
-          const net = spaceNetBalanceCents(space)
-          const spaceSchedules = allSchedules.filter(s => s.scope === 'shared' && s.spaceId === space.id)
-          const spaceDueMap = new Map(
-            deriveDueSchedules(spaceSchedules, today, windowDays, { scope: 'shared', spaceId: space.id })
-              .map(item => [item.schedule.id, item.status]),
-          )
-          const isEditingSpace = editingSpaceId === space.id
-          return <article key={space.id} className="panel investment-panel">
-            {isEditingSpace ? <form noValidate className="inline-edit-form" onSubmit={event => {
-              event.preventDefault()
-              const d = new FormData(event.currentTarget)
-              const name = field(d, 'name')
-              const member = field(d, 'member')
-              const nextErrors: FieldErrors = {}
-              if (!name) nextErrors.name = 'Inserisci il nome dello spazio.'
-              if (!member) nextErrors.member = 'Inserisci il nome del partecipante.'
-              if (Object.keys(nextErrors).length > 0) {
-                clearError()
-                editSpaceErrors.setErrors(nextErrors)
-                queueMicrotask(() => editSpaceErrors.focusFirstInvalid(nextErrors))
-                return
-              }
-              editSpaceErrors.clearAll()
-              commitInline(
-                `Spazio "${space.name}" aggiornato.`,
-                current => updateSpace(current, space.id, { name, member }),
-                () => {
-                  editSpaceErrors.clearAll()
-                  setEditingSpaceId(null)
-                },
-                editSpaceErrors.setOperationalError,
-              )
-            }}>
-              <LiveStatus message={editSpaceErrors.operationalError} politeness="assertive" className="operational-alert" />
-              <FormField compact label="Spazio" id={editSpaceErrors.fieldId('name')} error={editSpaceErrors.errors.name}>
-                {props => (
-                  <input
-                    {...props}
-                    name="name"
-                    defaultValue={space.name}
-                    maxLength={80}
-                    required
-                    onChange={() => editSpaceErrors.clearField('name')}
-                  />
-                )}
-              </FormField>
-              <FormField compact label="Partecipante" id={editSpaceErrors.fieldId('member')} error={editSpaceErrors.errors.member}>
-                {props => (
-                  <input
-                    {...props}
-                    name="member"
-                    defaultValue={space.member}
-                    maxLength={80}
-                    required
-                    onChange={() => editSpaceErrors.clearField('member')}
-                  />
-                )}
-              </FormField>
-              <div className="inline-actions">
-                <button className="connect" disabled={busy}>Salva</button>
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearAll(); setEditingSpaceId(null) }}>Annulla</button>
-              </div>
-            </form> : <div className="card-header">
-              <div>
-                <h2>{space.name}</h2>
-                <p>{net === 0 ? 'Saldo in pari' : net > 0 ? `${space.member} ti deve ${money(net)}` : `Devi ${money(-net)} a ${space.member}`}</p>
-              </div>
-              <div className="inline-actions">
-                <button type="button" className="quiet-button" disabled={busy} onClick={() => { editSpaceErrors.clearAll(); setEditingSpaceId(space.id) }}>Modifica spazio</button>
-                <button
-                  type="button"
-                  className="quiet-button danger-button"
-                  disabled={busy}
-                  onClick={() => mutate(`Spazio "${space.name}" eliminato.`, current => deleteSpace(current, space.id))}
-                >Elimina spazio</button>
-              </div>
-            </div>}
-
-            <SpaceExpenseForm space={space} busy={busy} today={today} onSave={saveLedger} />
-
-            {spaceSchedules.length > 0 && (
-              <div className="space-recurring-block">
-                <h3><Icon name="repeat" size={15} /> Spese ricorrenti dello spazio</h3>
-                {spaceSchedules.map(schedule => (
-                  <RecurringScheduleRow
-                    key={schedule.id}
-                    schedule={schedule}
-                    status={spaceDueMap.get(schedule.id)}
-                    today={today}
-                    accountName={accountName}
-                    accounts={ledger.accounts}
-                    spaceById={spaceById}
-                    money={money}
-                    signedMoney={signedMoney}
-                    busy={busy}
-                    onPost={handlePostSchedule}
-                    onSkip={handleSkipSchedule}
-                    onTogglePause={handleTogglePauseSchedule}
-                    onDelete={handleDeleteSchedule}
-                    onUpdate={handleUpdateSchedule}
-                  />
-                ))}
-              </div>
-            )}
-
-            <ul className="ledger-list">
-              {space.expenses.map(item => {
-                const key = `${space.id}:${item.id}`
-                const isEditingExpense = editingExpenseKey === key
-                return <li key={item.id} className="ledger-row">
-                  {isEditingExpense ? <form noValidate className="inline-edit-form" onSubmit={event => {
-                    event.preventDefault()
-                    const d = new FormData(event.currentTarget)
-                    const label = field(d, 'label')
-                    const parsedAmount = parseCentsField(field(d, 'amount'))
-                    const nextErrors: FieldErrors = {}
-                    if (!label) nextErrors.label = 'Inserisci una descrizione per la spesa.'
-                    if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
-                    else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
-                    if (Object.keys(nextErrors).length > 0) {
-                      clearError()
-                      editExpenseErrors.setErrors(nextErrors)
-                      queueMicrotask(() => editExpenseErrors.focusFirstInvalid(nextErrors))
-                      return
-                    }
-                    const cents = parsedAmount.ok ? parsedAmount.value : 0
-                    editExpenseErrors.clearAll()
-                    commitInline(
-                      'Spesa condivisa aggiornata.',
-                      current => updateSharedExpense(current, space.id, item.id, {
-                        label,
-                        cents,
-                        payer: field(d, 'payer') === 'me' ? 'me' : 'other',
-                      }),
-                      () => {
-                        editExpenseErrors.clearAll()
-                        setEditingExpenseKey(null)
-                      },
-                      editExpenseErrors.setOperationalError,
-                    )
-                  }}>
-                    <LiveStatus message={editExpenseErrors.operationalError} politeness="assertive" className="operational-alert" />
-                    <FormField compact label="Spesa" id={editExpenseErrors.fieldId('label')} error={editExpenseErrors.errors.label}>
-                      {props => (
-                        <input
-                          {...props}
-                          name="label"
-                          defaultValue={item.label}
-                          maxLength={120}
-                          required
-                          onChange={() => editExpenseErrors.clearField('label')}
-                        />
-                      )}
-                    </FormField>
-                    <FormField compact label="Importo in EUR" id={editExpenseErrors.fieldId('amount')} error={editExpenseErrors.errors.amount}>
-                      {props => (
-                        <input
-                          {...props}
-                          name="amount"
-                          defaultValue={formatCentsInput(item.cents)}
-                          required
-                          inputMode="decimal"
-                          onChange={() => editExpenseErrors.clearField('amount')}
-                        />
-                      )}
-                    </FormField>
-                    <FormField compact label="Pagato da" id={editExpenseErrors.fieldId('payer')}>
-                      {props => (
-                        <select {...props} name="payer" defaultValue={item.payer}>
-                          <option value="me">Io</option>
-                          <option value="other">{space.member}</option>
-                        </select>
-                      )}
-                    </FormField>
-                    <div className="inline-actions">
-                      <button className="connect" disabled={busy}>Salva</button>
-                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearAll(); setEditingExpenseKey(null) }}>Annulla</button>
-                    </div>
-                  </form> : <>
-                    <span>{item.date ? `${item.date} · ` : ''}{item.label} · {money(item.cents)} · {item.payer === 'me' ? 'Io' : space.member}</span>
-                    <div className="inline-actions">
-                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { editExpenseErrors.clearAll(); setEditingExpenseKey(key) }}>Modifica</button>
-                      <button
-                        type="button"
-                        className="quiet-button danger-button"
-                        disabled={busy}
-                        onClick={() => mutate('Spesa condivisa eliminata.', current => deleteSharedExpense(current, space.id, item.id))}
-                      >Elimina</button>
-                    </div>
-                  </>}
-                </li>
-              })}
-            </ul>
-          </article>
-        })}
-      </>}
+      {page === 'Condivisi' && (
+        <SharedSpacesSection
+          ledger={ledger}
+          busy={busy}
+          onSaveLedger={saveLedgerState}
+          onNotice={setLocalNotice}
+          renderSpaceSchedules={renderSpaceSchedules}
+        />
+      )}
       {showCopilot && copilotOpen && (
         <LocalCopilotDrawer
           key={page}

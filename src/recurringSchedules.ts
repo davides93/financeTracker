@@ -10,6 +10,7 @@ import type {
   SharedRecurringSchedule,
   WeekendShift,
 } from './ledgerVault.ts'
+import { calculateEqualSplits, normalizeSpace, resolveSchedulePayer } from './sharedSpaces.ts'
 
 export type UpcomingWindowDays = 7 | 14 | 30
 export type DueScheduleStatus = 'overdue' | 'today' | 'upcoming'
@@ -255,6 +256,7 @@ export type PostScheduleResult =
         | 'missing-account'
         | 'missing-target-account'
         | 'missing-space'
+        | 'invalid-payer'
     }
 
 export function postDueSchedule(
@@ -359,11 +361,17 @@ export function postDueSchedule(
   if (alreadyPosted) {
     return { ledger, posted: false, reason: 'already-posted' }
   }
+  const payer = resolveSchedulePayer(targetSpace, schedule.payer)?.id
+  if (!payer) return { ledger, posted: false, reason: 'invalid-payer' }
+  const splits = calculateEqualSplits(effectiveCents, normalizeSpace(targetSpace).participants.map(p => p.id), payer)
+  if (!splits.ok) return { ledger, posted: false, reason: 'invalid-amount' }
   const newExpense: SharedExpense = {
     id: crypto.randomUUID(),
     label: schedule.label,
     cents: effectiveCents,
-    payer: schedule.payer,
+    payer,
+    splitMode: 'equal',
+    splits: splits.splits,
     date: cycleDate,
     scheduleId: schedule.id,
     scheduleCycleDate: cycleDate,
@@ -511,10 +519,14 @@ export function updateSchedule(
       ...(existing.lastPostedCycleDate !== undefined ? { lastPostedCycleDate: existing.lastPostedCycleDate } : {}),
     }
   } else {
-    if (!ledger.spaces.some(space => space.id === existing.spaceId)) {
+    const space = ledger.spaces.find(item => item.id === existing.spaceId)
+    if (!space) {
       return { ok: false, error: 'Lo spazio condiviso collegato non esiste più.' }
     }
-    const payer = input.payer ?? existing.payer
+    const payer = resolveSchedulePayer(space, input.payer ?? existing.payer)?.id
+    if (!payer) {
+      return { ok: false, error: 'Scegli chi paga tra i partecipanti dello spazio.' }
+    }
     updated = {
       id: existing.id,
       scope: 'shared',

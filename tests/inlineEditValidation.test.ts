@@ -97,15 +97,15 @@ test('FormField supports compact layout, visually hidden labels, aria-invalid, a
   assert.match(css, /\.form-field\.form-field-invalid input[\s\S]*?border:\s*1\.5px solid #b91c1c/)
 })
 
-test('all four PrivateLedger inline edit forms use noValidate, compact FormField, focusFirstInvalid, and do not route validation to status-error', () => {
+test('PrivateLedger account and movement inline edit forms use noValidate, compact FormField, focusFirstInvalid, and do not route validation to status-error', () => {
   const source = readFileSync(new URL('../src/PrivateLedger.tsx', import.meta.url), 'utf8')
 
   assert.doesNotMatch(source, /function submitInline\(/, 'submitInline should be removed so inline validation errors never throw into status-error')
 
   const inlineForms = source.match(/<form noValidate className="inline-edit-form"/g) ?? []
-  assert.equal(inlineForms.length, 4, 'Expected all 4 inline edit forms in PrivateLedger.tsx to have noValidate')
+  assert.equal(inlineForms.length, 2, 'Expected both inline edit forms in PrivateLedger.tsx to have noValidate')
 
-  for (const hookName of ['editAccountErrors', 'editMovementErrors', 'editSpaceErrors', 'editExpenseErrors']) {
+  for (const hookName of ['editAccountErrors', 'editMovementErrors']) {
     assert.match(source, new RegExp(`const ${hookName} = useFieldErrors\\(\\)`))
     assert.match(source, new RegExp(`${hookName}\\.focusFirstInvalid\\(`))
     assert.match(source, new RegExp(`${hookName}\\.clearField\\(`))
