@@ -97,6 +97,12 @@ function parseCentsField(value: string): { ok: true; value: number } | { ok: fal
   }
 }
 
+const movementKindLabels: Record<Movement['kind'], string> = {
+  expense: 'Spesa',
+  income: 'Entrata',
+  transfer: 'Trasferimento',
+}
+
 const accountFieldLabels: Record<string, string> = {
   name: 'Nome',
   opening: 'Saldo iniziale in EUR',
@@ -310,6 +316,8 @@ export function PrivateLedger({
   const [selectedBudgetMonth, setSelectedBudgetMonth] = useState('')
   const [accountFilter, setAccountFilter] = useState('')
   const [kindFilter, setKindFilter] = useState<Movement['kind'] | ''>('')
+
+  // Inline editing & confirmation states
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null)
   const [reassignTargetId, setReassignTargetId] = useState<string>('')
@@ -322,11 +330,11 @@ export function PrivateLedger({
 
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
+
+  const [prevPage, setPrevPage] = useState(page)
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
-
-  const [prevPage, setPrevPage] = useState(page)
   if (prevPage !== page) {
     setPrevPage(page)
     clearError()
@@ -404,9 +412,9 @@ export function PrivateLedger({
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}`, DEFAULT_PAGE_SIZE)
-  const movementPage = paginateItems(sortedPeriod, visibleCount)
-
+  const movementResetKey = `${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}`
+  const { visibleCount: visibleMovements, showMore: showMoreMovements } = useIncrementalPagination(movementResetKey, DEFAULT_PAGE_SIZE)
+  const movementsPage = paginateItems(sortedPeriod, visibleMovements)
   const periodIds = useMemo(() => new Set(period.map(m => m.id)), [period])
   const { visibleSelectedIds, visibleSelectedSet } = useMemo(
     () => deriveVisibleSelection(selectedMovementIds, periodIds),
@@ -899,11 +907,12 @@ export function PrivateLedger({
           onUpdateLedger={updateLedgerDirect}
         />
       )}
-      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel"><h2>Movimenti personali</h2>
+      {(page === 'Spese' || page === 'Panoramica') && <article className="panel investment-panel">
+        <h2>Movimenti personali</h2>
         <p className="movements-summary">
-          Uscite nel periodo {formatCents(periodExpenses)} · {movementPage.hasMore
-            ? `Mostrati ${movementPage.shown} di ${movementPage.total} movimenti`
-            : `${movementPage.total} movimenti`}
+          Uscite nel periodo {money(periodExpenses)} · {movementsPage.hasMore
+            ? `Mostrati ${movementsPage.shown} di ${movementsPage.total} movimenti`
+            : `${movementsPage.total} movimenti`}
         </p>
         <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
           <label className="history-filter-search">
@@ -1134,184 +1143,238 @@ export function PrivateLedger({
           </div>
         )}
 
-        {sortedPeriod.length > 0 && <div className="bulk-toolbar">
-          <label className="select-all-label">
-            <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} />
-            <span>{visibleSelectedIds.length > 0 ? `${visibleSelectedIds.length} selezionati` : 'Seleziona tutti'}</span>
-          </label>
-          {visibleSelectedIds.length > 0 && <div className="bulk-controls">
-            <select aria-label="Aggiorna conto selezionati" value={bulkAccount} onChange={e => setBulkAccount(e.target.value)}>
-              <option value="">Conto (invariato)</option>
-              {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-            <input aria-label="Aggiorna data selezionati" type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)} />
-            <button
-              type="button"
-              className="quiet-button"
-              disabled={busy || (!bulkAccount && !bulkDate)}
-              onClick={() => mutate(
-                `Aggiornati ${visibleSelectedIds.length} movimenti.`,
-                current => bulkUpdateMovements(current, visibleSelectedIds, { account: bulkAccount || undefined, date: bulkDate || undefined }),
-                () => { setBulkAccount(''); setBulkDate(''); setSelectedMovementIds([]) },
-              )}
-            >Applica modifiche</button>
-            {canLinkSelected && <button
-              type="button"
-              className="quiet-button"
-              disabled={busy}
-              onClick={() => mutate(
-                'Movimenti collegati come trasferimento.',
-                current => linkMovementsAsTransfer(current, visibleSelectedIds[0], visibleSelectedIds[1]),
-                () => setSelectedMovementIds([]),
-              )}
-            >Collega come trasferimento</button>}
-            <button
-              type="button"
-              className="quiet-button danger-button"
-              disabled={busy}
-              onClick={() => mutate(
-                `Eliminati ${visibleSelectedIds.length} movimenti.`,
-                current => bulkDeleteMovements(current, visibleSelectedIds),
-                () => setSelectedMovementIds([]),
-              )}
-            >Elimina selezionati</button>
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => setSelectedMovementIds([])}>Deseleziona</button>
-          </div>}
-        </div>}
-
-        {ledger.movements.length === 0 && !(page === 'Spese' && ledger.accounts.length === 0) && <p>Nessun movimento registrato.</p>}
-        {movementPage.total > 0 && <>
-          <p>Mostrati {movementPage.shown} di {movementPage.total} movimenti</p>
-          <ul className="ledger-list">
-            {movementPage.items.map(m => {
-              const pair = transferPairs.get(m.id)
-              const cat = m.categoryId ? categoryMap.get(m.categoryId) : undefined
-              const isEditing = editingMovementId === m.id
-              const isSelected = visibleSelectedSet.has(m.id)
-              const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
-              const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
-              return <li key={m.id} className={isSelected ? 'ledger-row ledger-row-selected' : 'ledger-row'}>
-                {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
-                  e,
-                  pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
-                  (d, current) => {
-                    const nextKind = pair ? 'transfer' : (field(d, 'kind') as Movement['kind'])
-                    const rawCat = field(d, 'categoryId')
-                    const nextCategoryId = nextKind !== 'transfer' && rawCat && validCategoryIds.has(rawCat) ? rawCat : undefined
-                    return updateMovement(current, m.id, {
-                      account: field(d, 'account'),
-                      date: field(d, 'date'),
-                      label: field(d, 'label'),
-                      amount: parseCents(field(d, 'amount')),
-                      kind: nextKind,
-                      targetAccount: field(d, 'target') || undefined,
-                      categoryId: nextCategoryId,
-                    })
-                  },
-                  () => setEditingMovementId(null),
-                )}>
-                  <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
-                  <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
-                  <label>{pair ? 'Conto origine' : 'Conto'}
-                    <select name="account" defaultValue={sourceAccount}>
-                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label>
-                  {pair ? <label>Conto destinazione
-                    <select name="target" defaultValue={targetAccount}>
-                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                    </select>
-                  </label> : <>
-                    <label>Tipo
-                      <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
-                        <option value="expense">Spesa</option>
-                        <option value="income">Entrata</option>
-                        <option value="transfer">Trasferimento</option>
-                      </select>
-                    </label>
-                    {editMovementKind === 'transfer' && <label>Destinazione
-                      <select name="target" defaultValue="">
-                        <option value="">Scegli conto</option>
-                        {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-                      </select>
-                    </label>}
-                    {editMovementKind !== 'transfer' && categories.length > 0 && <label>Categoria
-                      <select name="categoryId" defaultValue={cat ? cat.id : ''}>
-                        <option value="">Senza categoria</option>
-                        {categories.map(option => (
-                          <option key={option.id} value={option.id}>{option.name}</option>
-                        ))}
-                      </select>
-                    </label>}
-                  </>}
-                  <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
-                  <div className="inline-actions">
-                    <button className="connect" disabled={busy}>Salva</button>
-                    <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
-                  </div>
-                </form> : <>
-                  <div className="ledger-row-main">
-                    <input
-                      type="checkbox"
-                      aria-label={`Seleziona ${m.label}`}
-                      checked={isSelected}
-                      onChange={() => toggleMovementSelection(m.id)}
-                    />
-                    <span className="ledger-row-text">
-                      {formatItalianDate(m.date)} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
-                      {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
-                      {!pair && m.kind === 'transfer' && <span className="category-pill transfer-tag">Trasferimento</span>}
-                      {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
-                      {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
-                        <select
-                          className="movement-category-select"
-                          aria-label={`Categoria per ${m.label} del ${m.date}`}
-                          disabled={busy}
-                          value={cat ? cat.id : ''}
-                          onChange={e => {
-                            const nextCategoryId = e.target.value || undefined
-                            void updateLedgerDirect(
-                              current => assignMovementCategory(current, m.id, nextCategoryId),
-                              'Categoria del movimento aggiornata.',
-                            )
-                          }}
-                        >
-                          <option value="">Senza categoria</option>
-                          {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-                        </select>
-                      ) : cat ? <CategoryBadge category={cat} /> : null)}
-                    </span>
-                  </div>
-                  <div className="inline-actions">
-                    <button
-                      type="button"
-                      className="quiet-button"
-                      disabled={busy}
-                      onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
-                    >Modifica</button>
-                    {pair && m.transferGroup && <button
-                      type="button"
-                      className="quiet-button"
-                      disabled={busy}
-                      onClick={() => mutate('Trasferimento scollegato.', current => unlinkTransfer(current, m.transferGroup!))}
-                    >Scollega</button>}
-                    <button
-                      type="button"
-                      className="quiet-button danger-button"
-                      disabled={busy}
-                      onClick={() => mutate(
-                        pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
-                        current => deleteMovement(current, m.id),
-                        () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
-                      )}
-                    >Elimina</button>
-                  </div>
-                </>}
-              </li>
-            })}
-          </ul>
-          {movementPage.hasMore && <button type="button" className="quiet-button" onClick={() => showMore(movementPage.total)}>Mostra altri</button>}
-        </>}
+        {ledger.movements.length === 0 ? (
+          !(page === 'Spese' && ledger.accounts.length === 0) && <p>Nessun movimento registrato.</p>
+        ) : movementsPage.total === 0 ? (
+          <div className="movements-empty" role="status">
+            <p>Nessun movimento corrisponde ai filtri attivi.</p>
+            <button type="button" className="quiet-button" onClick={resetFilters}>Azzera filtri</button>
+          </div>
+        ) : (
+          <>
+            <div className="bulk-toolbar">
+              <label className="select-all-label">
+                <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} />
+                <span>{visibleSelectedIds.length > 0 ? `${visibleSelectedIds.length} selezionati` : 'Seleziona tutti'}</span>
+              </label>
+              {visibleSelectedIds.length > 0 && <div className="bulk-controls">
+                <select aria-label="Aggiorna conto selezionati" value={bulkAccount} onChange={e => setBulkAccount(e.target.value)}>
+                  <option value="">Conto (invariato)</option>
+                  {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+                <input aria-label="Aggiorna data selezionati" type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)} />
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy || (!bulkAccount && !bulkDate)}
+                  onClick={() => mutate(
+                    `Aggiornati ${visibleSelectedIds.length} movimenti.`,
+                    current => bulkUpdateMovements(current, visibleSelectedIds, { account: bulkAccount || undefined, date: bulkDate || undefined }),
+                    () => { setBulkAccount(''); setBulkDate(''); setSelectedMovementIds([]) },
+                  )}
+                >Applica modifiche</button>
+                {canLinkSelected && <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={busy}
+                  onClick={() => mutate(
+                    'Movimenti collegati come trasferimento.',
+                    current => linkMovementsAsTransfer(current, visibleSelectedIds[0], visibleSelectedIds[1]),
+                    () => setSelectedMovementIds([]),
+                  )}
+                >Collega come trasferimento</button>}
+                <button
+                  type="button"
+                  className="quiet-button danger-button"
+                  disabled={busy}
+                  onClick={() => mutate(
+                    `Eliminati ${visibleSelectedIds.length} movimenti.`,
+                    current => bulkDeleteMovements(current, visibleSelectedIds),
+                    () => setSelectedMovementIds([]),
+                  )}
+                >Elimina selezionati</button>
+                <button type="button" className="quiet-button" disabled={busy} onClick={() => setSelectedMovementIds([])}>Deseleziona</button>
+              </div>}
+            </div>
+            <div className="csv-table-scroll movements-table-scroll">
+              <table className="csv-table movements-table">
+                <thead>
+                  <tr>
+                    <th scope="col" className="movement-select-col" aria-label="Selezione" />
+                    <th scope="col">Data</th>
+                    <th scope="col">Descrizione</th>
+                    <th scope="col">Conto</th>
+                    <th scope="col">Tipo</th>
+                    <th scope="col" className="num">Importo</th>
+                    <th scope="col">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {movementsPage.items.map(m => {
+                    const pair = transferPairs.get(m.id)
+                    const category = m.categoryId ? categoryMap.get(m.categoryId) : undefined
+                    const isEditing = editingMovementId === m.id
+                    const isSelected = visibleSelectedSet.has(m.id)
+                    const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
+                    const targetAccount = pair ? (m.cents < 0 ? pair.account : m.account) : ''
+                    if (isEditing) {
+                      return (
+                        <tr key={m.id} className="movement-row-editing">
+                          <td colSpan={7}>
+                            <form className="inline-edit-form" onSubmit={e => submitInline(
+                              e,
+                              pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
+                              (d, current) => {
+                                const nextKind = pair ? 'transfer' : (field(d, 'kind') as Movement['kind'])
+                                const rawCat = field(d, 'categoryId')
+                                const nextCategoryId = nextKind !== 'transfer' && rawCat && validCategoryIds.has(rawCat) ? rawCat : undefined
+                                return updateMovement(current, m.id, {
+                                  account: field(d, 'account'),
+                                  date: field(d, 'date'),
+                                  label: field(d, 'label'),
+                                  amount: parseCents(field(d, 'amount')),
+                                  kind: nextKind,
+                                  targetAccount: field(d, 'target') || undefined,
+                                  categoryId: nextCategoryId,
+                                })
+                              },
+                              () => setEditingMovementId(null),
+                            )}>
+                              <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
+                              <label>Descrizione<input name="label" defaultValue={m.label} required maxLength={120} /></label>
+                              <label>{pair ? 'Conto origine' : 'Conto'}
+                                <select name="account" defaultValue={sourceAccount}>
+                                  {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                                </select>
+                              </label>
+                              {pair ? <label>Conto destinazione
+                                <select name="target" defaultValue={targetAccount}>
+                                  {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                                </select>
+                              </label> : <>
+                                <label>Tipo
+                                  <select name="kind" value={editMovementKind} onChange={e => setEditMovementKind(e.target.value as Movement['kind'])}>
+                                    <option value="expense">Spesa</option>
+                                    <option value="income">Entrata</option>
+                                    <option value="transfer">Trasferimento</option>
+                                  </select>
+                                </label>
+                                {editMovementKind === 'transfer' && <label>Destinazione
+                                  <select name="target" defaultValue="">
+                                    <option value="">Scegli conto</option>
+                                    {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                                  </select>
+                                </label>}
+                                {editMovementKind !== 'transfer' && categories.length > 0 && <label>Categoria
+                                  <select name="categoryId" defaultValue={category ? category.id : ''}>
+                                    <option value="">Senza categoria</option>
+                                    {categories.map(option => (
+                                      <option key={option.id} value={option.id}>{option.name}</option>
+                                    ))}
+                                  </select>
+                                </label>}
+                              </>}
+                              <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
+                              <div className="inline-actions">
+                                <button className="connect" disabled={busy}>Salva</button>
+                                <button type="button" className="quiet-button" disabled={busy} onClick={() => setEditingMovementId(null)}>Annulla</button>
+                              </div>
+                            </form>
+                          </td>
+                        </tr>
+                      )
+                    }
+                    const showCategoryControl = m.kind !== 'transfer' && (
+                      (page === 'Spese' && categories.length > 0) || Boolean(category)
+                    )
+                    return (
+                      <tr key={m.id} className={isSelected ? 'movement-row-selected' : undefined}>
+                        <td className="movement-select-col">
+                          <input
+                            type="checkbox"
+                            aria-label={`Seleziona ${m.label}`}
+                            checked={isSelected}
+                            onChange={() => toggleMovementSelection(m.id)}
+                          />
+                        </td>
+                        <td className="movement-date">{formatItalianDate(m.date)}</td>
+                        <td className="movement-label">
+                          <span>{m.label}</span>
+                          {(pair || m.importBatchId || showCategoryControl) && (
+                            <span className="movement-meta-badges">
+                              {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
+                              {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
+                              {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
+                                <select
+                                  className="movement-category-select"
+                                  aria-label={`Categoria per ${m.label} del ${m.date}`}
+                                  disabled={busy}
+                                  value={category ? category.id : ''}
+                                  onChange={e => {
+                                    const nextCategoryId = e.target.value || undefined
+                                    void updateLedgerDirect(
+                                      current => assignMovementCategory(current, m.id, nextCategoryId),
+                                      'Categoria del movimento aggiornata.',
+                                    )
+                                  }}
+                                >
+                                  <option value="">Senza categoria</option>
+                                  {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+                                </select>
+                              ) : category ? <CategoryBadge category={category} /> : null)}
+                            </span>
+                          )}
+                        </td>
+                        <td className="movement-account">{accountName(m.account)}</td>
+                        <td>
+                          <span className={`movement-badge movement-badge-${m.kind}`}>
+                            {movementKindLabels[m.kind]}
+                          </span>
+                        </td>
+                        <td className={`num movement-amount${m.kind === 'expense' ? ' negative' : m.kind === 'income' ? ' positive' : ''}`}>
+                          {signedMoney(m.cents)}
+                        </td>
+                        <td className="movement-actions">
+                          <div className="inline-actions">
+                            <button
+                              type="button"
+                              className="quiet-button"
+                              disabled={busy}
+                              onClick={() => { setEditingMovementId(m.id); setEditMovementKind(m.kind) }}
+                            >Modifica</button>
+                            {pair && m.transferGroup && <button
+                              type="button"
+                              className="quiet-button"
+                              disabled={busy}
+                              onClick={() => mutate('Trasferimento scollegato.', current => unlinkTransfer(current, m.transferGroup!))}
+                            >Scollega</button>}
+                            <button
+                              type="button"
+                              className="quiet-button danger-button"
+                              disabled={busy}
+                              onClick={() => mutate(
+                                pair ? 'Trasferimento collegato eliminato.' : 'Movimento eliminato.',
+                                current => deleteMovement(current, m.id),
+                                () => setSelectedMovementIds(prev => prev.filter(id => id !== m.id && id !== pair?.id)),
+                              )}
+                            >Elimina</button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {movementsPage.hasMore && (
+              <div className="movements-pagination-actions">
+                <button type="button" className="quiet-button" onClick={() => showMoreMovements(movementsPage.total)}>
+                  Mostra altri
+                </button>
+              </div>
+            )}
+          </>
+        )}
       </article>}
 
       {page === 'Condivisi' && <>
