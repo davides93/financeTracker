@@ -367,7 +367,8 @@ function App() {
     </nav>
   )
 
-  return <main className="app-shell">
+  return <div className="app-shell">
+    <a href="#main-content" className="skip-link">Salta al contenuto principale</a>
     <aside className="sidebar">
       {isMobile ? (
         <>
@@ -408,7 +409,7 @@ function App() {
         </>
       )}
     </aside>
-    <section className="workspace" ref={workspaceRef} tabIndex={-1}>
+    <main id="main-content" className="workspace" ref={workspaceRef} tabIndex={-1}>
       {demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}
       {vault && toast && (
         <div className="status-toast" role="status" aria-live="polite">
@@ -487,8 +488,8 @@ function App() {
             onToggleCopilot={toggleCopilot}
             onCloseCopilot={closeCopilot}
           />}
-    </section>
-  </main>
+    </main>
+  </div>
 }
 
 export default App

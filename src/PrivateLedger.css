@@ -510,7 +510,7 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
 .reconcile-strip { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .private-ledger .reconcile-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin: 0; }
 .private-ledger .reconcile-field { display: grid; gap: 5px; font-size: 12px; font-weight: 500; color: #545c56; min-width: 0; }
-.private-ledger .reconcile-field input { font: inherit; font-size: 13.5px; padding: 7px 10px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329; width: 150px; box-sizing: border-box; }
+.private-ledger .reconcile-field input { font: inherit; font-size: 13.5px; padding: 7px 10px; border: 1px solid var(--control-border); border-radius: 8px; background: white; color: #192329; width: 150px; box-sizing: border-box; }
 .private-ledger .reconcile-field input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
 .reconcile-diff-slot { padding-bottom: 8px; min-height: 20px; display: flex; align-items: center; }
 .reconcile-diff { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -524,7 +524,7 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
 .csv-stat-transfer { color: var(--green) !important; }
 .csv-kind-select {
   font: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px;
-  border: 1px solid #cbd4d9; border-radius: 6px; background: #ffffff; color: #2c3630;
+  border: 1px solid var(--control-border); border-radius: 6px; background: #ffffff; color: #2c3630;
   cursor: pointer;
 }
 .csv-kind-select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
@@ -557,7 +557,7 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
 }
 .space-inline-label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: #3d4640; min-width: 180px; }
 .space-inline-label input {
-  font: inherit; font-weight: 400; padding: 7px 9px; border: 1px solid #cbd4d9; border-radius: 8px;
+  font: inherit; font-weight: 400; padding: 7px 9px; border: 1px solid var(--control-border); border-radius: 8px;
   background: white; color: #192329;
 }
 .space-inline-error { margin: 0; font-size: 12.5px; font-weight: 600; color: #9c3426; width: 100%; }
@@ -614,7 +614,7 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
 .space-custom-splits { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
 .space-custom-split-row { display: grid; gap: 4px; font-size: 12.5px; font-weight: 500; color: #2c3630; }
 .space-custom-split-row input {
-  font: inherit; padding: 7px 9px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329;
+  font: inherit; padding: 7px 9px; border: 1px solid var(--control-border); border-radius: 8px; background: white; color: #192329;
   width: 100%; box-sizing: border-box;
 }
 .space-pct-wrap { display: flex; align-items: center; gap: 6px; }
@@ -625,7 +625,7 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
 }
 .space-account-select { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: #3d4640; }
 .space-account-select select {
-  font: inherit; font-weight: 400; padding: 6px 8px; border: 1px solid #cbd4d9; border-radius: 7px; background: white;
+  font: inherit; font-weight: 400; padding: 6px 8px; border: 1px solid var(--control-border); border-radius: 7px; background: white;
 }
 
 .space-history-section { display: grid; gap: 8px; }
@@ -1127,7 +1127,7 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
   font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   padding: 6px 9px;
-  border: 1px solid #cbd4d9;
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: #ffffff;
   color: #192329;
