@@ -1,7 +1,28 @@
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
-use std::sync::{Arc, Mutex};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{Manager, State};
 pub struct Vault(pub Arc<Mutex<Connection>>);
+fn lock_vault(conn: &Mutex<Connection>) -> Result<MutexGuard<'_, Connection>, String> {
+    conn.lock().map_err(|_| "Archivio occupato".into())
+}
+fn with_checked_transaction<F>(
+    conn: &mut Connection,
+    expected: Option<String>,
+    commit_err: &str,
+    mutate: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&Transaction<'_>) -> Result<(), String>,
+{
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| "Archivio occupato")?;
+    if read(&tx).map_err(|_| "Lettura non riuscita")? != expected {
+        return Err("Archivio modificato. Chiudi e riapri l’app.".into());
+    }
+    mutate(&tx)?;
+    tx.commit().map_err(|_| commit_err.into())
+}
 pub fn open(app: &tauri::App) -> Result<Vault, Box<dyn std::error::Error>> {
     let directory = app.path().app_data_dir()?;
     std::fs::create_dir_all(&directory)?;
@@ -16,7 +37,7 @@ pub fn open(app: &tauri::App) -> Result<Vault, Box<dyn std::error::Error>> {
 }
 async fn read_blocking(conn: Arc<Mutex<Connection>>) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let conn = conn.lock().map_err(|_| "Archivio occupato")?;
+        let conn = lock_vault(&conn)?;
         read(&conn).map_err(|_| "Lettura archivio non riuscita".into())
     })
     .await
@@ -36,14 +57,14 @@ fn write(conn: &mut Connection, expected: Option<String>, value: String) -> Resu
     if value.len() > 50_000_000 {
         return Err("Archivio troppo grande".into());
     }
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|_| "Archivio occupato")?;
-    if read(&tx).map_err(|_| "Lettura non riuscita")? != expected {
-        return Err("Archivio modificato. Chiudi e riapri l’app.".into());
-    }
-    tx.execute("INSERT INTO vault (id,envelope) VALUES (1,?1) ON CONFLICT(id) DO UPDATE SET envelope=excluded.envelope", [value]).map_err(|_| "Scrittura non riuscita")?;
-    tx.commit().map_err(|_| "Salvataggio non riuscito".into())
+    with_checked_transaction(conn, expected, "Salvataggio non riuscito", |tx| {
+        tx.execute(
+            "INSERT INTO vault (id,envelope) VALUES (1,?1) ON CONFLICT(id) DO UPDATE SET envelope=excluded.envelope",
+            [value],
+        )
+        .map_err(|_| "Scrittura non riuscita")?;
+        Ok(())
+    })
 }
 async fn write_blocking(
     conn: Arc<Mutex<Connection>>,
@@ -54,7 +75,7 @@ async fn write_blocking(
         return Err("Archivio troppo grande".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let mut conn = conn.lock().map_err(|_| "Archivio occupato")?;
+        let mut conn = lock_vault(&conn)?;
         write(&mut conn, expected, value)
     })
     .await
@@ -69,22 +90,18 @@ pub async fn vault_write(
     write_blocking(Arc::clone(&state.0), expected, value).await
 }
 fn clear(conn: &mut Connection, expected: Option<String>) -> Result<(), String> {
-    let tx = conn
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|_| "Archivio occupato")?;
-    if read(&tx).map_err(|_| "Lettura non riuscita")? != expected {
-        return Err("Archivio modificato. Chiudi e riapri l’app.".into());
-    }
-    tx.execute("DELETE FROM vault WHERE id=1", [])
-        .map_err(|_| "Rimozione non riuscita")?;
-    tx.commit().map_err(|_| "Rimozione non riuscita".into())
+    with_checked_transaction(conn, expected, "Rimozione non riuscita", |tx| {
+        tx.execute("DELETE FROM vault WHERE id=1", [])
+            .map_err(|_| "Rimozione non riuscita")?;
+        Ok(())
+    })
 }
 async fn clear_blocking(
     conn: Arc<Mutex<Connection>>,
     expected: Option<String>,
 ) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut conn = conn.lock().map_err(|_| "Archivio occupato")?;
+        let mut conn = lock_vault(&conn)?;
         clear(&mut conn, expected)
     })
     .await
@@ -116,14 +133,47 @@ mod tests {
         conn.execute_batch("CREATE TABLE vault (id INTEGER PRIMARY KEY, envelope TEXT NOT NULL)")
             .unwrap();
         write(&mut conn, None, "encrypted-1".into()).unwrap();
-        assert!(write(&mut conn, None, "stale".into()).is_err());
+        assert_eq!(
+            write(&mut conn, None, "stale".into()),
+            Err("Archivio modificato. Chiudi e riapri l’app.".into())
+        );
         assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-1"));
         write(&mut conn, Some("encrypted-1".into()), "encrypted-2".into()).unwrap();
         assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-2"));
-        assert!(clear(&mut conn, Some("encrypted-1".into())).is_err());
+        assert_eq!(
+            clear(&mut conn, Some("encrypted-1".into())),
+            Err("Archivio modificato. Chiudi e riapri l’app.".into())
+        );
         assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-2"));
         clear(&mut conn, Some("encrypted-2".into())).unwrap();
         assert_eq!(read(&conn).unwrap(), None);
+    }
+
+    #[test]
+    fn rejects_oversized_payload_without_overwriting() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE vault (id INTEGER PRIMARY KEY, envelope TEXT NOT NULL)")
+            .unwrap();
+        write(&mut conn, None, "encrypted-1".into()).unwrap();
+        let oversized = "a".repeat(50_000_001);
+        assert_eq!(
+            write(&mut conn, None, oversized),
+            Err("Archivio troppo grande".into())
+        );
+        assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-1"));
+    }
+
+    #[test]
+    fn lock_vault_maps_poison_error() {
+        let vault = test_vault();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = vault.0.lock().unwrap();
+            panic!("poison mutex");
+        }));
+        assert_eq!(
+            lock_vault(&vault.0).err(),
+            Some("Archivio occupato".to_string())
+        );
     }
 
     #[test]

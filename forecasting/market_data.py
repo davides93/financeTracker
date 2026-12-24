@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import json
 import math
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +16,7 @@ from ._yfinance_cli import (
     configure_yfinance_cache,
     validate_workers,
 )
-from .core import max_abs_log_return, read_series, write_price_series_csv
+from .core import max_abs_log_return, read_series, save_json, write_price_series_csv
 
 __all__ = [
     "DEFAULT_CACHE_DIR",
@@ -165,14 +164,10 @@ def main():
             result = future.result()
             results[index] = result
             print(f"{position['ticker']}: {result['status']}", flush=True)
-    with (root / "manifest.json").open("x", encoding="utf-8") as stream:
-        json.dump(
-            {"assets": results, "purpose": "personal_research", "orders_placed": False},
-            stream,
-            indent=2,
-            allow_nan=False,
-        )
-        stream.write("\n")
+    save_json(
+        root / "manifest.json",
+        {"assets": results, "purpose": "personal_research", "orders_placed": False},
+    )
     if any(result is not None and result["status"] == "failed" for result in results):
         raise SystemExit(
             "Some downloads failed; inspect manifest.json before using any data"
