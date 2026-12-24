@@ -6,14 +6,14 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from .scenarios import add_months, project, schedule
+from .scenarios import add_months, build_timeline, project, schedule
 
 
 def euro(value):
     return f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") + " €"
 
 
-def refresh(config, directa, revolut, snapshot):
+def _refresh_with_timeline(config, directa, revolut, snapshot):
     config = copy.deepcopy(config)
     latest = directa["latest_confirmed"]
     for key, amount, as_of in (
@@ -23,8 +23,10 @@ def refresh(config, directa, revolut, snapshot):
         if as_of > config["start_date"]:
             raise ValueError("Scenario start precedes a source valuation")
         config["accounts"][key].update(initial_eur=amount, as_of=as_of)
+    timeline = build_timeline(config)
     results = {
-        name: project(config, rates) for name, rates in config["scenarios"].items()
+        name: project(config, rates, timeline=timeline)
+        for name, rates in config["scenarios"].items()
     }
     total = sum(a["initial_eur"] for a in config["accounts"].values())
     same_date = next(
@@ -72,10 +74,15 @@ def refresh(config, directa, revolut, snapshot):
             for k, a in config["accounts"].items()
         },
     }
-    return {"config": config, "results": results, "audit": audit}
+    return {"config": config, "results": results, "audit": audit}, timeline
 
 
-def report(bundle, directa, revolut, snapshot):
+def refresh(config, directa, revolut, snapshot):
+    bundle, _ = _refresh_with_timeline(config, directa, revolut, snapshot)
+    return bundle
+
+
+def report(bundle, directa, revolut, snapshot, installment_counts=None):
     c, r, a = bundle["config"], bundle["results"], bundle["audit"]
     first = min(v["date"] for v in directa["valuations"] if not v["provisional"])
     monthly = c["accounts"]["directa"]["monthly_eur"]
@@ -83,8 +90,12 @@ def report(bundle, directa, revolut, snapshot):
     example = r["esempio"]["final"]
     start = date.fromisoformat(c["start_date"])
     end = date.fromisoformat(example["date"])
-    monthly_count = len(schedule(start, end, monthly=monthly))
-    weekly_count = len(schedule(start, end, weekly=weekly))
+    if installment_counts is None:
+        monthly_count = len(schedule(start, end, monthly=monthly))
+        weekly_count = len(schedule(start, end, weekly=weekly))
+    else:
+        monthly_count = installment_counts["monthly"]
+        weekly_count = installment_counts["weekly"]
     lines = [
         "# Portafogli e scenari a cinque anni",
         "",
@@ -189,12 +200,27 @@ def main():
         json.loads(path.read_text())
         for path in (args.config, args.directa, args.revolut, args.snapshot)
     ]
-    bundle = refresh(config, directa, revolut, snapshot)
+    bundle, timeline = _refresh_with_timeline(config, directa, revolut, snapshot)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "scenarios.json").write_text(
         json.dumps(bundle, indent=2, ensure_ascii=False) + "\n"
     )
-    (args.output / "LEGGIMI.md").write_text(report(bundle, directa, revolut, snapshot))
+    (args.output / "config.json").write_text(
+        json.dumps(bundle["config"], indent=2, ensure_ascii=False) + "\n"
+    )
+    installment_counts = {
+        "monthly": timeline["installment_counts"]["directa"]["monthly"],
+        "weekly": timeline["installment_counts"]["revolut"]["weekly"],
+    }
+    (args.output / "LEGGIMI.md").write_text(
+        report(
+            bundle,
+            directa,
+            revolut,
+            snapshot,
+            installment_counts=installment_counts,
+        )
+    )
     print(json.dumps(bundle["audit"], ensure_ascii=False))
 
 
