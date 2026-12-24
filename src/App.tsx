@@ -38,6 +38,7 @@ function App() {
       : false
   )
   const [menuOpen, setMenuOpen] = useState(false)
+  const drawerOpen = !locked && menuOpen
 
   const vaultRef = useRef<Vault | undefined>(vault)
   const historyRef = useRef<LedgerHistory>(history)
@@ -49,6 +50,7 @@ function App() {
     const cleared = emptyHistory()
     vaultRef.current = unlocked
     historyRef.current = cleared
+    setMenuOpen(false)
     setVault(unlocked)
     setHistory(cleared)
     setStatusNotice('')
@@ -60,6 +62,7 @@ function App() {
     const cleared = emptyHistory()
     vaultRef.current = undefined
     historyRef.current = cleared
+    setMenuOpen(false)
     setVault(undefined)
     setHistory(cleared)
     setStatusNotice('')
@@ -184,7 +187,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!isMobile || !menuOpen) return
+    if (!isMobile || !drawerOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -193,7 +196,7 @@ function App() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [isMobile, menuOpen])
+  }, [isMobile, drawerOpen])
 
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
@@ -206,6 +209,11 @@ function App() {
     }
   }
 
+  async function saveLedgerPatch(patch: Partial<Ledger>, label: string) {
+    const currentVault = vaultRef.current
+    if (!currentVault) throw new Error('Archivio bloccato.')
+    await commitLedger({ ...currentVault.ledger, ...patch }, label)
+  }
   const brandButton = (
     <button type="button" className="brand" disabled={locked} onClick={() => selectNav('Panoramica')} aria-label="Orizzonte, vai alla panoramica">
       <span className="brand-mark" />Orizzonte
@@ -226,7 +234,7 @@ function App() {
   )
 
   const navDrawer = (
-    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !menuOpen}>
+    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !drawerOpen}>
       {navItems.map(([label, icon]) => (
         <button
           key={label}
@@ -250,22 +258,29 @@ function App() {
         <>
           <div className="sidebar-bar">
             {brandButton}
-            <div className="sidebar-actions">
-              {profileButton}
-              <button
-                ref={menuButtonRef}
-                type="button"
-                className="menu-toggle"
-                aria-expanded={menuOpen}
-                aria-controls="primary-nav"
-                onClick={() => setMenuOpen(open => !open)}
-              >
-                <Icon name={menuOpen ? 'close' : 'menu'} size={16} />
-                <span>Menu</span>
-              </button>
-            </div>
+            {locked ? (
+              <span className="sidebar-lock-badge">
+                <Icon name="lock" size={14} />
+                <span>Archivio bloccato</span>
+              </span>
+            ) : (
+              <div className="sidebar-actions">
+                {profileButton}
+                <button
+                  ref={menuButtonRef}
+                  type="button"
+                  className="menu-toggle"
+                  aria-expanded={drawerOpen}
+                  aria-controls="primary-nav"
+                  onClick={() => setMenuOpen(open => !open)}
+                >
+                  <Icon name={drawerOpen ? 'close' : 'menu'} size={16} />
+                  <span>Menu</span>
+                </button>
+              </div>
+            )}
           </div>
-          {navDrawer}
+          {!locked && navDrawer}
         </>
       ) : (
         <>
@@ -307,25 +322,19 @@ function App() {
               onNavigate={target => selectNav(target)}
               onLock={handleLock}
               onNotify={notify}
-              save={async report => {
-                await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
-              }}
+              save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')}
             />
             {activeNav === 'Portafoglio' && <RevolutInvestments
               snapshot={vault.ledger.revolutInvestments}
               onNotify={notify}
-              save={async revolutInvestments => {
-                await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
-              }}
+              save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')}
             />}
             {activeNav === 'Portafoglio' && <RevolutValuation
               snapshot={vault.ledger.revolutInvestments}
               report={vault.ledger.portfolio}
               saved={vault.ledger.revolutValuation}
               onNotify={notify}
-              save={async (portfolio, revolutValuation) => {
-                await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
-              }}
+              save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')}
             />}
           </>
           : <PrivateLedger

@@ -99,7 +99,7 @@ export function Portfolio({ showForecast, report, save, onNavigate, onLock, onNo
           }
           await save(next)
           setPreview(undefined)
-          reportErrors.clearAll()
+          reportErrors.clearErrors()
           onNotify?.('Rapporto investimenti salvato nell’archivio privato.')
         })
       }}>
