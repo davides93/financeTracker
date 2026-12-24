@@ -85,14 +85,21 @@ export type SharedRecurringSchedule = RecurringScheduleBase & {
   payer: 'me' | 'other'
 }
 export type RecurringSchedule = PersonalRecurringSchedule | SharedRecurringSchedule
-export type Account = { id: string; name: string; provider: string; opening: number }
+export type Account = {
+  id: string
+  name: string
+  provider: string
+  opening: number
+  lastReconciledAt?: string
+  lastReconciledBalanceCents?: number
+}
 export type Movement = {
   id: string
   account: string
   date: string
   label: string
   cents: number
-  kind: 'income' | 'expense' | 'transfer'
+  kind: 'income' | 'expense' | 'transfer' | 'adjustment'
   categoryId?: string
   transferGroup?: string
   importBatchId?: string

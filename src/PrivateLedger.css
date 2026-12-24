@@ -52,6 +52,7 @@
 .private-ledger .movement-badge-expense { background: #f7ece8; color: #a44a34; }
 .private-ledger .movement-badge-income { background: #eaf3ed; color: #2e6b47; }
 .private-ledger .movement-badge-transfer { background: #efece4; color: #4a504d; }
+.private-ledger .movement-badge-adjustment { background: #f3efe4; color: #755b26; }
 
 .private-ledger .movements-empty {
   margin-top: 14px;
@@ -371,6 +372,36 @@
 .rollback-confirm-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .batch-confirm-actions .quiet-button { background: #ffffff; }
 
+.account-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.account-card-head h2 { margin: 0; }
+.account-card-meta { margin: 6px 0 0; }
+.reconcile-trigger { padding: 6px 12px; font-size: 12px; font-weight: 500; }
+.reconcile-verified { color: var(--green); font-weight: 500; }
+.reconcile-strip { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.private-ledger .reconcile-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; margin: 0; }
+.private-ledger .reconcile-field { display: grid; gap: 5px; font-size: 12px; font-weight: 500; color: #545c56; min-width: 0; }
+.private-ledger .reconcile-field input { font: inherit; font-size: 13.5px; padding: 7px 10px; border: 1px solid #cbd4d9; border-radius: 8px; background: white; color: #192329; width: 150px; box-sizing: border-box; }
+.private-ledger .reconcile-field input:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.reconcile-diff-slot { padding-bottom: 8px; min-height: 20px; display: flex; align-items: center; }
+.reconcile-diff { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.reconcile-diff.is-zero { color: var(--green); }
+.reconcile-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.reconcile-cancel { border: 0; background: transparent; padding: 6px 4px; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.reconcile-cancel:hover:not(:disabled) { color: var(--ink); }
+.reconcile-cancel:disabled { opacity: 0.5; cursor: not-allowed; }
+.reconcile-error { margin: 10px 0 0; font-size: 12.5px; font-weight: 500; color: #9c3426; }
+
+.csv-stat-transfer { color: var(--green) !important; }
+.csv-kind-select {
+  font: inherit; font-size: 12px; font-weight: 500; padding: 4px 8px;
+  border: 1px solid #cbd4d9; border-radius: 6px; background: #ffffff; color: #2c3630;
+  cursor: pointer;
+}
+.csv-kind-select:focus { outline: none; border-color: var(--green); box-shadow: 0 0 0 1px var(--green); }
+.csv-kind-select.is-transfer {
+  background: #eaf1ed; border-color: rgba(30, 86, 65, 0.25); color: #1e5641; font-weight: 600;
+}
+
 @media (max-width: 760px) {
   .vault-gate-card { padding: 20px; }
   .vault-fields-grid { grid-template-columns: 1fr; }
@@ -389,6 +420,8 @@
   .csv-actions-secondary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; }
   .batch-confirm-actions { display: grid; grid-template-columns: 1fr; }
   .batch-confirm-actions button { width: 100%; text-align: center; padding: 9px 12px; }
+  .reconcile-actions { margin-left: 0; width: 100%; }
+  .private-ledger .reconcile-field input { width: 100%; }
   .recurring-queue-row { flex-direction: column; align-items: stretch; }
   .recurring-row-actions { justify-content: space-between; }
 }
@@ -655,4 +688,9 @@
   .recurring-edit-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.csv-transfer-hint {
+  display: block;
+  color: var(--muted);
 }

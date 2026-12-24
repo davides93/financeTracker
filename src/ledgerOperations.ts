@@ -63,6 +63,34 @@ function validDate(value: string): boolean {
   return Number.isFinite(+parsed) && parsed.toISOString().slice(0, 10) === value
 }
 
+// Banks book the two sides of a transfer a few days apart at most.
+const TRANSFER_MAX_DAYS = 3
+
+function daysApart(a: string, b: string): number {
+  return Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
+}
+
+export function isOppositeLeg(candidate: Movement, account: string, cents: number, date: string): boolean {
+  return candidate.account !== account && !candidate.transferGroup && candidate.cents === -cents
+    && daysApart(candidate.date, date) <= TRANSFER_MAX_DAYS
+}
+
+// Rows on the target account that could be the other side, the ones already marked as transfers first.
+export function oppositeLegs(
+  movements: Movement[],
+  movement: { id: string; account: string; cents: number; date: string },
+  target?: string,
+): Movement[] {
+  return movements
+    .filter(m => m.id !== movement.id && m.kind !== 'adjustment' && (!target || m.account === target)
+      && isOppositeLeg(m, movement.account, movement.cents, movement.date))
+    .sort((a, b) => Number(b.kind === 'transfer') - Number(a.kind === 'transfer')
+      || daysApart(a.date, movement.date) - daysApart(b.date, movement.date))
+}
+
+// Choice for updateMovement: add the other side even if a similar row exists.
+export const NEW_TRANSFER_LEG = 'new'
+
 function stripTransferGroup(movement: Movement): Movement {
   const { transferGroup: _removed, ...rest } = movement
   return { ...rest, kind: movement.cents < 0 ? 'expense' : 'income' }
@@ -209,6 +237,7 @@ export function updateMovement(
     kind: Movement['kind']
     targetAccount?: string
     categoryId?: string
+    otherLeg?: string
   },
   ids?: { paired?: string; transferGroup?: string },
 ): Ledger {
@@ -250,14 +279,19 @@ export function updateMovement(
     }
     const outLegId = existing.cents < 0 ? existing.id : pair.id
     const inLegId = existing.cents < 0 ? pair.id : existing.id
+    // Each bank keeps its own date and text: change the other side only where the two were the same.
+    const dateAndLabel = (m: Movement) => ({
+      date: m.id === existing.id || m.date === existing.date ? input.date : m.date,
+      label: m.id === existing.id || m.label === existing.label ? label : m.label,
+    })
     return {
       ...ledger,
       movements: ledger.movements.map(m => {
         if (m.id === outLegId) {
-          return { ...m, account: source, date: input.date, label, kind: 'transfer', cents: -input.amount }
+          return { ...m, account: source, ...dateAndLabel(m), kind: 'transfer', cents: -input.amount }
         }
         if (m.id === inLegId) {
-          return { ...m, account: target, date: input.date, label, kind: 'transfer', cents: input.amount }
+          return { ...m, account: target, ...dateAndLabel(m), kind: 'transfer', cents: input.amount }
         }
         return m
       }),
@@ -272,29 +306,47 @@ export function updateMovement(
         throw new Error('Scegli un conto di destinazione diverso.')
       }
       const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
-      const pairedId = ids?.paired ?? crypto.randomUUID()
-      const updatedOutgoing: Movement = {
+      // The edited row keeps its direction: money that came in stays incoming.
+      const cents = existing.cents > 0 ? input.amount : -input.amount
+      const updated: Movement = {
         ...existingWithoutCategory,
         account: input.account,
         date: input.date,
         label,
         kind: 'transfer',
-        cents: -input.amount,
+        cents,
         transferGroup,
       }
-      const pairedIncoming: Movement = {
-        id: pairedId,
+      const movements = ledger.movements.map(m => (m.id === movementId ? updated : m))
+      // The other side may already be recorded: link it instead of adding a second one.
+      const candidates = oppositeLegs(ledger.movements, updated, target)
+      let opposite: Movement | undefined
+      if (input.otherLeg && input.otherLeg !== NEW_TRANSFER_LEG) {
+        opposite = candidates.find(m => m.id === input.otherLeg)
+        if (!opposite) throw new Error('La riga scelta non corrisponde a conto, importo e data del trasferimento.')
+      } else if (!input.otherLeg && candidates.length > 0) {
+        // Same amount and close dates do not make an income or an expense a transfer: only the user knows.
+        if (candidates[0].kind !== 'transfer') {
+          throw new Error(`Sull’altro conto c’è già «${candidates[0].label}» del ${candidates[0].date} con lo stesso importo. In «Riga sull’altro conto» indica se è lo stesso trasferimento.`)
+        }
+        opposite = candidates[0]
+      }
+      if (opposite) {
+        return {
+          ...ledger,
+          movements: movements.map(m => (m.id === opposite.id ? { ...m, kind: 'transfer', transferGroup } : m)),
+        }
+      }
+      const paired: Movement = {
+        id: ids?.paired ?? crypto.randomUUID(),
         account: target,
         date: input.date,
         label,
         kind: 'transfer',
-        cents: input.amount,
+        cents: -cents,
         transferGroup,
       }
-      return {
-        ...ledger,
-        movements: [...ledger.movements.map(m => (m.id === movementId ? updatedOutgoing : m)), pairedIncoming],
-      }
+      return { ...ledger, movements: [...movements, paired] }
     }
     if (existing.kind !== 'transfer') {
       throw new Error('Scegli un conto di destinazione diverso.')
@@ -320,7 +372,7 @@ export function updateMovement(
         date: input.date,
         label,
         kind: input.kind,
-        cents: input.kind === 'income' ? input.amount : -input.amount,
+        cents: input.kind === 'income' || (input.kind === 'adjustment' && existing.cents >= 0) ? input.amount : -input.amount,
       }
       if ('categoryId' in input) {
         if (input.categoryId) next.categoryId = input.categoryId

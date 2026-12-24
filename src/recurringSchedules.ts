@@ -169,7 +169,7 @@ export function createPersonalSchedule(params: {
   id?: string
   label: string
   cents: number
-  kind: Movement['kind']
+  kind: PersonalRecurringSchedule['kind']
   account: string
   targetAccount?: string
   categoryId?: string
@@ -389,7 +389,7 @@ export type UpdateScheduleInput = {
   frequency: RecurringFrequency
   dayOfMonth?: number
   weekendShift: WeekendShift
-  kind?: Movement['kind']
+  kind?: PersonalRecurringSchedule['kind']
   account?: string
   targetAccount?: string
   categoryId?: string

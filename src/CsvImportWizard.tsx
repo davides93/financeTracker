@@ -9,6 +9,7 @@ import {
   indicesToColumnMapping,
   parseCsvRows,
   prepareHistoryWithOptions,
+  previewKindOptions,
 } from './historyImport'
 import type { CsvColumnIndices, CsvImportResult, CsvRowError, RawCsvRow } from './historyImport'
 import {
@@ -33,10 +34,24 @@ import { ScrollableTableRegion } from './ScrollableTableRegion'
 const MAX_CSV_BYTES = 5_000_000
 const PAGE_SIZE = 20
 
+const PREVIEW_KIND_LABELS: Record<Movement['kind'], string> = {
+  transfer: 'Trasferimento',
+  expense: 'Spesa',
+  income: 'Entrata',
+  adjustment: 'Rettifica',
+}
+
 const DELIMITER_LABELS: Record<CsvDelimiter, string> = {
   ',': 'Virgola (,)',
   ';': 'Punto e virgola (;)',
   '\t': 'Tabulazione (Tab)',
+}
+
+const KIND_SEARCH_LABELS: Record<Movement['kind'], string> = {
+  transfer: 'trasferimento',
+  expense: 'spesa',
+  income: 'entrata',
+  adjustment: 'rettifica',
 }
 
 const EMPTY_INDICES: CsvColumnIndices = {
@@ -171,6 +186,7 @@ export function CsvImportWizard({
   const [previewStatus, setPreviewStatus] = useState({ text: '', seq: 0 })
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState<CsvImportResult>()
+  const [kindOverrides, setKindOverrides] = useState<Record<string, Movement['kind']>>({})
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [categoryOverrides, setCategoryOverrides] = useState<Record<string, string>>({})
   const [searchQuery, setSearchQuery] = useState('')
@@ -228,6 +244,7 @@ export function CsvImportWizard({
     showWizardError('')
     showPreviewStatus('')
     setPreview(undefined)
+    setKindOverrides({})
     setDiagnosticsOpen(false)
     if (!file) return
     if (!file.size || file.size > MAX_CSV_BYTES) {
@@ -267,6 +284,7 @@ export function CsvImportWizard({
   function handleAccountChange(nextAccountId: string) {
     setAccount(nextAccountId)
     setPreview(undefined)
+    setKindOverrides({})
     setDiagnosticsOpen(false)
     showWizardError('')
     showPreviewStatus('')
@@ -298,6 +316,7 @@ export function CsvImportWizard({
     showWizardError('')
     showPreviewStatus('')
     setPreview(undefined)
+    setKindOverrides({})
     setDiagnosticsOpen(false)
     if (!rawText) return
     try {
@@ -317,6 +336,7 @@ export function CsvImportWizard({
     showWizardError('')
     showPreviewStatus('')
     setPreview(undefined)
+    setKindOverrides({})
     setDiagnosticsOpen(false)
     initializeFromRows(rawRows, nextHeaderRow, {
       saved: manualEditsActive ? undefined : savedProfileForAccount,
@@ -385,6 +405,7 @@ export function CsvImportWizard({
         categories,
       })
       setPreview(result)
+      setKindOverrides({})
       setDiagnosticsOpen(false)
       setCategoryOverrides({})
       setSearchQuery('')
@@ -413,6 +434,7 @@ export function CsvImportWizard({
     setHeaderRow(0)
     setColumns(EMPTY_INDICES)
     setPreview(undefined)
+    setKindOverrides({})
     setDiagnosticsOpen(false)
     setCategoryOverrides({})
     showWizardError('')
@@ -432,21 +454,27 @@ export function CsvImportWizard({
     if (!preview) return []
     const validIds = new Set(previewCategories.map(c => c.id))
     return preview.movements.map(m => {
+      const nextKind = kindOverrides[m.id] ?? m.kind
       if (Object.prototype.hasOwnProperty.call(categoryOverrides, m.id)) {
         const chosen = categoryOverrides[m.id]
-        if (chosen && validIds.has(chosen)) return { ...m, categoryId: chosen }
-        const copy: Movement = { ...m }
+        if (chosen && validIds.has(chosen)) return { ...m, kind: nextKind, categoryId: chosen }
+        const copy: Movement = { ...m, kind: nextKind }
         delete copy.categoryId
         return copy
       }
       if (m.categoryId && !validIds.has(m.categoryId)) {
-        const copy: Movement = { ...m }
+        const copy: Movement = { ...m, kind: nextKind }
         delete copy.categoryId
         return copy
       }
-      return m
+      return nextKind !== m.kind ? { ...m, kind: nextKind } : m
     })
-  }, [preview, categoryOverrides, previewCategories])
+  }, [preview, kindOverrides, categoryOverrides, previewCategories])
+
+  const transferCount = useMemo(
+    () => resolvedPreviewMovements.reduce((count, m) => count + (m.kind === 'transfer' ? 1 : 0), 0),
+    [resolvedPreviewMovements],
+  )
 
   const autoMatchedCount = useMemo(
     () => (preview ? preview.movements.filter(m => Boolean(m.categoryId)).length : 0),
@@ -462,7 +490,10 @@ export function CsvImportWizard({
     const q = searchQuery.trim().toLowerCase()
     if (!q) return resolvedPreviewMovements
     return resolvedPreviewMovements.filter(
-      m => m.label.toLowerCase().includes(q) || m.date.includes(q) || formatItalianDate(m.date).includes(q),
+      m =>
+        m.label.toLowerCase().includes(q) ||
+        m.date.includes(q) || formatItalianDate(m.date).includes(q) ||
+        KIND_SEARCH_LABELS[m.kind].includes(q),
     )
   }, [resolvedPreviewMovements, searchQuery])
 
@@ -872,6 +903,10 @@ export function CsvImportWizard({
               <strong className="positive">{preview.movements.length}</strong>
             </div>
             <div className="csv-stat">
+              <span>Trasferimenti rilevati</span>
+              <strong className={transferCount > 0 ? 'csv-stat-transfer' : ''}>{transferCount}</strong>
+            </div>
+            <div className="csv-stat">
               <span>Già presenti</span>
               <strong>{preview.duplicates}</strong>
             </div>
@@ -900,6 +935,12 @@ export function CsvImportWizard({
             <p className="csv-info-banner">
               {expenseTracker ? 'Il CSV ha classificato ' : 'Le regole automatiche hanno classificato '}
               <strong>{autoMatchedCount}</strong> {autoMatchedCount === 1 ? 'movimento' : 'movimenti'}. Puoi modificare la categoria di qualsiasi riga prima di confermare.
+            </p>
+          )}
+
+          {preview.suggestedTransferIds.length > 0 && (
+            <p className="csv-info-banner">
+              Alcune righe potrebbero essere giroconti: restano spese o entrate finché non scegli «Trasferimento» nella riga.
             </p>
           )}
 
@@ -1002,7 +1043,25 @@ export function CsvImportWizard({
                         <tr key={m.id}>
                           <td className="csv-col-nowrap">{formatItalianDate(m.date)}</td>
                           <td>{m.label}</td>
-                          <td className="csv-col-nowrap">{m.kind === 'income' ? 'Entrata' : 'Spesa'}</td>
+                          <td className="csv-col-nowrap">
+                            <select
+                              aria-label={`Tipo movimento ${m.label}`}
+                              className={`csv-kind-select${m.kind === 'transfer' ? ' is-transfer' : ''}`}
+                              value={m.kind}
+                              disabled={busy}
+                              onChange={e => {
+                                const nextKind = e.target.value as Movement['kind']
+                                setKindOverrides(prev => ({ ...prev, [m.id]: nextKind }))
+                              }}
+                            >
+                              {previewKindOptions(m.cents).map(kind => (
+                                <option key={kind} value={kind}>{PREVIEW_KIND_LABELS[kind]}</option>
+                              ))}
+                            </select>
+                            {m.kind !== 'transfer' && preview.suggestedTransferIds.includes(m.id) && (
+                              <small className="csv-transfer-hint">Possibile giroconto</small>
+                            )}
+                          </td>
                           {previewCategories.length > 0 && (
                             <td>
                               <div className="csv-category-cell">

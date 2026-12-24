@@ -15,6 +15,7 @@ import {
   buildTransferPairMap,
   derivePeriodMovements,
   deriveVisibleSelection,
+  reconcileAccountBalance,
 } from '../src/privateLedgerDerivations.ts'
 
 function makeSyntheticLedger(movementCount: number, accountCount = 5): Ledger {
@@ -220,6 +221,71 @@ test('hoisted formatter and memoized derivations dramatically outperform baselin
     optMs < baselineMs * 0.2,
     `Expected optimized render body (${optMs.toFixed(2)} ms) to be at least 80% faster than baseline (${baselineMs.toFixed(2)} ms)`,
   )
+})
+
+test('reconcileAccountBalance records zero-diff checkpoints and non-zero adjustments without inflating periodExpenses', () => {
+  const baseLedger: Ledger = {
+    accounts: [
+      { id: 'ing', name: 'Conto ING', provider: 'ING', opening: 500_000 },
+    ],
+    movements: [
+      { id: 'm1', account: 'ing', date: '2026-12-10', label: 'Esselunga', cents: -25_000, kind: 'expense' },
+      { id: 'm2', account: 'ing', date: '2026-12-14', label: 'Ricarica Revolut', cents: -50_000, kind: 'transfer' },
+    ],
+    spaces: [],
+  }
+  // Computed balance: 500_000 - 25_000 - 50_000 = 425_000 (4.250,00 €)
+  // Period expenses exclude the transfer: 25_000 (250,00 €)
+  assert.equal(derivePeriodMovements(baseLedger.movements, '', '').periodExpenses, 25_000)
+
+  // 1. Zero-diff checkpoint: no adjustment movement inserted, metadata updated
+  const zeroDiff = reconcileAccountBalance(baseLedger, {
+    accountId: 'ing',
+    statementBalanceCents: 425_000,
+    statementDate: '2026-12-15',
+  })
+  assert.equal(zeroDiff.diffCents, 0)
+  assert.equal(zeroDiff.adjustmentMovement, null)
+  assert.equal(zeroDiff.ledger.movements.length, 2)
+  assert.equal(zeroDiff.ledger.accounts[0].lastReconciledAt, '2026-12-15')
+  assert.equal(zeroDiff.ledger.accounts[0].lastReconciledBalanceCents, 425_000)
+
+  // 2. Negative difference (-15,00 €): inserts Rettifica di riconciliazione (kind: 'adjustment')
+  const negativeDiff = reconcileAccountBalance(baseLedger, {
+    accountId: 'ing',
+    statementBalanceCents: 423_500,
+    statementDate: '2026-12-16',
+    adjustmentId: 'adj-neg',
+  })
+  assert.equal(negativeDiff.diffCents, -1_500)
+  assert.deepEqual(negativeDiff.adjustmentMovement, {
+    id: 'adj-neg',
+    account: 'ing',
+    date: '2026-12-16',
+    label: 'Rettifica di riconciliazione',
+    cents: -1_500,
+    kind: 'adjustment',
+  })
+  assert.equal(negativeDiff.ledger.accounts[0].lastReconciledAt, '2026-12-16')
+  assert.equal(negativeDiff.ledger.accounts[0].lastReconciledBalanceCents, 423_500)
+  const newTotals = buildAccountMovementTotals(negativeDiff.ledger.movements)
+  assert.equal(negativeDiff.ledger.accounts[0].opening + (newTotals.get('ing') ?? 0), 423_500)
+  // Adjustment must NOT inflate periodExpenses
+  assert.equal(derivePeriodMovements(negativeDiff.ledger.movements, '', '').periodExpenses, 25_000)
+
+  // 3. Positive difference (+20,00 €): inserts positive Rettifica di riconciliazione
+  const positiveDiff = reconcileAccountBalance(negativeDiff.ledger, {
+    accountId: 'ing',
+    statementBalanceCents: 425_500,
+    statementDate: '2026-12-17',
+    adjustmentId: 'adj-pos',
+  })
+  assert.equal(positiveDiff.diffCents, 2_000)
+  assert.equal(positiveDiff.adjustmentMovement?.cents, 2_000)
+  assert.equal(positiveDiff.adjustmentMovement?.kind, 'adjustment')
+  const posTotals = buildAccountMovementTotals(positiveDiff.ledger.movements)
+  assert.equal(positiveDiff.ledger.accounts[0].opening + (posTotals.get('ing') ?? 0), 425_500)
+  assert.equal(derivePeriodMovements(positiveDiff.ledger.movements, '', '').periodExpenses, 25_000)
 })
 
 test('computeNetWorth with precomputed accountMovementTotals outperforms fallback scan at 5,000 movements', () => {

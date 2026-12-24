@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   applyImportBatch,
   applySavedColumnMapping,
+  classifyCsvMovementKind,
   collectDateSamples,
   collectNumberSamples,
   DATE_SAMPLE_LIMIT,
@@ -11,6 +12,7 @@ import {
   detectHeaderRow,
   detectNumberFormat,
   indicesToColumnMapping,
+  isTransferCsvRow,
   NUMBER_SAMPLE_LIMIT,
   parseCsvRows,
   parseFormattedDate,
@@ -222,6 +224,67 @@ test('date and money parsers validate formats strictly', () => {
   assert.equal(detectDateFormat(['01/25/2026', '01/26/2026']), 'MM/DD/YYYY')
   assert.equal(detectNumberFormat(['1.234,56', '-45,20']), '1.234,56')
   assert.equal(detectNumberFormat(['1,234.56', '-45.20']), '1,234.56')
+})
+
+test('classifies Italian and English transfer rows by Tipo movimento or description while preserving duplicate hashes', async () => {
+  assert.equal(isTransferCsvRow('TRANSFER', 'To Savings'), true)
+  assert.equal(isTransferCsvRow('Giroconto', 'Conto Deposito'), true)
+  assert.equal(isTransferCsvRow('TOPUP', 'Apple Pay'), true)
+  assert.equal(isTransferCsvRow('TOP-UP', 'Card'), true)
+  assert.equal(isTransferCsvRow('', 'Ricarica Revolut'), true)
+  assert.equal(isTransferCsvRow('', 'Bonifico interno'), true)
+  assert.equal(isTransferCsvRow('', 'Trasferimento fondi'), true)
+  assert.equal(isTransferCsvRow('CARD_PAYMENT', 'Esselunga Milano'), false)
+
+  assert.equal(classifyCsvMovementKind(-30000, 'TRANSFER', 'Revolut'), 'expense')
+  assert.equal(classifyCsvMovementKind(-30000, 'TRANSFER', 'Revolut', true), 'transfer')
+  assert.equal(classifyCsvMovementKind(-8450, 'CARD_PAYMENT', 'Esselunga Milano'), 'expense')
+  assert.equal(classifyCsvMovementKind(4500, 'REFUND', 'Rimborso treno'), 'income')
+
+  const csv = [
+    'Data,Descrizione,Tipo,Importo,Valuta',
+    '2026-12-10,Rimborso treno,REFUND,45.00,EUR',
+    '2026-12-11,Giroconto conto deposito,GIROCONTO,-200.00,EUR',
+    '2026-12-13,Esselunga Milano,CARD_PAYMENT,-84.50,EUR',
+    '2026-12-14,Ricarica Revolut,TOPUP,-300.00,EUR',
+    '2026-12-15,Bonifico interno risparmi,BONIFICO,-150.00,EUR',
+    '2026-12-16,To Brokerage,TRANSFER,-100.00,EUR',
+  ].join('\n')
+
+  const first = await prepareHistoryWithOptions(csv, 'acc-ing', [], {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+  })
+
+  assert.equal(first.errors.length, 0)
+  assert.equal(first.movements.length, 6)
+  // Only "giroconto" proves a transfer by itself; the other three are proposed.
+  assert.equal(first.transferCount, 1)
+  assert.equal(first.suggestedTransferIds.length, 3)
+  assert.deepEqual(
+    first.movements.map(m => ({ label: m.label, kind: m.kind })),
+    [
+      { label: 'Rimborso treno', kind: 'income' },
+      { label: 'Giroconto conto deposito', kind: 'transfer' },
+      { label: 'Esselunga Milano', kind: 'expense' },
+      { label: 'Ricarica Revolut', kind: 'expense' },
+      { label: 'Bonifico interno risparmi', kind: 'expense' },
+      { label: 'To Brokerage', kind: 'expense' },
+    ],
+  )
+
+  // Re-importing the exact same CSV detects every row as duplicate (SHA-256 fingerprint unchanged)
+  const second = await prepareHistoryWithOptions(csv, 'acc-ing', first.movements, {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+  })
+  assert.equal(second.movements.length, 0)
+  assert.equal(second.duplicates, 6)
+  assert.equal(second.transferCount, 0)
 })
 
 test('detectDelimiter scans incrementally across BOM, CRLF, preamble, and stops after 30 non-empty lines', () => {
