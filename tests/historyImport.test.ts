@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  HASH_CHUNK_SIZE,
   applyImportBatch,
   applySavedColumnMapping,
+  classifyCsvMovementKind,
   collectDateSamples,
   collectNumberSamples,
   DATE_SAMPLE_LIMIT,
@@ -10,7 +12,9 @@ import {
   detectDelimiter,
   detectHeaderRow,
   detectNumberFormat,
+  guessColumnIndices,
   indicesToColumnMapping,
+  isTransferCsvRow,
   NUMBER_SAMPLE_LIMIT,
   parseCsvRows,
   parseFormattedDate,
@@ -90,7 +94,7 @@ test('collects 2 malformed rows and 3 non-EUR rows with exact row numbers and co
 
   // Verify exact 1-based row numbers and failing column names
   assert.deepEqual(
-    result.errors.map(e => ({ row: e.rowNumber, col: e.column, kind: e.kind })),
+    result.errors.map((e) => ({ row: e.rowNumber, col: e.column, kind: e.kind })),
     [
       { row: 3, col: 'Valuta', kind: 'non_eur' },
       { row: 4, col: 'Data', kind: 'malformed' },
@@ -153,8 +157,16 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
     defaultCurrency: 'EUR',
     skipInvalidRows: true,
     columns: indicesToColumnMapping(headers, {
-      date: 0, label: 1, amount: 2, debit: -1, credit: -1,
-      currency: 3, fee: -1, state: -1, type: -1, externalId: -1,
+      date: 0,
+      label: 1,
+      amount: 2,
+      debit: -1,
+      credit: -1,
+      currency: 3,
+      fee: -1,
+      state: -1,
+      type: -1,
+      externalId: -1,
     }),
   }
 
@@ -167,13 +179,36 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
 
   const initialLedger: Ledger = {
     accounts: [{ id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 100000 }],
-    movements: [{ id: 'manual-1', account: 'acc-1', date: '2026-01-01', label: 'Manuale', cents: -5000, kind: 'expense' }],
+    movements: [
+      {
+        id: 'manual-1',
+        account: 'acc-1',
+        date: '2026-01-01',
+        label: 'Manuale',
+        cents: -5000,
+        kind: 'expense',
+      },
+    ],
     spaces: [],
   }
 
   const importedMovements = [
-    { id: 'csv-1', account: 'acc-1', date: '2026-01-05', label: 'Stipendio', cents: 200000, kind: 'income' as const },
-    { id: 'csv-2', account: 'acc-1', date: '2026-01-06', label: 'Affitto', cents: -80000, kind: 'expense' as const },
+    {
+      id: 'csv-1',
+      account: 'acc-1',
+      date: '2026-01-05',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income' as const,
+    },
+    {
+      id: 'csv-2',
+      account: 'acc-1',
+      date: '2026-01-06',
+      label: 'Affitto',
+      cents: -80000,
+      kind: 'expense' as const,
+    },
   ]
 
   const afterImport = applyImportBatch(initialLedger, {
@@ -191,8 +226,8 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
   assert.equal(afterImport.importBatches?.[0].netCents, 120000)
   assert.deepEqual(afterImport.importMappings?.['acc-1'], savedProfile)
 
-  const balanceAfterImport = afterImport.accounts[0].opening +
-    afterImport.movements.reduce((s, m) => s + m.cents, 0)
+  const balanceAfterImport =
+    afterImport.accounts[0].opening + afterImport.movements.reduce((s, m) => s + m.cents, 0)
   assert.equal(balanceAfterImport, 215000)
 
   const afterRollback = rollbackImportBatch(afterImport, 'batch-1')
@@ -200,8 +235,8 @@ test('saved column mapping pre-populates repeat imports and batch rollback resto
   assert.equal(afterRollback.movements[0].id, 'manual-1')
   assert.equal(afterRollback.importBatches?.length, 0)
 
-  const balanceAfterRollback = afterRollback.accounts[0].opening +
-    afterRollback.movements.reduce((s, m) => s + m.cents, 0)
+  const balanceAfterRollback =
+    afterRollback.accounts[0].opening + afterRollback.movements.reduce((s, m) => s + m.cents, 0)
   assert.equal(balanceAfterRollback, 95000)
 })
 
@@ -224,6 +259,67 @@ test('date and money parsers validate formats strictly', () => {
   assert.equal(detectNumberFormat(['1,234.56', '-45.20']), '1,234.56')
 })
 
+test('classifies Italian and English transfer rows by Tipo movimento or description while preserving duplicate hashes', async () => {
+  assert.equal(isTransferCsvRow('TRANSFER', 'To Savings'), true)
+  assert.equal(isTransferCsvRow('Giroconto', 'Conto Deposito'), true)
+  assert.equal(isTransferCsvRow('TOPUP', 'Apple Pay'), true)
+  assert.equal(isTransferCsvRow('TOP-UP', 'Card'), true)
+  assert.equal(isTransferCsvRow('', 'Ricarica Revolut'), true)
+  assert.equal(isTransferCsvRow('', 'Bonifico interno'), true)
+  assert.equal(isTransferCsvRow('', 'Trasferimento fondi'), true)
+  assert.equal(isTransferCsvRow('CARD_PAYMENT', 'Esselunga Milano'), false)
+
+  assert.equal(classifyCsvMovementKind(-30000, 'TRANSFER', 'Revolut'), 'expense')
+  assert.equal(classifyCsvMovementKind(-30000, 'TRANSFER', 'Revolut', true), 'transfer')
+  assert.equal(classifyCsvMovementKind(-8450, 'CARD_PAYMENT', 'Esselunga Milano'), 'expense')
+  assert.equal(classifyCsvMovementKind(4500, 'REFUND', 'Rimborso treno'), 'income')
+
+  const csv = [
+    'Data,Descrizione,Tipo,Importo,Valuta',
+    '2026-12-10,Rimborso treno,REFUND,45.00,EUR',
+    '2026-12-11,Giroconto conto deposito,GIROCONTO,-200.00,EUR',
+    '2026-12-13,Esselunga Milano,CARD_PAYMENT,-84.50,EUR',
+    '2026-12-14,Ricarica Revolut,TOPUP,-300.00,EUR',
+    '2026-12-15,Bonifico interno risparmi,BONIFICO,-150.00,EUR',
+    '2026-12-16,To Brokerage,TRANSFER,-100.00,EUR',
+  ].join('\n')
+
+  const first = await prepareHistoryWithOptions(csv, 'acc-ing', [], {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+  })
+
+  assert.equal(first.errors.length, 0)
+  assert.equal(first.movements.length, 6)
+  // Only "giroconto" proves a transfer by itself; the other three are proposed.
+  assert.equal(first.transferCount, 1)
+  assert.equal(first.suggestedTransferIds.length, 3)
+  assert.deepEqual(
+    first.movements.map((m) => ({ label: m.label, kind: m.kind })),
+    [
+      { label: 'Rimborso treno', kind: 'income' },
+      { label: 'Giroconto conto deposito', kind: 'transfer' },
+      { label: 'Esselunga Milano', kind: 'expense' },
+      { label: 'Ricarica Revolut', kind: 'expense' },
+      { label: 'Bonifico interno risparmi', kind: 'expense' },
+      { label: 'To Brokerage', kind: 'expense' },
+    ],
+  )
+
+  // Re-importing the exact same CSV detects every row as duplicate (SHA-256 fingerprint unchanged)
+  const second = await prepareHistoryWithOptions(csv, 'acc-ing', first.movements, {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+  })
+  assert.equal(second.movements.length, 0)
+  assert.equal(second.duplicates, 6)
+  assert.equal(second.transferCount, 0)
+})
+
 test('detectDelimiter scans incrementally across BOM, CRLF, preamble, and stops after 30 non-empty lines', () => {
   assert.equal(detectDelimiter(''), ',')
   assert.equal(detectDelimiter('\uFEFF   \r\n\n  '), ',')
@@ -231,10 +327,7 @@ test('detectDelimiter scans incrementally across BOM, CRLF, preamble, and stops 
     detectDelimiter('\uFEFFEstratto\r\n\r\nData;Descrizione;Importo\r\n01/01/2026;Test;10,00\r\n'),
     ';',
   )
-  assert.equal(
-    detectDelimiter('Date\tDescription\tAmount\r\n2026-01-01\tCoffee\t-3.50'),
-    '\t',
-  )
+  assert.equal(detectDelimiter('Date\tDescription\tAmount\r\n2026-01-01\tCoffee\t-3.50'), '\t')
   assert.equal(
     detectDelimiter('Date,Description,Amount\n2026-01-01,"Note;with;semicolons",-3.50'),
     ',',
@@ -376,4 +469,298 @@ test('prepareHistoryWithOptions skips format sample collection when explicit for
 
   assert.equal(auto.counts().dateReads, explicit.counts().dateReads + 2)
   assert.equal(auto.counts().amountReads, explicit.counts().amountReads + 2)
+})
+
+test('maps Description and Memo columns separately into label and notes, persists notes mapping, and skips duplicates on re-import', async () => {
+  const csv = [
+    'Date,Description,Memo,Amount,Currency',
+    '2026-12-01,Trenitalia,Biglietto trasferta #viaggio-roma #rimborso,-48.50,EUR',
+    '2026-12-02,Hotel Roma,Prenotazione hotel #viaggio-roma,-120.00,EUR',
+    '2026-12-03,Supermercato,,-32.10,EUR',
+  ].join('\n')
+
+  const first = await prepareHistoryWithOptions(csv, 'acc-memo', [])
+  assert.equal(first.errors.length, 0)
+  assert.equal(first.movements.length, 3)
+  assert.equal(first.movements[0].label, 'Trenitalia')
+  assert.equal(first.movements[0].notes, 'Biglietto trasferta #viaggio-roma #rimborso')
+  assert.equal(first.movements[1].label, 'Hotel Roma')
+  assert.equal(first.movements[1].notes, 'Prenotazione hotel #viaggio-roma')
+  assert.equal(first.movements[2].label, 'Supermercato')
+  assert.equal('notes' in first.movements[2], false)
+
+  // Re-importing the exact same CSV skips all 3 rows as duplicates (SHA-256 fingerprint preserved)
+  const second = await prepareHistoryWithOptions(csv, 'acc-memo', first.movements)
+  assert.equal(second.movements.length, 0)
+  assert.equal(second.duplicates, 3)
+
+  // SavedImportProfile persists and re-applies notes mapping across reordered headers
+  const headers = ['Date', 'Description', 'Memo', 'Amount', 'Currency']
+  const savedMapping = indicesToColumnMapping(headers, {
+    date: 0,
+    label: 1,
+    notes: 2,
+    amount: 3,
+    debit: -1,
+    credit: -1,
+    currency: 4,
+    fee: -1,
+    state: -1,
+    type: -1,
+    externalId: -1,
+  })
+  assert.equal(savedMapping.notes, 'Memo')
+  const reordered = applySavedColumnMapping(
+    ['Currency', 'Memo', 'Amount', 'Date', 'Description'],
+    savedMapping,
+  )
+  assert.equal(reordered.label, 4)
+  assert.equal(reordered.notes, 1)
+})
+
+// Import as main did: "Memo" was the description and there was no notes column.
+async function importedBeforeNotes(csv: string, account: string) {
+  const headers = csv.split('\n')[0].split(',')
+  const columns = { ...guessColumnIndices(headers), label: headers.indexOf('Memo'), notes: -1 }
+  return (await prepareHistoryWithOptions(csv, account, [], { columns })).movements
+}
+
+for (const headers of [
+  'Date,Payee,Memo,Amount',
+  'Date,Memo,Payee,Amount',
+  'Date,Narrative,Memo,Amount',
+]) {
+  test(`reimporting ${headers} recognizes movements saved with Memo as description`, async () => {
+    const names = headers.split(',')
+    const row = (values: Record<string, string>) => names.map((name) => values[name]).join(',')
+    const csv = [
+      headers,
+      row({
+        Date: '2026-12-01',
+        Payee: 'Bar Uno',
+        Narrative: 'Bar Uno',
+        Memo: 'Carta 1234',
+        Amount: '-3.00',
+      }),
+      row({
+        Date: '2026-12-02',
+        Payee: 'Forno Due',
+        Narrative: 'Forno Due',
+        Memo: 'Carta 1234',
+        Amount: '-7.50',
+      }),
+    ].join('\n')
+    const existing = await importedBeforeNotes(csv, 'acc-legacy')
+    assert.equal(existing.length, 2)
+
+    const again = await prepareHistoryWithOptions(csv, 'acc-legacy', existing)
+    assert.equal(again.movements.length, 0)
+    assert.equal(again.duplicates, 2)
+  })
+}
+
+test('the Memo comparison keeps movements that really differ', async () => {
+  const header = 'Date,Payee,Memo,Amount'
+  const old = [header, '2026-12-01,Bar Uno,Carta 1234,-3.00'].join('\n')
+  const existing = await importedBeforeNotes(old, 'acc-legacy')
+
+  // Same day, amount and memo twice: the archive only covers one of them.
+  const twice = [
+    header,
+    '2026-12-01,Bar Uno,Carta 1234,-3.00',
+    '2026-12-01,Bar Due,Carta 1234,-3.00',
+  ].join('\n')
+  const partial = await prepareHistoryWithOptions(twice, 'acc-legacy', existing)
+  assert.equal(partial.duplicates, 1)
+  assert.deepEqual(
+    partial.movements.map((m) => m.label),
+    ['Bar Due'],
+  )
+
+  // Importing the same file once more adds nothing.
+  const repeat = await prepareHistoryWithOptions(twice, 'acc-legacy', [
+    ...existing,
+    ...partial.movements,
+  ])
+  assert.equal(repeat.movements.length, 0)
+  assert.equal(repeat.duplicates, 2)
+
+  // Another date or amount with the same memo is a new movement.
+  const other = [
+    header,
+    '2026-12-02,Bar Uno,Carta 1234,-3.00',
+    '2026-12-01,Bar Uno,Carta 1234,-4.00',
+  ].join('\n')
+  const fresh = await prepareHistoryWithOptions(other, 'acc-legacy', existing)
+  assert.equal(fresh.movements.length, 2)
+
+  // Movements saved with Payee as description never match a different payee through the memo.
+  const current = await prepareHistoryWithOptions(old, 'acc-new', [])
+  const payee = [header, '2026-12-01,Bar Due,Carta 1234,-3.00'].join('\n')
+  const different = await prepareHistoryWithOptions(payee, 'acc-new', current.movements)
+  assert.equal(different.movements.length, 1)
+})
+
+test('a row already known by its payee does not use up the Memo match of another row', async () => {
+  const header = 'Date,Payee,Memo,Amount'
+  const existing = await importedBeforeNotes(
+    [header, '2026-12-01,Bar Uno,Carta 1234,-3.00'].join('\n'),
+    'acc-mixed',
+  )
+  const added = await prepareHistoryWithOptions(
+    [header, '2026-12-01,Bar Due,Carta 1234,-3.00'].join('\n'),
+    'acc-mixed',
+    [],
+  )
+  const both = [
+    header,
+    '2026-12-01,Bar Due,Carta 1234,-3.00',
+    '2026-12-01,Bar Uno,Carta 1234,-3.00',
+  ].join('\n')
+
+  const again = await prepareHistoryWithOptions(both, 'acc-mixed', [
+    ...existing,
+    ...added.movements,
+  ])
+  assert.equal(again.movements.length, 0)
+  assert.equal(again.duplicates, 2)
+})
+
+test('imports USD CSV into a USD account without non_eur errors and flags GBP rows with expected currency message', async () => {
+  const usdCsv = [
+    'Date,Description,Amount,Currency',
+    '2026-04-01,Client Invoice,1250.00,USD',
+    '2026-04-02,Cloud Hosting,-$49.99,USD',
+  ].join('\n')
+
+  const usdResult = await prepareHistoryWithOptions(usdCsv, 'acc-usd', [], {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+    expectedCurrency: 'USD',
+  })
+
+  assert.equal(usdResult.errors.length, 0)
+  assert.equal(usdResult.nonEurCount, 0)
+  assert.equal(usdResult.movements.length, 2)
+  assert.equal(usdResult.movements[0].cents, 125_000)
+  assert.equal(usdResult.movements[1].cents, -4_999)
+  assert.equal(usdResult.netCents, 120_001)
+
+  const gbpCsv = [
+    'Date,Description,Amount,Currency',
+    '2026-04-03,London Tube,-6.50,GBP',
+    '2026-04-04,US Coffee,-4.25,USD',
+  ].join('\n')
+
+  const mismatchResult = await prepareHistoryWithOptions(gbpCsv, 'acc-usd', [], {
+    delimiter: ',',
+    headerRow: 0,
+    dateFormat: 'YYYY-MM-DD',
+    numberFormat: '1,234.56',
+    expectedCurrency: 'USD',
+  })
+
+  assert.equal(mismatchResult.movements.length, 1)
+  assert.equal(mismatchResult.errors.length, 1)
+  assert.equal(mismatchResult.nonEurCount, 1)
+  assert.equal(mismatchResult.errors[0].kind, 'non_eur')
+  assert.match(mismatchResult.errors[0].reason, /GBP/)
+  assert.match(mismatchResult.errors[0].reason, /USD/)
+})
+
+async function expectedCsvId(account: string, identity: unknown[]): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(JSON.stringify([account, identity])),
+  )
+  return (
+    'csv-' +
+    Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  )
+}
+
+test('batched SHA-256 hashing matches direct digest for content and externalId identities and preserves skipped/duplicate counts', async () => {
+  const csv = [
+    'Data,Descrizione,Importo,Valuta,Stato,Tipo,ID',
+    '2026-04-01,Caffe,-2.50,EUR,COMPLETED,CARD,',
+    '2026-04-01,Caffe,-2.50,EUR,PENDING,CARD,',
+    '2026-04-01,Caffe,-2.50,EUR,COMPLETED,CARD,',
+    '2026-04-02,Bonifico,100.00,EUR,COMPLETED,TRANSFER,EXT-001',
+    '2026-04-03,Bonifico duplicato,100.00,EUR,COMPLETED,TRANSFER,EXT-001',
+  ].join('\n')
+
+  const result = await prepareHistoryWithOptions(csv, 'acc-hash', [])
+
+  assert.equal(result.rows, 5)
+  assert.equal(result.skipped, 1)
+  assert.equal(result.duplicates, 1)
+  assert.equal(result.errors.length, 0)
+  assert.equal(result.movements.length, 3)
+
+  const fingerprint = JSON.stringify(['2026-04-01', 'Caffe', -250, 'CARD'])
+  const expectedFirst = await expectedCsvId('acc-hash', ['content', fingerprint, 1])
+  const expectedSecond = await expectedCsvId('acc-hash', ['content', fingerprint, 2])
+  const expectedExternal = await expectedCsvId('acc-hash', ['external', 'EXT-001'])
+
+  assert.equal(result.movements[0].id, expectedFirst)
+  assert.equal(result.movements[1].id, expectedSecond)
+  assert.equal(result.movements[2].id, expectedExternal)
+  assert.equal(result.movements[2].label, 'Bonifico')
+})
+
+test('handles empty header-only CSV, single-row CSV, and multi-chunk boundaries without dropping rows', async () => {
+  const emptyCsv = 'Data,Descrizione,Importo,Valuta'
+  const emptyResult = await prepareHistoryWithOptions(emptyCsv, 'acc-empty', [])
+  assert.equal(emptyResult.rows, 0)
+  assert.equal(emptyResult.movements.length, 0)
+  assert.equal(emptyResult.duplicates, 0)
+  assert.equal(emptyResult.skipped, 0)
+  assert.equal(emptyResult.dateRange, null)
+
+  const singleCsv = 'Data,Descrizione,Importo,Valuta\n2026-05-01,Singolo,-10.00,EUR'
+  const singleResult = await prepareHistoryWithOptions(singleCsv, 'acc-single', [])
+  assert.equal(singleResult.rows, 1)
+  assert.equal(singleResult.movements.length, 1)
+  assert.equal(singleResult.movements[0].cents, -1000)
+
+  const boundaryCounts = [
+    HASH_CHUNK_SIZE - 1,
+    HASH_CHUNK_SIZE,
+    HASH_CHUNK_SIZE + 1,
+    HASH_CHUNK_SIZE * 2 + 7,
+  ]
+  for (const count of boundaryCounts) {
+    const lines = ['Data,Descrizione,Importo,Valuta,ID']
+    for (let i = 0; i < count; i++) {
+      const day = String((i % 28) + 1).padStart(2, '0')
+      const month = String((Math.floor(i / 28) % 12) + 1).padStart(2, '0')
+      lines.push(`2026-${month}-${day},Row ${i},-1.00,EUR,`)
+    }
+    const csv = lines.join('\n')
+    const first = await prepareHistoryWithOptions(csv, 'acc-chunk', [])
+    assert.equal(first.rows, count)
+    assert.equal(first.movements.length, count)
+    assert.equal(first.duplicates, 0)
+    assert.equal(first.netCents, -count * 100)
+
+    const reimport = await prepareHistoryWithOptions(csv, 'acc-chunk', first.movements)
+    assert.equal(reimport.movements.length, 0)
+    assert.equal(reimport.duplicates, count)
+  }
+
+  // Cross-chunk duplicate externalId: row 0 (chunk 0) vs row HASH_CHUNK_SIZE (chunk 1)
+  const crossChunkLines = ['Data,Descrizione,Importo,Valuta,ID']
+  for (let i = 0; i <= HASH_CHUNK_SIZE; i++) {
+    const extId = i === 0 || i === HASH_CHUNK_SIZE ? 'SHARED-EXT' : `UNIQ-${i}`
+    const label =
+      i === 0 ? 'First Winner' : i === HASH_CHUNK_SIZE ? 'Second Duplicate' : `Item ${i}`
+    crossChunkLines.push(`2026-06-01,${label},-5.00,EUR,${extId}`)
+  }
+  const crossChunk = await prepareHistoryWithOptions(crossChunkLines.join('\n'), 'acc-cross', [])
+  assert.equal(crossChunk.rows, HASH_CHUNK_SIZE + 1)
+  assert.equal(crossChunk.movements.length, HASH_CHUNK_SIZE)
+  assert.equal(crossChunk.duplicates, 1)
+  assert.equal(crossChunk.movements[0].label, 'First Winner')
 })

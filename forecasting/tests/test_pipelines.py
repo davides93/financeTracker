@@ -17,6 +17,9 @@ from forecasting.market_data import (
     DEFAULT_CACHE_DIR as MARKET_DATA_DEFAULT_CACHE_DIR,
 )
 from forecasting.market_data import (
+    DEFAULT_WORKERS as MARKET_DATA_DEFAULT_WORKERS,
+)
+from forecasting.market_data import (
     download,
 )
 from forecasting.market_data import (
@@ -25,6 +28,9 @@ from forecasting.market_data import (
 from forecasting.recover_history import main as recover_main
 from forecasting.resolve import (
     DEFAULT_CACHE_DIR as RESOLVE_DEFAULT_CACHE_DIR,
+)
+from forecasting.resolve import (
+    DEFAULT_WORKERS as RESOLVE_DEFAULT_WORKERS,
 )
 from forecasting.resolve import (
     main as resolve_main,
@@ -536,6 +542,22 @@ class MarketDataConcurrencyTests(unittest.TestCase):
             self.assertNotEqual(ctx.exception.code, 0)
             self.assertFalse(bad_out.exists())
 
+    def test_market_data_exports_default_workers_and_help_text(self):
+        self.assertEqual(MARKET_DATA_DEFAULT_WORKERS, 5)
+        stdout = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["market_data", "--help"]),
+            patch("sys.stdout", new=stdout),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            market_data_main()
+        self.assertEqual(ctx.exception.code, 0)
+        normalized_help = " ".join(stdout.getvalue().split())
+        self.assertIn(
+            "Maximum concurrent Yahoo Finance downloads (default: 5)",
+            normalized_help,
+        )
+
 
 class ResolveConcurrencyTests(unittest.TestCase):
     def _make_fake_yf(self, quotes_by_isin, delay_s=0.0, fail_isins=None):
@@ -892,6 +914,22 @@ class ResolveConcurrencyTests(unittest.TestCase):
                 resolve_main()
             self.assertNotEqual(ctx.exception.code, 0)
             self.assertFalse(bad_out.exists())
+
+    def test_resolve_exports_default_workers_and_help_text(self):
+        self.assertEqual(RESOLVE_DEFAULT_WORKERS, 5)
+        stdout = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["resolve", "--help"]),
+            patch("sys.stdout", new=stdout),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            resolve_main()
+        self.assertEqual(ctx.exception.code, 0)
+        normalized_help = " ".join(stdout.getvalue().split())
+        self.assertIn(
+            "Maximum concurrent Yahoo Finance ISIN searches (default: 5)",
+            normalized_help,
+        )
 
 
 if __name__ == "__main__":

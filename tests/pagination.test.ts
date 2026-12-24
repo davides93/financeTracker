@@ -95,6 +95,14 @@ function countListItems(html: string): number {
   return (html.match(/<li[\s>]/g) ?? []).length
 }
 
+function countTableBodyRows(html: string): number {
+  const tbodyMatch = html.match(
+    /<table class="csv-table movements-table">[\s\S]*?<tbody>([\s\S]*?)<\/tbody>/,
+  )
+  if (!tbodyMatch) return 0
+  return (tbodyMatch[1].match(/<tr[\s>]/g) ?? []).length
+}
+
 test('pagination helpers slice incrementally by 100 and clamp bounds', () => {
   assert.equal(DEFAULT_PAGE_SIZE, 100)
   const items = Array.from({ length: 250 }, (_, i) => i)
@@ -155,10 +163,12 @@ describe('10,000-movement rendering bounds and benchmark', async () => {
 
   test('PrivateLedger bounds initial render to 100 rows while preserving full 10,000-row totals', () => {
     const expectedExpenses = movements
-      .filter(m => m.kind === 'expense')
+      .filter((m) => m.kind === 'expense')
       .reduce((sum, m) => sum - m.cents, 0)
-    const formattedExpenses = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
-      .format(expectedExpenses / 100)
+    const formattedExpenses = new Intl.NumberFormat('it-IT', {
+      style: 'currency',
+      currency: 'EUR',
+    }).format(expectedExpenses / 100)
 
     for (const page of ['Panoramica', 'Spese'] as const) {
       const html = renderToStaticMarkup(
@@ -169,13 +179,38 @@ describe('10,000-movement rendering bounds and benchmark', async () => {
           onLock: () => {},
         }),
       )
-      const liCount = countListItems(html)
-      assert.equal(liCount, 100, `${page} should mount 100 <li> elements initially`)
-      assert.ok(liCount * 8 <= 800, `${page} movement DOM nodes (${liCount * 8}) must stay <= 800`)
-      assert.ok(html.includes('Mostrati 100 di 10000 movimenti'), `${page} should display pagination summary`)
+      const rowCount = countTableBodyRows(html)
+      assert.equal(rowCount, 100, `${page} should mount 100 table <tr> rows initially`)
+      assert.ok(
+        rowCount * 8 <= 800,
+        `${page} movement DOM nodes (${rowCount * 8}) must stay <= 800`,
+      )
+      assert.ok(
+        html.includes('Mostrati 100 di 10000 movimenti'),
+        `${page} should display consolidated pagination summary`,
+      )
+      assert.equal(
+        (html.match(/Mostrati 100 di 10000 movimenti/g) ?? []).length,
+        1,
+        `${page} should display movement count once rather than repeating it`,
+      )
       assert.ok(html.includes('Mostra altri'), `${page} should display Mostra altri button`)
-      assert.ok(html.includes(`${FIXTURE_SIZE} movimenti`), `${page} should display full 10,000 movement count`)
-      assert.ok(html.includes(formattedExpenses), `${page} should display exact total periodExpenses`)
+      assert.ok(
+        html.includes(`${FIXTURE_SIZE} movimenti`),
+        `${page} should display full 10,000 movement count`,
+      )
+      assert.ok(
+        html.includes(formattedExpenses),
+        `${page} should display exact total periodExpenses`,
+      )
+      assert.ok(
+        html.includes('<table class="csv-table movements-table">'),
+        `${page} should render structured movements table`,
+      )
+      assert.ok(
+        html.includes('Spesa') && html.includes('Entrata'),
+        `${page} should render localized type badges`,
+      )
     }
   })
 
@@ -187,7 +222,11 @@ describe('10,000-movement rendering bounds and benchmark', async () => {
         save: async () => {},
       }),
     )
-    assert.equal(countListItems(portfolioHtml), 0, 'Portfolio should mount 0 <li> nodes when Directa <details> is collapsed')
+    assert.equal(
+      countListItems(portfolioHtml),
+      0,
+      'Portfolio should mount 0 <li> nodes when Directa <details> is collapsed',
+    )
     assert.ok(portfolioHtml.includes(`Storico Directa · ${FIXTURE_SIZE} movimenti`))
 
     const revolutHtml = renderToStaticMarkup(
@@ -196,25 +235,41 @@ describe('10,000-movement rendering bounds and benchmark', async () => {
         save: async () => {},
       }),
     )
-    assert.equal(countListItems(revolutHtml), 0, 'RevolutInvestments should mount 0 <li> nodes when <details> are collapsed')
+    assert.equal(
+      countListItems(revolutHtml),
+      0,
+      'RevolutInvestments should mount 0 <li> nodes when <details> are collapsed',
+    )
     assert.ok(revolutHtml.includes(`${FIXTURE_SIZE} movimenti`))
   })
 
   test('benchmark verifies >98% DOM node reduction and faster render vs unbounded 10,000-row baseline', () => {
     const money = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
-    const renderUnboundedBaseline = () => renderToStaticMarkup(
-      React.createElement(
-        'ul',
-        null,
-        movements.map(m =>
-          React.createElement('li', { key: m.id }, `${m.date} · ${m.label} · Conto Principale · ${money.format(m.cents / 100)}`),
+    const renderUnboundedBaseline = () =>
+      renderToStaticMarkup(
+        React.createElement(
+          'ul',
+          null,
+          movements.map((m) =>
+            React.createElement(
+              'li',
+              { key: m.id },
+              `${m.date} · ${m.label} · Conto Principale · ${money.format(m.cents / 100)}`,
+            ),
+          ),
         ),
-      ),
-    )
+      )
 
     // Warm up JIT before timing
     renderUnboundedBaseline()
-    renderToStaticMarkup(React.createElement(PrivateLedger, { page: 'Panoramica', vault, onUnlock: () => {}, onLock: () => {} }))
+    renderToStaticMarkup(
+      React.createElement(PrivateLedger, {
+        page: 'Panoramica',
+        vault,
+        onUnlock: () => {},
+        onLock: () => {},
+      }),
+    )
 
     const baselineStart = performance.now()
     const baselineHtml = renderUnboundedBaseline()
@@ -223,7 +278,12 @@ describe('10,000-movement rendering bounds and benchmark', async () => {
 
     const optimizedStart = performance.now()
     const ledgerHtml = renderToStaticMarkup(
-      React.createElement(PrivateLedger, { page: 'Panoramica', vault, onUnlock: () => {}, onLock: () => {} }),
+      React.createElement(PrivateLedger, {
+        page: 'Panoramica',
+        vault,
+        onUnlock: () => {},
+        onLock: () => {},
+      }),
     )
     const portfolioHtml = renderToStaticMarkup(
       React.createElement(Portfolio, { showForecast: false, report, save: async () => {} }),
@@ -233,12 +293,13 @@ describe('10,000-movement rendering bounds and benchmark', async () => {
     )
     const optimizedMs = performance.now() - optimizedStart
 
-    const optimizedLis = countListItems(ledgerHtml) + countListItems(portfolioHtml) + countListItems(revolutHtml)
-    const reductionPct = ((baselineLis - optimizedLis) / baselineLis) * 100
+    const optimizedRows =
+      countTableBodyRows(ledgerHtml) + countListItems(portfolioHtml) + countListItems(revolutHtml)
+    const reductionPct = ((baselineLis - optimizedRows) / baselineLis) * 100
 
     assert.equal(baselineLis, FIXTURE_SIZE)
-    assert.equal(optimizedLis, 100)
-    assert.ok(reductionPct >= 98, `Expected >= 98% <li> reduction, got ${reductionPct.toFixed(2)}%`)
+    assert.equal(optimizedRows, 100)
+    assert.ok(reductionPct >= 98, `Expected >= 98% row reduction, got ${reductionPct.toFixed(2)}%`)
     assert.ok(
       optimizedMs < baselineMs,
       `Expected bounded render (${optimizedMs.toFixed(2)}ms) to be faster than unbounded baseline (${baselineMs.toFixed(2)}ms)`,

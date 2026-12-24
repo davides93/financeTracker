@@ -6,8 +6,19 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-DEFAULT_WORKERS = 5
-DEFAULT_CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "yfinance-tz"
+from ._yfinance_cli import (
+    DEFAULT_CACHE_DIR,
+    DEFAULT_WORKERS,
+    add_yfinance_cli_args,
+    configure_yfinance_cache,
+    validate_workers,
+)
+
+__all__ = [
+    "DEFAULT_CACHE_DIR",
+    "DEFAULT_WORKERS",
+    "main",
+]
 
 
 def _search_isin(yf_module, isin):
@@ -32,30 +43,17 @@ def main():
         help="Optional verified ISIN additions: symbol -> isin, name, source",
     )
     parser.add_argument("--output", required=True)
-    parser.add_argument(
-        "--workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-        help="Maximum concurrent Yahoo Finance ISIN searches (default: 5)",
-    )
-    parser.add_argument(
-        "--cache-dir",
-        default=str(DEFAULT_CACHE_DIR),
-        help="Persistent yfinance timezone cache directory",
+    add_yfinance_cli_args(
+        parser, "Maximum concurrent Yahoo Finance ISIN searches (default: 5)"
     )
     args = parser.parse_args()
-    if args.workers < 1:
-        parser.error("--workers must be at least 1")
-
-    import yfinance as yf
+    validate_workers(parser, args.workers)
 
     snapshot = json.loads(Path(args.snapshot).read_text())
     additions = json.loads(Path(args.identities).read_text()) if args.identities else {}
     root = Path(args.output)
     root.mkdir(parents=True, exist_ok=False)
-    cache_dir = Path(args.cache_dir)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    yf.set_tz_cache_location(str(cache_dir))
+    yf = configure_yfinance_cache(args.cache_dir)
 
     open_positions = [
         {**position, **additions.get(position["broker_ticker"], {})}

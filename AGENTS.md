@@ -9,7 +9,7 @@ Install the repository hooks with `npm run hooks:install` (or `node scripts/inst
 - **`.githooks/pre-commit`** runs automatically on `git commit`:
   - **Privacy and secrets**: `python3 scripts/check-privacy.py staged` (requires Python 3 and Gitleaks).
   - **Staged Python files (`*.py`)**: `ruff check` and `ruff format --check` (requires Ruff).
-  - **Staged frontend files (`*.ts`, `*.tsx`, `*.js`, `*.mjs`)**: `oxlint --deny-warnings` on staged files only (requires Node and `oxlint` via `npm ci` or on `PATH`).
+  - **Staged frontend files (`*.ts`, `*.tsx`, `*.js`, `*.mjs`, `*.css`)**: `oxlint --deny-warnings` on staged `*.ts`, `*.tsx`, `*.js`, and `*.mjs` files and `prettier --check` on staged `*.ts`, `*.tsx`, `*.js`, `*.mjs`, and `*.css` files (requires Node, `oxlint`, and `prettier` via `npm ci` or on `PATH`).
   - **Staged Rust files (`*.rs`)**: `cargo fmt --manifest-path src-tauri/Cargo.toml --check` (requires Cargo and `rustfmt`).
 - **`.githooks/pre-push`** runs `python3 scripts/check-privacy.py push` before pushing.
 
@@ -57,12 +57,19 @@ cargo fmt --manifest-path src-tauri/Cargo.toml
 
 ```bash
 npm ci
+npm run format:check
 npm run lint
 npm test
 npm run build
 ```
 
-`npm run build` runs strict TypeScript project-reference typechecking (`tsc -b`, covering `src/`, `vite.config.ts`, and `tests/**/*.ts`) before the Vite production build; `npm run lint` runs `oxlint --deny-warnings`.
+To reformat frontend files before checking:
+
+```bash
+npm run format
+```
+
+`npm run format:check` runs `prettier --check .` against tracked `.ts`, `.tsx`, `.js`, `.mjs`, and `.css` files; `npm run build` runs strict TypeScript project-reference typechecking (`tsc -b`, covering `src/`, `vite.config.ts`, and `tests/**/*.ts`) before the Vite production build; `npm run lint` runs `oxlint --deny-warnings`.
 
 ### Python lint, format, and type check (Ruff and mypy)
 
