@@ -614,3 +614,18 @@ test('decrypts legacy vaults without goals or forecastSettings and persists new 
   assert.deepEqual(reopened.ledger.forecastSettings, nextLedger.forecastSettings)
   assert.deepEqual(reopened.ledger.goals, nextLedger.goals)
 })
+
+test('a tab left open cannot overwrite an archive created after a reset, whatever its number of saves', async () => {
+  const stale = await unlockVault(PASSPHRASE)
+  await resetVault()
+  const fresh = await unlockVault('passphrase-nuova-dopo-reset')
+  let ledger: Ledger = emptyLedger
+  for (let save = 0; save < 3; save++) {
+    await assert.rejects(() => stale.save(emptyLedger), /Archivio modificato/)
+    ledger = { ...ledger, accounts: [...ledger.accounts, { id: `a${save}`, name: `Conto ${save}`, provider: 'ING', opening: 1 }] }
+    await fresh.save(ledger)
+  }
+  await assert.rejects(() => stale.changePassphrase(PASSPHRASE, 'passphrase-vecchia-scheda'), /Archivio modificato/)
+  const reopened = await unlockVault('passphrase-nuova-dopo-reset')
+  assert.equal(reopened.ledger.accounts.length, 3)
+})

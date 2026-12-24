@@ -1,4 +1,5 @@
-import { clearStorage, readStorage, StorageError, writeStorage } from './vaultStorage.ts'
+import { clearStorage, readRevision, readStorage, StorageError, writeStorage } from './vaultStorage.ts'
+import type { StorageRevision } from './vaultStorage.ts'
 import { MAX_BACKUP_BYTES, MIN_PASSPHRASE_LENGTH } from './vaultGateState.ts'
 import { normalizeSavedValuation } from './revolutPricing.ts'
 import type { SavedValuation } from './revolutPricing.ts'
@@ -400,14 +401,14 @@ function toStorageError(cause: unknown, fallback: string): VaultError {
 }
 
 export async function resetVault() {
-  let raw: string | null
+  let expected: StorageRevision
   try {
-    raw = readStorage()
+    expected = readRevision()
   } catch (cause) {
     throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Ricarica la pagina e riprova.')
   }
   try {
-    await clearStorage(raw)
+    await clearStorage(expected)
   } catch (cause) {
     throw toStorageError(cause, 'Impossibile azzerare l’archivio locale. Verifica i permessi di archiviazione e riprova.')
   }
@@ -415,8 +416,10 @@ export async function resetVault() {
 
 export async function unlockVault(password: string, backup?: string, options?: UnlockOptions) {
   let raw: string | null
+  let revision: StorageRevision
   try {
     raw = readStorage()
+    revision = readRevision()
   } catch (cause) {
     throw toStorageError(cause, 'Impossibile leggere lo spazio locale del dispositivo. Ricarica la pagina e riprova.')
   }
@@ -453,7 +456,6 @@ export async function unlockVault(password: string, backup?: string, options?: U
     )
     : emptyLedger
 
-  let revision = raw
   let currentLedger = ledger
 
   async function save(next: Ledger, previous: Ledger = currentLedger) {
@@ -465,11 +467,10 @@ export async function unlockVault(password: string, backup?: string, options?: U
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encodeLedger(next))
     const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
     try {
-      await writeStorage(expected, serialized)
+      revision = await writeStorage(expected, serialized)
     } catch (cause) {
       throw toStorageError(cause, 'Impossibile salvare l’archivio nello spazio locale. Verifica lo spazio disponibile o le impostazioni di privacy del browser e riprova.')
     }
-    revision = serialized
     currentLedger = next
   }
 
@@ -485,15 +486,17 @@ export async function unlockVault(password: string, backup?: string, options?: U
     }
     const expected = revision
     let currentRaw: string | null
+    let currentRevision: StorageRevision
     try {
       currentRaw = readStorage()
+      currentRevision = readRevision()
     } catch (cause) {
       throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
     }
-    if (expected === null || currentRaw !== expected) {
+    if (currentRaw === null || currentRevision !== expected) {
       throw new VaultError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     }
-    const currentEnvelope = parseEnvelope(expected, false)
+    const currentEnvelope = parseEnvelope(currentRaw, false)
     const verifyKey = await deriveKey(currentPassword, currentEnvelope.salt)
     await decryptEnvelope(currentEnvelope, verifyKey, 'Passphrase attuale non corretta.')
 
@@ -502,25 +505,24 @@ export async function unlockVault(password: string, backup?: string, options?: U
     const nextIv = crypto.getRandomValues(new Uint8Array(12))
     const nextKey = await deriveKey(nextPassword, nextSalt)
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nextIv }, nextKey, encodeLedger(currentLedger))
-    let latestRaw: string | null
+    let latestRevision: StorageRevision
     try {
-      latestRaw = readStorage()
+      latestRevision = readRevision()
     } catch (cause) {
       throw toStorageError(cause, 'Impossibile accedere allo spazio locale del dispositivo. Riprova.')
     }
-    if (latestRaw !== expected) {
+    if (latestRevision !== expected) {
       throw new VaultError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
     }
     const serialized = JSON.stringify({ v: 2, salt: nextSaltBase64, iv: encodeBase64(nextIv), data: encodeBase64(new Uint8Array(data)) })
     try {
-      await writeStorage(expected, serialized)
+      revision = await writeStorage(expected, serialized)
     } catch (cause) {
       throw toStorageError(cause, 'Impossibile salvare l’archivio ricifrato nello spazio locale. Riprova.')
     }
     salt = nextSalt
     saltBase64 = nextSaltBase64
     key = nextKey
-    revision = serialized
   }
 
   if (!stored || fromBackup) await save(ledger)
