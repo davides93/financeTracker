@@ -78,7 +78,7 @@ export function Portfolio({ showForecast, report, save, onNavigate }: {
           }
           await save(next)
           setPreview(undefined)
-          reportErrors.clearAll()
+          reportErrors.clearErrors()
         })
       }}>
         <FormErrorSummary

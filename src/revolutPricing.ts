@@ -22,7 +22,69 @@ export type Valuation = {
   stale_quotes: boolean
   snapshot_warnings: boolean
 }
-
+export type SnapshotSummary = { first_transaction: string; last_transaction: string; transaction_count: number }
+export type SavedValuation = {
+  value: Valuation
+  previousInitialEur: number
+  snapshotSummary?: SnapshotSummary
+  confirmedAt: string
+  previousReport?: Report
+  snapshot?: RevolutSnapshot
+}
+function extractSnapshotSummary(source: unknown): SnapshotSummary | undefined {
+  if (!source || typeof source !== 'object') return undefined
+  const s = source as Record<string, unknown>
+  if (
+    typeof s.first_transaction === 'string' &&
+    typeof s.last_transaction === 'string' &&
+    typeof s.transaction_count === 'number' &&
+    Number.isFinite(s.transaction_count)
+  ) {
+    return {
+      first_transaction: s.first_transaction,
+      last_transaction: s.last_transaction,
+      transaction_count: s.transaction_count,
+    }
+  }
+  return undefined
+}
+export function getPreviousInitialEur(saved: { previousInitialEur?: number; previousReport?: Report }): number {
+  if (typeof saved.previousInitialEur === 'number' && Number.isFinite(saved.previousInitialEur)) {
+    return saved.previousInitialEur
+  }
+  const legacy = saved.previousReport?.config?.accounts?.revolut?.initial_eur
+  return typeof legacy === 'number' && Number.isFinite(legacy) ? legacy : 0
+}
+export function createSavedValuation(
+  value: Valuation,
+  previousReport: Report,
+  snapshot: RevolutSnapshot,
+  confirmedAt = new Date().toISOString(),
+): SavedValuation {
+  const rawPrevious = previousReport.config?.accounts?.revolut?.initial_eur
+  const previousInitialEur = typeof rawPrevious === 'number' && Number.isFinite(rawPrevious) ? rawPrevious : 0
+  return {
+    value,
+    previousInitialEur,
+    snapshotSummary: {
+      first_transaction: snapshot.first_transaction,
+      last_transaction: snapshot.last_transaction,
+      transaction_count: snapshot.transaction_count,
+    },
+    confirmedAt,
+  }
+}
+export function normalizeSavedValuation(saved: SavedValuation): SavedValuation {
+  const previousInitialEur = getPreviousInitialEur(saved)
+  const snapshotSummary = extractSnapshotSummary(saved.snapshotSummary) ?? extractSnapshotSummary(saved.snapshot)
+  const normalized: SavedValuation = {
+    value: saved.value,
+    previousInitialEur,
+    confirmedAt: saved.confirmedAt,
+  }
+  if (snapshotSummary) normalized.snapshotSummary = snapshotSummary
+  return normalized
+}
 const day = 86400000
 const ISO_CURRENCY_RE = /^[A-Z]{3}$/
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/
