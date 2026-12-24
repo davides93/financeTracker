@@ -4,6 +4,7 @@ import * as derivations from '../src/privateLedgerDerivations.ts'
 import * as imports from '../src/historyImport.ts'
 import * as operations from '../src/ledgerOperations.ts'
 import type { Ledger, Movement } from '../src/ledgerVault.ts'
+import { accountBalanceCents } from '../src/netWorth.ts'
 
 const accounts = () => [
   { id: 'a', name: 'Conto finto A', provider: 'finta', opening: 100_000 },
@@ -23,7 +24,7 @@ test('reconciliation compares the statement with the balance at its date', () =>
 
   const real = derivations.reconcileAccountBalance(ledger, { accountId: 'a', statementBalanceCents: 89_000, statementDate: '2026-12-10' })
   assert.equal(real.diffCents, -1_000)
-  assert.equal(operations.accountBalance(real.ledger, 'a'), 69_000)
+  assert.equal(accountBalanceCents(real.ledger, 'a'), 69_000)
 })
 
 async function importRows(rows: string[], existing: Movement[] = [], account = 'a') {
@@ -112,7 +113,7 @@ test('an earlier statement does not count the same missing expense twice', () =>
   const earlier = derivations.reconcileAccountBalance(later.ledger, { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-10' })
   assert.equal(earlier.diffCents, -5_000)
   assert.equal(earlier.later?.date, '2026-12-20')
-  assert.equal(operations.accountBalance(earlier.ledger, 'a'), 95_000)
+  assert.equal(accountBalanceCents(earlier.ledger, 'a'), 95_000)
   assert.deepEqual(earlier.ledger.movements.map(m => [m.date, m.cents]), [['2026-12-10', -5_000]])
   assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-20')
   assert.equal(earlier.ledger.accounts[0].lastReconciledBalanceCents, 95_000)
@@ -136,7 +137,7 @@ test('a later check that no longer matches does not hold back an earlier one', (
   const removed = operations.deleteMovement(later.ledger, later.adjustmentMovement!.id)
   const earlier = derivations.reconcileAccountBalance(removed, { accountId: 'a', statementBalanceCents: 99_000, statementDate: '2026-12-10' })
   assert.equal(earlier.later, null)
-  assert.equal(operations.accountBalance(earlier.ledger, 'a'), 99_000)
+  assert.equal(accountBalanceCents(earlier.ledger, 'a'), 99_000)
   assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-10')
 })
 
@@ -146,7 +147,7 @@ test('an expense added after a later check does not make an earlier check count 
     const added = operations.addMovement(later.ledger, { account: 'a', date, label: 'Spesa finta', amount: 1_000, kind: 'expense' })
     const earlier = derivations.reconcileAccountBalance(added, { accountId: 'a', statementBalanceCents: 95_000, statementDate: '2026-12-10' })
     assert.equal(derivations.accountBalanceAt(earlier.ledger, 'a', '2026-12-10'), 95_000)
-    assert.equal(operations.accountBalance(earlier.ledger, 'a'), 94_000)
+    assert.equal(accountBalanceCents(earlier.ledger, 'a'), 94_000)
     assert.equal(earlier.ledger.accounts[0].lastReconciledAt, '2026-12-20')
     assert.deepEqual(earlier.later, { date: '2026-12-20', balanceCents: 95_000, effect: 'stale' })
     const confirmed = derivations.reconcileAccountBalance(added, { accountId: 'a', statementBalanceCents: 100_000, statementDate: '2026-12-10' })
@@ -174,9 +175,9 @@ test('a real income with the same amount is linked only when the user says so', 
   const ledger = ledgerWith(row('out', 'a', '2026-12-01', -50_000, 'expense'), row('invoice', 'b', '2026-12-02', 50_000, 'income', 'Fattura finta'))
   assert.throws(() => toTransfer(ledger, 'out', 'a', 'b'), /Fattura finta/)
   const separate = toTransfer(ledger, 'out', 'a', 'b', operations.NEW_TRANSFER_LEG)
-  assert.equal(operations.accountBalance(separate, 'b'), 200_000)
+  assert.equal(accountBalanceCents(separate, 'b'), 200_000)
   assert.equal(separate.movements.find(m => m.id === 'invoice')?.kind, 'income')
-  assert.equal(operations.accountBalance(toTransfer(ledger, 'out', 'a', 'b', 'invoice'), 'b'), 150_000)
+  assert.equal(accountBalanceCents(toTransfer(ledger, 'out', 'a', 'b', 'invoice'), 'b'), 150_000)
   assert.throws(() => toTransfer(ledger, 'out', 'a', 'b', 'missing'), /non corrisponde/)
 })
 
