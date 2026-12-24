@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { formatCents } from './formatters'
 import type { Category, CategoryColorToken, Ledger } from './ledgerVault'
 import {
@@ -19,6 +19,7 @@ import {
   upsertCategoryBudget,
 } from './categoriesBudgets'
 import type { MonthlyCategoryBreakdown } from './categoriesBudgets'
+import { countUncategorizedMovements } from './privateLedgerDerivations'
 import { FormErrorSummary, FormField } from './FormField'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
@@ -245,11 +246,11 @@ export function CategoryManagementPanel({
   busy: boolean
   onUpdateLedger: (update: (current: Ledger) => Ledger, noticeMessage: string) => Promise<void>
 }) {
-  const categories = ledger.categories ?? []
+  const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const payeeRules = ledger.payeeRules ?? []
-  const budgets = ledger.budgets ?? []
-  const categoryMap = buildCategoryMap(categories)
-  const budgetByCategory = new Map(budgets.map(b => [b.categoryId, b]))
+  const budgets = useMemo(() => ledger.budgets ?? [], [ledger.budgets])
+  const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
+  const budgetByCategory = useMemo(() => new Map(budgets.map(b => [b.categoryId, b])), [budgets])
 
   const categoryErrors = useFieldErrors()
   const ruleErrors = useFieldErrors()
@@ -312,9 +313,10 @@ export function CategoryManagementPanel({
     setEditingCategoryId(null)
   }
 
-  const uncategorizedCount = ledger.movements.filter(
-    m => m.kind !== 'transfer' && (!m.categoryId || !categoryMap.has(m.categoryId)),
-  ).length
+  const uncategorizedCount = useMemo(
+    () => countUncategorizedMovements(ledger.movements, categoryMap),
+    [ledger.movements, categoryMap],
+  )
 
   return (
     <article className="panel investment-panel category-mgmt-panel">
