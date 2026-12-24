@@ -90,6 +90,22 @@ const day = 86400000
 const ISO_CURRENCY_RE = /^[A-Z]{3}$/
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/
 const MIC_RE = /^[A-Z0-9]{4}$/
+export function buildQuoteTemplate(snapshot: RevolutSnapshot, today = new Date().toISOString().slice(0, 10)): QuoteFile {
+  return {
+    as_of: today,
+    quotes: snapshot.positions
+      .filter(p => p.open)
+      .map(p => ({
+        broker_ticker: p.broker_ticker,
+        isin: p.isin ?? 'SOSTITUISCI_ISIN_12_CARATTERI',
+        ticker: 'SOSTITUISCI_TICKER_MERCATO',
+        market: 'SOSTITUISCI_MIC_4_CARATTERI',
+        currency: p.currency,
+        price: 0,
+        source: 'https://esempio.invalid/sostituisci-con-fonte-https',
+      })),
+  }
+}
 
 function isNonEmptyBoundedString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 500

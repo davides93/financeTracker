@@ -3,7 +3,7 @@ import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatCurrency, formatEur } from './formatters'
 import { formatItalianDate, formatItalianDateTime } from './formatDate'
-import { applyValuation, createSavedValuation, getPreviousInitialEur, parsePositiveNumber, parseQuotes, validateQuote, valueRevolut } from './revolutPricing'
+import { applyValuation, buildQuoteTemplate, createSavedValuation, getPreviousInitialEur, parsePositiveNumber, parseQuotes, validateQuote, valueRevolut } from './revolutPricing'
 import type { SavedValuation, SnapshotSummary, MissingPosition, Quote, QuoteFile, Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
 import { LiveStatus } from './LiveStatus'
@@ -67,10 +67,11 @@ function parseInlineQuote(position: MissingPosition, draft: InlineQuoteDraft): {
   return { quote: candidate }
 }
 
-export function RevolutValuation({ snapshot, report, saved, save, onNotify }: {
+export function RevolutValuation({ snapshot, report, saved, save, onNotify, embedded = false }: {
   snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
   save: (report: Report, saved: SavedValuation) => Promise<void>
   onNotify?: (message: string) => void
+  embedded?: boolean
 }) {
   const [preview, setPreview] = useState<{ baseQuotes: QuoteFile; baseValue: Valuation; snapshot: RevolutSnapshot; report: Report }>()
   const [inlineQuotes, setInlineQuotes] = useState<Record<string, InlineQuoteDraft>>({})
@@ -165,75 +166,97 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify }: {
     needsStaleAck ||
     needsWarningsAck
 
-  return <article className="panel investment-panel">
-    <h2 ref={headingRef} tabIndex={-1}>Valorizza le posizioni Revolut</h2>
-    <p>Carica le quotazioni JSON multi-valuta offline con tassi <code>fx_rates</code> verso EUR opzionali. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; puoi completare inline eventuali prezzi o cambi mancanti e confermare esplicitamente quotazioni datate o eventi societari nello storico.</p>
-    {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form noValidate onSubmit={event => {
-      event.preventDefault()
-      const file = new FormData(event.currentTarget).get('quotes')
-      setPreview(undefined)
-      resetOverrides()
-      clearError(); showStatus(''); showBlockers('')
-      if (!(file instanceof File) || !file.size) {
-        valuationErrors.setFieldError('quotes', 'Seleziona un file JSON di quotazioni.')
-        return
-      }
-      if (file.size > 500000) {
-        valuationErrors.setFieldError('quotes', 'Seleziona un JSON fino a 500 KB.')
-        return
-      }
-      valuationErrors.clearErrors()
-      void run(async () => {
-        try {
-          const baseQuotes = parseQuotes(await file.text())
-          const baseValue = valueRevolut(snapshot, baseQuotes)
-          setPreview({ baseQuotes, baseValue, snapshot, report })
-          const openCount = snapshot.positions.filter(p => p.open).length
-          const totalLabel = baseValue.blockers.length ? 'Subtotale coperto' : 'Totale'
-          const missingPart = baseValue.missing.length > 0 ? ` · Mancanti: ${baseValue.missing.join(', ')}` : ''
-          showStatus(
-            `Anteprima valorizzazione al ${baseValue.as_of}: copertura ${baseValue.rows.length}/${openCount} posizioni · ${totalLabel} ${formatEur(baseValue.total_eur)}${missingPart}.`,
-          )
-          if (baseValue.blockers.length > 0) {
-            showBlockers(`Blocchi alla valorizzazione (${baseValue.blockers.length}): ${baseValue.blockers.join(' ')}`)
-          }
-        } catch (e) {
-          valuationErrors.setFieldError('quotes', e instanceof Error ? e.message : 'File non valido.')
-        }
-      })
-    }}>
-      <FormErrorSummary
-        errors={valuationErrors.errors}
-        fieldLabels={valuationFieldLabels}
-        fieldId={valuationErrors.fieldId}
-        submitCount={valuationErrors.submitCount}
-        actionLabel="continuare"
-      />
-      <FormField label="Quotazioni JSON" id={valuationErrors.fieldId('quotes')} error={valuationErrors.errors.quotes}>
-        {props => (
-          <input
-            {...props}
-            name="quotes"
-            type="file"
-            accept=".json,application/json"
-            required
-            disabled={busy}
-            onChange={() => {
-              valuationErrors.clearField('quotes')
-              resetOverrides()
-            }}
-          />
-        )}
-      </FormField>
-      <div className="form-submit-slot">
-        <button ref={analyzeButtonRef} className="connect" disabled={busy}>Anteprima valorizzazione</button>
+  const Wrapper = embedded ? 'div' : 'article'
+  const wrapperClass = embedded ? `drawer-step-card${snapshot && report ? ' is-active' : ''}` : 'panel investment-panel'
+
+  function downloadTemplate() {
+    if (!snapshot) return
+    const template = buildQuoteTemplate(snapshot)
+    const blob = new Blob([`${JSON.stringify(template, null, 2)}\n`], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `revolut-quotazioni-modello-${template.as_of}.json`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  return <Wrapper className={wrapperClass}>
+    {embedded
+      ? <h4 ref={headingRef} tabIndex={-1} className="drawer-step-title">2. Valorizza posizioni</h4>
+      : <h2 ref={headingRef} tabIndex={-1}>Valorizza le posizioni Revolut</h2>}
+    <p className="drawer-muted-note">Carica le quotazioni JSON multi-valuta offline con tassi <code>fx_rates</code> verso EUR opzionali. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; puoi completare inline eventuali prezzi o cambi mancanti e confermare esplicitamente quotazioni datate o eventi societari nello storico.</p>
+    {!snapshot || !report ? <p className="drawer-muted-note">{!snapshot && !report ? 'Salva prima lo storico Revolut e un rapporto investimenti.' : !snapshot ? 'Completa il passo 1 salvando gli estratti Revolut.' : 'Importa un rapporto investimenti nella sezione sopra per valorizzare Revolut.'}</p> : <>
+      <div className="drawer-inline-actions">
+        <button type="button" className="quiet-button" disabled={busy} onClick={downloadTemplate}>Scarica modello JSON</button>
       </div>
-    </form>}
+      <form noValidate onSubmit={event => {
+        event.preventDefault()
+        const file = new FormData(event.currentTarget).get('quotes')
+        setPreview(undefined)
+        resetOverrides()
+        clearError(); showStatus(''); showBlockers('')
+        if (!(file instanceof File) || !file.size) {
+          valuationErrors.setFieldError('quotes', 'Seleziona un file JSON di quotazioni.')
+          return
+        }
+        if (file.size > 500000) {
+          valuationErrors.setFieldError('quotes', 'Seleziona un JSON fino a 500 KB.')
+          return
+        }
+        valuationErrors.clearErrors()
+        void run(async () => {
+          try {
+            const baseQuotes = parseQuotes(await file.text())
+            const baseValue = valueRevolut(snapshot, baseQuotes)
+            setPreview({ baseQuotes, baseValue, snapshot, report })
+            const openCount = snapshot.positions.filter(p => p.open).length
+            const totalLabel = baseValue.blockers.length ? 'Subtotale coperto' : 'Totale'
+            const missingPart = baseValue.missing.length > 0 ? ` · Mancanti: ${baseValue.missing.join(', ')}` : ''
+            showStatus(
+              `Anteprima valorizzazione al ${baseValue.as_of}: copertura ${baseValue.rows.length}/${openCount} posizioni · ${totalLabel} ${formatEur(baseValue.total_eur)}${missingPart}.`,
+            )
+            if (baseValue.blockers.length > 0) {
+              showBlockers(`Blocchi alla valorizzazione (${baseValue.blockers.length}): ${baseValue.blockers.join(' ')}`)
+            }
+          } catch (e) {
+            valuationErrors.setFieldError('quotes', e instanceof Error ? e.message : 'File non valido.')
+          }
+        })
+      }}>
+        <FormErrorSummary
+          errors={valuationErrors.errors}
+          fieldLabels={valuationFieldLabels}
+          fieldId={valuationErrors.fieldId}
+          submitCount={valuationErrors.submitCount}
+          actionLabel="continuare"
+        />
+        <FormField label="Quotazioni JSON" id={valuationErrors.fieldId('quotes')} error={valuationErrors.errors.quotes}>
+          {props => (
+            <input
+              {...props}
+              name="quotes"
+              type="file"
+              accept=".json,application/json"
+              required
+              disabled={busy}
+              onChange={() => {
+                valuationErrors.clearField('quotes')
+                resetOverrides()
+              }}
+            />
+          )}
+        </FormField>
+        <div className="form-submit-slot">
+          <button ref={analyzeButtonRef} className="connect" disabled={busy}>Anteprima valorizzazione</button>
+        </div>
+      </form>
+    </>}
     <LiveStatus politeness="assertive" message={error} announcementKey={errorSeq} className="operational-alert" />
     <LiveStatus politeness="assertive" visuallyHidden message={blockersAnnouncement.text} announcementKey={blockersAnnouncement.seq} />
     <LiveStatus politeness="assertive" visuallyHidden message={stale ? 'Storico o rapporto cambiato: genera una nuova anteprima.' : ''} />
     <LiveStatus politeness="polite" visuallyHidden message={statusAnnouncement.text} announcementKey={statusAnnouncement.seq} />
-    {preview && computedValue && <>
+    {preview && computedValue && <div className="drawer-preview-block">
       <h3>Anteprima · {formatItalianDate(computedValue.as_of)}</h3>
       <p>Copertura {computedValue.rows.length}/{preview.snapshot.positions.filter(p => p.open).length} posizioni · cassa {formatEur(computedValue.cash_eur)} · {computedValue.blockers.length ? 'Subtotale coperto' : 'Totale'} {formatEur(computedValue.total_eur)}</p>
       {computedValue.cash_breakdown.some(c => c.currency !== 'EUR') && (
@@ -414,8 +437,8 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify }: {
         }}>Conferma valorizzazione e ricalcola scenari</button>
         <button type="button" className="quiet-button" disabled={busy} onClick={() => { focusHandoff.arm(); setPreview(undefined); resetOverrides(); showStatus(''); showBlockers('') }}>Scarta valorizzazione</button>
       </div>
-    </>}
-    {saved && <details><summary>Ultima valorizzazione confermata · {formatItalianDate(saved.value.as_of)} · {formatEur(saved.value.total_eur)}</summary>
+    </div>}
+    {saved && <details className="drawer-details"><summary>Ultima valorizzazione confermata · {formatItalianDate(saved.value.as_of)} · {formatEur(saved.value.total_eur)}</summary>
       <p>Confermata il {formatItalianDateTime(saved.confirmedAt)}. Stima precedente conservata: {formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
       <ul>
         {saved.value.rows.map(r => {
@@ -433,5 +456,5 @@ export function RevolutValuation({ snapshot, report, saved, save, onNotify }: {
         })}
       </ul>
     </details>}
-  </article>
+  </Wrapper>
 }

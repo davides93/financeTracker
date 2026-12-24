@@ -1,6 +1,4 @@
 import { demoVault } from './demo'
-import { RevolutValuation } from './RevolutValuation'
-import { RevolutInvestments } from './RevolutInvestments'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import './App.css'
 import './controls.css'
@@ -396,9 +394,11 @@ function App() {
             onStartDemo={startDemo}
           />
         : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
-          {activeNav === 'Portafoglio' && <RevolutInvestments onNotify={notify} snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')} />}
-          {activeNav === 'Portafoglio' && <RevolutValuation onNotify={notify} snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />}
+        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')}
+            revolutSnapshot={vault.ledger.revolutInvestments}
+            revolutValuation={vault.ledger.revolutValuation}
+            saveRevolutSnapshot={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')}
+            saveRevolutValuation={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />
         </div>
         : <PrivateLedger
             page={activeNav}

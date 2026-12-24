@@ -3,7 +3,7 @@ import { LocalCopilotDrawer, LocalCopilotTrigger } from './LocalCopilot'
 import { LiveStatus } from './LiveStatus'
 import { formatPortfolioCopilotScope } from './localCopilotModel'
 import { PaginatedList } from './PaginatedList'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { formatEur, formatPac } from './formatters'
 import { formatItalianDate } from './formatDate'
 import { buildForecastChartGeometry } from './forecastChart'
@@ -13,6 +13,10 @@ import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import { useFocusHandoff } from './useFocusHandoff'
+import { RevolutInvestments } from './RevolutInvestments'
+import type { RevolutSnapshot } from './RevolutInvestments'
+import { RevolutValuation } from './RevolutValuation'
+import type { SavedValuation } from './RevolutValuation'
 import './Portfolio.css'
 
 const percent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 2 })
@@ -36,6 +40,10 @@ export function Portfolio({
   copilotOpen = false,
   onToggleCopilot,
   onCloseCopilot,
+  revolutSnapshot,
+  revolutValuation,
+  saveRevolutSnapshot,
+  saveRevolutValuation,
 }: {
   showForecast: boolean
   report?: Report
@@ -48,6 +56,10 @@ export function Portfolio({
   copilotOpen?: boolean
   onToggleCopilot?: () => void
   onCloseCopilot?: () => void
+  revolutSnapshot?: RevolutSnapshot
+  revolutValuation?: SavedValuation
+  saveRevolutSnapshot?: (snapshot: RevolutSnapshot) => Promise<void>
+  saveRevolutValuation?: (report: Report, saved: SavedValuation) => Promise<void>
 }) {
   const [preview, setPreview] = useState<Report>()
   const { busy, error, errorSeq, clearError, run } = useAsyncGuard('Importazione non riuscita.')
@@ -59,10 +71,17 @@ export function Portfolio({
   const copilotTriggerRef = useRef<HTMLButtonElement>(null)
   const [selected, setSelected] = useState('esempio')
   const [directaOpen, setDirectaOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [directaJsonOpen, setDirectaJsonOpen] = useState(false)
+  const [drawerNotice, setDrawerNotice] = useState('')
+  const headerTriggerRef = useRef<HTMLButtonElement>(null)
+  const lastTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const closeDrawerBtnRef = useRef<HTMLButtonElement>(null)
   const [prevShowForecast, setPrevShowForecast] = useState(showForecast)
   const showNotice = (text: string) => setNotice(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   // Un solo annuncio per salvataggio: la notifica dell'app, oppure l'avviso nella pagina se manca.
-  const announceSaved = (text: string) => { if (onNotify) onNotify(text); else showNotice(text) }
+  // La conferma resta visibile anche nel pannello, che copre la notifica della pagina.
+  const announceSaved = (text: string) => { setDrawerNotice(text); if (onNotify) onNotify(text); else showNotice(text) }
   const showPreviewStatus = (text: string) => setPreviewStatus(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
   if (prevShowForecast !== showForecast) {
     setPrevShowForecast(showForecast)
@@ -70,6 +89,7 @@ export function Portfolio({
     setNotice(prev => ({ text: '', seq: prev.seq }))
     setPreviewStatus(prev => ({ text: '', seq: prev.seq }))
     setDirectaOpen(false)
+    setDrawerOpen(false)
   }
   const reportErrors = useFieldErrors()
   const directaErrors = useFieldErrors()
@@ -83,6 +103,36 @@ export function Portfolio({
     fallbackRef: directaHeadingRef,
     ready: !preview && !busy,
   })
+  function openDrawer(trigger: HTMLButtonElement) {
+    lastTriggerRef.current = trigger
+    onCloseCopilot?.()
+    setDirectaJsonOpen(!report)
+    setDrawerNotice('')
+    setDrawerOpen(true)
+  }
+
+  function closeDrawer() {
+    setDrawerOpen(false)
+    const target = lastTriggerRef.current
+    if (target?.isConnected) target.focus()
+    else headerTriggerRef.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    closeDrawerBtnRef.current?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setDrawerOpen(false)
+      const target = lastTriggerRef.current
+      if (target?.isConnected) target.focus()
+      else headerTriggerRef.current?.focus()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [drawerOpen])
+
   function importReport(
     read: () => Promise<string>,
     previewOnly = false,
@@ -91,6 +141,7 @@ export function Portfolio({
   ) {
     return run(async () => {
       showNotice('')
+      setDrawerNotice('')
       const next = parsePortfolioReport(await read())
       if (previewOnly) {
         setPreview(next)
@@ -136,13 +187,28 @@ export function Portfolio({
           <span>Blocca archivio</span>
         </button>
       )}
-      {copilotAvailable && onToggleCopilot && (
+      {(!showForecast || (copilotAvailable && onToggleCopilot)) && (
         <div className="topbar-actions">
-          <LocalCopilotTrigger
-            open={copilotOpen}
-            onToggle={onToggleCopilot}
-            buttonRef={copilotTriggerRef}
-          />
+          {!showForecast && (
+            <button
+              ref={headerTriggerRef}
+              type="button"
+              className="connect"
+              aria-haspopup="dialog"
+              aria-expanded={drawerOpen}
+              aria-controls={drawerOpen ? 'portfolio-import-drawer' : undefined}
+              onClick={event => openDrawer(event.currentTarget)}
+            >
+              Aggiorna dati
+            </button>
+          )}
+          {copilotAvailable && onToggleCopilot && (
+            <LocalCopilotTrigger
+              open={copilotOpen}
+              onToggle={onToggleCopilot}
+              buttonRef={copilotTriggerRef}
+            />
+          )}
         </div>
       )}
     </header>
@@ -156,135 +222,8 @@ export function Portfolio({
         )}
       </div>
     )}
-    {!showForecast && <article className="panel investment-panel">
-      <h2>Importa rapporto investimenti</h2>
-      <p>Carica il file JSON esportato dal programma desktop Directa e Revolut. Il nuovo file sostituisce il rapporto precedente.</p>
-      <form noValidate onSubmit={event => {
-        event.preventDefault()
-        const file = new FormData(event.currentTarget).get('report')
-        if (!(file instanceof File) || !file.size) {
-          clearError()
-          reportErrors.setFieldError('report', 'Seleziona un file JSON.')
-          return
-        }
-        if (file.size > 3_000_000) {
-          clearError()
-          reportErrors.setFieldError('report', 'Seleziona un rapporto JSON fino a 3 MB.')
-          return
-        }
-        reportErrors.clearErrors()
-        void run(async () => {
-          showNotice('')
-          let next: Report
-          try {
-            next = parsePortfolioReport(await file.text())
-          } catch (err) {
-            reportErrors.setFieldError('report', err instanceof Error ? err.message : 'Rapporto JSON non valido.')
-            return
-          }
-          await save(next)
-          setPreview(undefined)
-          showPreviewStatus('')
-          reportErrors.clearErrors()
-          announceSaved('Rapporto investimenti salvato nell’archivio privato.')
-        })
-      }}>
-        <FormErrorSummary
-          errors={reportErrors.errors}
-          fieldLabels={reportFieldLabels}
-          fieldId={reportErrors.fieldId}
-          submitCount={reportErrors.submitCount}
-        />
-        <FormField label="Rapporto JSON" id={reportErrors.fieldId('report')} error={reportErrors.errors.report}>
-          {props => (
-            <input
-              {...props}
-              name="report"
-              type="file"
-              accept=".json,application/json"
-              required
-              onChange={() => reportErrors.clearField('report')}
-            />
-          )}
-        </FormField>
-        <div className="button-group">
-          <button type="submit" className="connect" disabled={busy}>Salva rapporto</button>
-          <button type="button" className="quiet-button" disabled={busy || nativeStorage} onClick={() => void importReport(async () => {
-            const response = await fetch('/api/portfolio')
-            if (!response.ok) throw new Error('Sincronizzazione dal computer non disponibile. Verifica che il programma desktop sia avviato.')
-            return response.text()
-          }, false, false, 'Rapporto investimenti importato e salvato nell’archivio privato.')}>Sincronizza dal computer</button>
-        </div>
-      </form>
-    </article>}
-    {!showForecast && <article className="panel investment-panel">
-      <h2 ref={directaHeadingRef} tabIndex={-1}>Importa CSV patrimoniale Directa</h2>{nativeStorage && <p>L’analisi diretta del CSV Directa è disponibile solo nella versione browser collegata al computer. Da qui puoi importare il rapporto JSON o un backup cifrato.</p>}
-      <p>Usa il file PatrimonioTotale esportato da Directa. L’anteprima aggiorna Directa mantenendo la stima Revolut e i piani di accumulo salvati.</p>
-      <form noValidate onSubmit={event => {
-        event.preventDefault()
-        const file = new FormData(event.currentTarget).get('directa')
-        setPreview(undefined)
-        showPreviewStatus('')
-        if (!(file instanceof File) || !file.size) {
-          clearError()
-          directaErrors.setFieldError('directa', 'Seleziona un file CSV Directa.')
-          return
-        }
-        if (file.size > 2_000_000) {
-          clearError()
-          directaErrors.setFieldError('directa', 'Seleziona un CSV fino a 2 MB.')
-          return
-        }
-        directaErrors.clearErrors()
-        void importReport(async () => {
-          const response = await fetch('/api/directa-preview', {
-            method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await file.arrayBuffer(),
-          })
-          if (!response.ok) throw new Error('Verifica il formato del file PatrimonioTotale e che il servizio sul computer sia attivo.')
-          return response.text()
-        }, true)
-      }}>
-        <FormErrorSummary
-          errors={directaErrors.errors}
-          fieldLabels={directaFieldLabels}
-          fieldId={directaErrors.fieldId}
-          submitCount={directaErrors.submitCount}
-          actionLabel="continuare"
-        />
-        <FormField label="CSV Directa" id={directaErrors.fieldId('directa')} error={directaErrors.errors.directa}>
-          {props => (
-            <input
-              {...props}
-              type="file"
-              name="directa"
-              accept=".csv,text/csv"
-              required
-              onChange={() => directaErrors.clearField('directa')}
-            />
-          )}
-        </FormField>
-        <div className="form-submit-slot">
-          <button ref={directaAnalyzeRef} className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
-        </div>
-      </form>
-      {preview?.directa_history && <div>
-        <p>Anteprima · Directa {formatEur(preview.config.accounts.directa.initial_eur)} al {formatItalianDate(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
-        <div className="button-group">
-          <button type="button" className="connect" disabled={busy} onClick={() => {
-            const payload = { ...preview, config: { ...preview.config, currency: 'EUR' } }
-            void importReport(
-              async () => JSON.stringify(payload),
-              false,
-              true,
-              'Aggiornamento Directa confermato e salvato nell’archivio privato.',
-            )
-          }}>Conferma aggiornamento Directa</button>
-          <button type="button" className="quiet-button" disabled={busy} onClick={() => { directaFocusHandoff.arm(); setPreview(undefined); showPreviewStatus('') }}>Scarta anteprima</button>
-        </div>
-      </div>}
-    </article>}
-    <LiveStatus politeness="assertive" message={error} announcementKey={errorSeq} className="operational-alert" />
-    <LiveStatus politeness="polite" message={notice.text} announcementKey={notice.seq} />
+    <LiveStatus politeness="assertive" message={error} announcementKey={errorSeq} visuallyHidden />
+    <LiveStatus politeness="polite" visuallyHidden message={notice.text} announcementKey={notice.seq} />
     <LiveStatus politeness="polite" visuallyHidden message={previewStatus.text} announcementKey={previewStatus.seq} />
     {!report && (showForecast ? (
       <article className="panel investment-panel guided-empty-state">
@@ -297,9 +236,12 @@ export function Portfolio({
         )}
       </article>
     ) : (
-      <article className="panel investment-panel guided-empty-state">
-        <h2>Nessun rapporto importato</h2>
-        <p>Carica un rapporto JSON o un CSV patrimoniale Directa nei pannelli qui sopra per visualizzare posizioni, allocazione e scenari a cinque anni.</p>
+      <article className="panel investment-panel portfolio-empty-state">
+        <h2>Nessun rapporto salvato</h2>
+        <p>Importa il rapporto JSON, il CSV patrimoniale Directa o gli estratti Revolut per visualizzare saldi e scenari a cinque anni.</p>
+        <div className="drawer-inline-actions">
+          <button type="button" className="connect" onClick={event => openDrawer(event.currentTarget)}>Aggiorna dati</button>
+        </div>
       </article>
     ))}
     {report && <>
@@ -430,6 +372,218 @@ export function Portfolio({
           <p className="forecast-note">Scenari deterministici prima delle imposte personali. Il modello AI rimane in sperimentazione.</p>
         </div>
       </article>}
+    </>}
+    {!showForecast && drawerOpen && <>
+      <div className="portfolio-drawer-backdrop" aria-hidden="true" onClick={closeDrawer} />
+      <aside
+        id="portfolio-import-drawer"
+        className="portfolio-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="portfolio-drawer-title"
+      >
+        <div className="portfolio-drawer-header">
+          <h2 id="portfolio-drawer-title">Aggiorna dati</h2>
+          <button
+            ref={closeDrawerBtnRef}
+            type="button"
+            className="portfolio-drawer-close"
+            aria-label="Chiudi pannello"
+            onClick={closeDrawer}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 18 18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        {drawerNotice && <p className="portfolio-drawer-notice">{drawerNotice}</p>}
+        <div className="portfolio-drawer-body">
+          <div className="drawer-accordion">
+            <button
+              type="button"
+              className="drawer-accordion-trigger"
+              aria-expanded={directaJsonOpen}
+              aria-controls="directa-json-section"
+              onClick={() => setDirectaJsonOpen(open => !open)}
+            >
+              <span>Rapporto JSON e CSV Directa</span>
+              <svg
+                className={directaJsonOpen ? 'drawer-chevron is-open' : 'drawer-chevron'}
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            {directaJsonOpen && (
+              <div id="directa-json-section" className="drawer-accordion-content">
+                <section className="drawer-subsection">
+                  <h3>Importa rapporto investimenti</h3>
+                  <p className="drawer-muted-note">Carica il file JSON esportato dal programma desktop Directa e Revolut. Il nuovo file sostituisce il rapporto precedente.</p>
+                  <form noValidate onSubmit={event => {
+                    event.preventDefault()
+                    const file = new FormData(event.currentTarget).get('report')
+                    if (!(file instanceof File) || !file.size) {
+                      clearError()
+                      reportErrors.setFieldError('report', 'Seleziona un file JSON.')
+                      return
+                    }
+                    if (file.size > 3_000_000) {
+                      clearError()
+                      reportErrors.setFieldError('report', 'Seleziona un rapporto JSON fino a 3 MB.')
+                      return
+                    }
+                    reportErrors.clearErrors()
+                    void run(async () => {
+                      showNotice('')
+                      setDrawerNotice('')
+                      let next: Report
+                      try {
+                        next = parsePortfolioReport(await file.text())
+                      } catch (err) {
+                        reportErrors.setFieldError('report', err instanceof Error ? err.message : 'Rapporto JSON non valido.')
+                        return
+                      }
+                      await save(next)
+                      setPreview(undefined)
+                      showPreviewStatus('')
+                      reportErrors.clearErrors()
+                      announceSaved('Rapporto investimenti salvato nell’archivio privato.')
+                    })
+                  }}>
+                    <FormErrorSummary
+                      errors={reportErrors.errors}
+                      fieldLabels={reportFieldLabels}
+                      fieldId={reportErrors.fieldId}
+                      submitCount={reportErrors.submitCount}
+                    />
+                    <FormField label="Rapporto JSON" id={reportErrors.fieldId('report')} error={reportErrors.errors.report}>
+                      {props => (
+                        <input
+                          {...props}
+                          name="report"
+                          type="file"
+                          accept=".json,application/json"
+                          required
+                          disabled={busy}
+                          onChange={() => reportErrors.clearField('report')}
+                        />
+                      )}
+                    </FormField>
+                    <div className="drawer-inline-actions">
+                      <button type="submit" className="connect" disabled={busy}>Salva rapporto</button>
+                      <button type="button" className="quiet-button" disabled={busy || nativeStorage} onClick={() => void importReport(async () => {
+                        const response = await fetch('/api/portfolio')
+                        if (!response.ok) throw new Error('Sincronizzazione dal computer non disponibile. Verifica che il programma desktop sia avviato.')
+                        return response.text()
+                      }, false, false, 'Rapporto investimenti importato e salvato nell’archivio privato.')}>Sincronizza dal computer</button>
+                    </div>
+                  </form>
+                </section>
+                <section className="drawer-subsection">
+                  <h3 ref={directaHeadingRef} tabIndex={-1}>Importa CSV patrimoniale Directa</h3>
+                  {nativeStorage && <p className="drawer-muted-note">L’analisi diretta del CSV Directa è disponibile solo nella versione browser collegata al computer. Da qui puoi importare il rapporto JSON o un backup cifrato.</p>}
+                  <p className="drawer-muted-note">Usa il file PatrimonioTotale esportato da Directa. L’anteprima aggiorna Directa mantenendo la stima Revolut e i piani di accumulo salvati.</p>
+                  <form noValidate onSubmit={event => {
+                    event.preventDefault()
+                    const file = new FormData(event.currentTarget).get('directa')
+                    setPreview(undefined)
+                    showPreviewStatus('')
+                    if (!(file instanceof File) || !file.size) {
+                      clearError()
+                      directaErrors.setFieldError('directa', 'Seleziona un file CSV Directa.')
+                      return
+                    }
+                    if (file.size > 2_000_000) {
+                      clearError()
+                      directaErrors.setFieldError('directa', 'Seleziona un CSV fino a 2 MB.')
+                      return
+                    }
+                    directaErrors.clearErrors()
+                    void importReport(async () => {
+                      const response = await fetch('/api/directa-preview', {
+                        method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: await file.arrayBuffer(),
+                      })
+                      if (!response.ok) throw new Error('Verifica il formato del file PatrimonioTotale e che il servizio sul computer sia attivo.')
+                      return response.text()
+                    }, true)
+                  }}>
+                    <FormErrorSummary
+                      errors={directaErrors.errors}
+                      fieldLabels={directaFieldLabels}
+                      fieldId={directaErrors.fieldId}
+                      submitCount={directaErrors.submitCount}
+                      actionLabel="continuare"
+                    />
+                    <FormField label="CSV Directa" id={directaErrors.fieldId('directa')} error={directaErrors.errors.directa}>
+                      {props => (
+                        <input
+                          {...props}
+                          type="file"
+                          name="directa"
+                          accept=".csv,text/csv"
+                          required
+                          disabled={busy || nativeStorage}
+                          onChange={() => directaErrors.clearField('directa')}
+                        />
+                      )}
+                    </FormField>
+                    <div className="form-submit-slot">
+                      <button ref={directaAnalyzeRef} className="connect" disabled={busy || nativeStorage}>Analizza CSV Directa</button>
+                    </div>
+                  </form>
+                  {preview?.directa_history && <div className="drawer-preview-block">
+                    <p>Anteprima · Directa {formatEur(preview.config.accounts.directa.initial_eur)} al {formatItalianDate(preview.directa_history.through)} · {preview.directa_history.valuations} valorizzazioni · {preview.directa_history.movements.length} movimenti</p>
+                    <div className="drawer-inline-actions">
+                      <button type="button" className="connect" disabled={busy} onClick={() => {
+                        const payload = { ...preview, config: { ...preview.config, currency: 'EUR' } }
+                        void importReport(
+                          async () => JSON.stringify(payload),
+                          false,
+                          true,
+                          'Aggiornamento Directa confermato e salvato nell’archivio privato.',
+                        )
+                      }}>Conferma aggiornamento Directa</button>
+                      <button type="button" className="quiet-button" disabled={busy} onClick={() => { directaFocusHandoff.arm(); setPreview(undefined); showPreviewStatus('') }}>Scarta anteprima</button>
+                    </div>
+                  </div>}
+                </section>
+                {error && <p className="operational-alert">{error}</p>}
+              </div>
+            )}
+          </div>
+          {(saveRevolutSnapshot || saveRevolutValuation) && (
+            <section className="drawer-revolut-section" aria-label="Revolut Investimenti e Valorizzazione">
+              <h3 className="drawer-section-title">Revolut Investimenti e Valorizzazione</h3>
+              {saveRevolutSnapshot && (
+                <RevolutInvestments
+                  embedded
+                  snapshot={revolutSnapshot}
+                  save={saveRevolutSnapshot}
+                  onNotify={onNotify && announceSaved}
+                />
+              )}
+              {saveRevolutValuation && (
+                <RevolutValuation
+                  embedded
+                  snapshot={revolutSnapshot}
+                  report={report}
+                  saved={revolutValuation}
+                  save={saveRevolutValuation}
+                  onNotify={onNotify && announceSaved}
+                />
+              )}
+            </section>
+          )}
+        </div>
+      </aside>
     </>}
     {copilotAvailable && copilotOpen && (
       <LocalCopilotDrawer

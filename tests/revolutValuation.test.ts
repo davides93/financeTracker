@@ -4,6 +4,7 @@ import type { RevolutSnapshot } from '../src/RevolutInvestments.tsx'
 import type { Report } from '../src/portfolioReport.ts'
 import {
   applyValuation,
+  buildQuoteTemplate,
   createSavedValuation,
   getPreviousInitialEur,
   normalizeSavedValuation,
@@ -396,6 +397,44 @@ test('inline quote and FX validation helpers reject non-positive numbers and uns
   }))
 })
 
+test('buildQuoteTemplate generates starter JSON for open positions only with safe placeholders', () => {
+  const mixedSnapshot: RevolutSnapshot = {
+    ...snapshot,
+    positions: [
+      { broker_ticker: 'VWCE', quantity: '3.5', currency: 'EUR', open: true },
+      { broker_ticker: 'CLOSED', quantity: '0', currency: 'EUR', open: false },
+      { broker_ticker: 'SXR8', quantity: '1.2', currency: 'EUR', open: true },
+    ],
+  }
+  const template = buildQuoteTemplate(mixedSnapshot, '2026-11-06')
+  assert.equal(template.as_of, '2026-11-06')
+  assert.equal(template.quotes.length, 2)
+  assert.deepEqual(template.quotes.map(q => ({ broker_ticker: q.broker_ticker, currency: q.currency })), [
+    { broker_ticker: 'VWCE', currency: 'EUR' },
+    { broker_ticker: 'SXR8', currency: 'EUR' },
+  ])
+  for (const entry of template.quotes) {
+    assert.ok(entry.isin.length > 0 && entry.ticker.length > 0 && entry.market.length > 0)
+    assert.equal(entry.price, 0)
+    assert.ok(entry.source.startsWith('https://'))
+  }
+  // Unedited placeholders must remain rejected by strict parseQuotes validation.
+  assert.throws(() => parseQuotes(JSON.stringify(template), '2026-11-06'))
+  // Filling placeholders produces a valid QuoteFile accepted by parseQuotes.
+  const filled: QuoteFile = {
+    ...template,
+    quotes: template.quotes.map((entry, idx) => ({
+      ...entry,
+      isin: `IE000000000${idx}`,
+      ticker: entry.broker_ticker,
+      market: 'XETR',
+      price: 100 + idx * 10,
+      source: 'https://example.com/synthetic-quote',
+    })),
+  }
+  const parsed = parseQuotes(JSON.stringify(filled), '2026-11-06')
+  assert.equal(parsed.quotes.length, 2)
+})
 test('parseQuotes reports clean JSON syntax and field-specific errors with 1-based index and ticker', () => {
   const baseQuote = quotes.quotes[0]
   assert.throws(
