@@ -24,7 +24,7 @@ export type SavedImportProfile = {
   headerRow: number
   dateFormat: CsvDateFormat
   numberFormat: CsvNumberFormat
-  defaultCurrency: 'EUR' | ''
+  defaultCurrency: string
   skipInvalidRows: boolean
   columns: CsvColumnMapping
 }
@@ -88,11 +88,16 @@ export type SharedRecurringSchedule = RecurringScheduleBase & {
 export type RecurringSchedule = PersonalRecurringSchedule | SharedRecurringSchedule
 export type AccountClassification = 'asset' | 'liability'
 export type AccountSubtype = 'checking' | 'savings' | 'credit_card' | 'loan' | 'other'
+export type FxRateToEur = {
+  rate: number
+  updatedAt: string
+}
 export type Account = {
   id: string
   name: string
   provider: string
   opening: number
+  currency?: string
   lastReconciledAt?: string
   lastReconciledBalanceCents?: number
   classification?: AccountClassification
@@ -135,6 +140,7 @@ export type Ledger = {
   payeeRules?: PayeeRule[]
   budgets?: CategoryBudget[]
   recurringSchedules?: RecurringSchedule[]
+  fxRatesToEur?: Record<string, FxRateToEur>
 }
 
 export type VaultErrorCode =
@@ -270,7 +276,11 @@ function parseLedger(plaintext: string): Ledger {
     !Array.isArray((parsed as Ledger).accounts) ||
     !Array.isArray((parsed as Ledger).movements) ||
     !Array.isArray((parsed as Ledger).spaces) ||
-    ((parsed as Ledger).recurringSchedules !== undefined && !Array.isArray((parsed as Ledger).recurringSchedules))
+    ((parsed as Ledger).recurringSchedules !== undefined && !Array.isArray((parsed as Ledger).recurringSchedules)) ||
+    ((parsed as Ledger).fxRatesToEur !== undefined &&
+      (typeof (parsed as Ledger).fxRatesToEur !== 'object' ||
+        (parsed as Ledger).fxRatesToEur === null ||
+        Array.isArray((parsed as Ledger).fxRatesToEur)))
   ) {
     throw new VaultError(
       'invalid-schema',

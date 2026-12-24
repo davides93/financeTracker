@@ -13,7 +13,16 @@ import { Icon } from './Icon'
 import { LiveStatus } from './LiveStatus'
 import { LocalCopilotDrawer, LocalCopilotTrigger } from './LocalCopilot'
 import { formatLedgerCopilotScope } from './localCopilotModel'
-import { formatCents, formatIsoDateIt, isValidIsoDate } from './formatters'
+import {
+  accountCurrency,
+  DEFAULT_CURRENCY,
+  formatCents,
+  formatFxRate,
+  formatIsoDateIt,
+  isValidIsoDate,
+  parseFxRate,
+  SUPPORTED_CURRENCIES,
+} from './formatters'
 import { formatItalianDate, formatItalianDateTime } from './formatDate'
 import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import {
@@ -24,6 +33,7 @@ import {
   bulkDeleteMovements,
   bulkUpdateMovements,
   canLinkAsTransfer,
+  CROSS_CURRENCY_TRANSFER_ERROR,
   deleteAccount,
   deleteMovement,
   deleteSharedExpense,
@@ -33,6 +43,7 @@ import {
   formatCentsInput,
   linkMovementsAsTransfer,
   parseCents,
+  setFxRatesToEur,
   unlinkTransfer,
   updateAccount,
   updateMovement,
@@ -56,6 +67,7 @@ import {
   ACCOUNT_CLASSIFICATION_LABELS,
   ACCOUNT_SUBTYPE_LABELS,
   computeNetWorth,
+  convertCentsToEur,
   defaultClassificationForProvider,
   getAccountClassification,
   spaceNetBalanceCents,
@@ -112,7 +124,7 @@ import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 const money = formatCents
-const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
+const signedMoney = (cents: number, currency?: string) => (cents > 0 ? `+${money(cents, currency)}` : money(cents, currency))
 const pctFormatter = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 const signedPct = (pct: number) => {
   const formatted = pctFormatter.format(Math.abs(pct))
@@ -123,11 +135,25 @@ const signedPct = (pct: number) => {
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 const PROVIDERS = ['ING', 'Revolut', 'American Express', 'Altro']
 
-function laterCheckNote({ date, balanceCents, effect }: LaterCheck): string {
+function laterCheckNote({ date, balanceCents, effect }: LaterCheck, currency: string): string {
   const day = formatIsoDateIt(date)
   if (effect === 'kept') return `Il saldo al ${day} non cambia.`
-  if (effect === 'restored') return `Il saldo al ${day} torna a ${money(balanceCents)}, come verificato.`
-  return `Il saldo al ${day} non coincide più con i ${money(balanceCents)} verificati: ricontrolla quell’estratto.`
+  if (effect === 'restored') return `Il saldo al ${day} torna a ${money(balanceCents, currency)}, come verificato.`
+  return `Il saldo al ${day} non coincide più con i ${money(balanceCents, currency)} verificati: ricontrolla quell’estratto.`
+}
+
+function currencyOptionsFor(code: string) {
+  return SUPPORTED_CURRENCIES.some(opt => opt.code === code)
+    ? SUPPORTED_CURRENCIES
+    : [{ code, label: code }, ...SUPPORTED_CURRENCIES]
+}
+
+function formatFxUpdatedLabel(updatedAt: string | undefined, today: string): string {
+  if (!updatedAt) return 'Tasso non impostato'
+  const isoDay = updatedAt.slice(0, 10)
+  if (isoDay === today) return 'Aggiornato oggi'
+  if (isValidIsoDate(isoDay)) return `Aggiornato il ${formatIsoDateIt(isoDay)}`
+  return 'Aggiornato'
 }
 
 function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
@@ -528,10 +554,16 @@ export function PrivateLedger({
   // Inline editing & confirmation states
   const [createNotes, setCreateNotes] = useState('')
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
+  const [editAccountCurrency, setEditAccountCurrency] = useState<string>(DEFAULT_CURRENCY)
+  const [newAccountCurrency, setNewAccountCurrency] = useState<string>(DEFAULT_CURRENCY)
+  const [fxRateDrafts, setFxRateDrafts] = useState<Record<string, string>>({})
+  const [fxRateError, setFxRateError] = useState('')
   const [deletingAccountId, setDeletingAccountId] = useState<string | null>(null)
   const [reassignTargetId, setReassignTargetId] = useState<string>('')
 
+  const [newMovementAccountId, setNewMovementAccountId] = useState<string>('')
   const [editingMovementId, setEditingMovementId] = useState<string | null>(null)
+  const [editMovementAccountId, setEditMovementAccountId] = useState<string>('')
   const [editMovementKind, setEditMovementKind] = useState<Movement['kind']>('expense')
   const [editNotes, setEditNotes] = useState('')
   const [editMovementTarget, setEditMovementTarget] = useState('')
@@ -564,6 +596,7 @@ export function PrivateLedger({
     setEditingMovementId(null)
     setEditingSpaceId(null)
     setEditingExpenseKey(null)
+    setFxRateError('')
     accountErrors.clearErrors()
     movementErrors.clearErrors()
     spaceErrors.clearErrors()
@@ -605,6 +638,30 @@ export function PrivateLedger({
   const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
+  const accountCurrencies = useMemo(
+    () => new Map(ledger.accounts.map(a => [a.id, accountCurrency(a)])),
+    [ledger.accounts],
+  )
+  const accountCurrencyById = (id: string) => accountCurrencies.get(id) ?? DEFAULT_CURRENCY
+  const foreignCurrencies = useMemo(
+    () => [...new Set(ledger.accounts.map(a => accountCurrency(a)).filter(c => c !== DEFAULT_CURRENCY))].sort(),
+    [ledger.accounts],
+  )
+  const hasForeignAccounts = foreignCurrencies.length > 0
+  const accountOptionLabel = (a: Account) => (hasForeignAccounts ? `${a.name} (${accountCurrency(a)})` : a.name)
+  const activeNewMovementAccountId = ledger.accounts.some(a => a.id === newMovementAccountId)
+    ? newMovementAccountId
+    : (ledger.accounts[0]?.id ?? '')
+  const activeNewMovementCurrency = accountCurrencyById(activeNewMovementAccountId)
+  const activeEditMovementCurrency = accountCurrencyById(editMovementAccountId)
+  const dynamicAccountFieldLabels = useMemo(
+    () => ({ ...accountFieldLabels, opening: `Saldo iniziale in ${newAccountCurrency}` }),
+    [newAccountCurrency],
+  )
+  const dynamicMovementFieldLabels = useMemo(
+    () => ({ ...movementFieldLabels, amount: `Importo in ${activeNewMovementCurrency}` }),
+    [activeNewMovementCurrency],
+  )
   const { totals: accountMovementTotals, counts: accountMovementCounts } = useMemo(
     () => buildAccountMovementStats(ledger.movements),
     [ledger.movements],
@@ -649,7 +706,7 @@ export function PrivateLedger({
     () => deriveDueSchedules(allSchedules, today, windowDays, { scope: 'shared' }),
     [allSchedules, today, windowDays],
   )
-  const { period, periodIncome, periodExpenses, periodNet, sortedPeriod } = useMemo(
+  const { period, periodIncome, periodExpenses, periodNet, periodExpensesCurrency, unpricedCurrencies, sortedPeriod } = useMemo(
     () => derivePeriodMovements(ledger.movements, filters.from, filters.through, {
       query: filters.query,
       account: filters.account,
@@ -658,8 +715,9 @@ export function PrivateLedger({
       categoryId: effectiveCategoryFilter,
       validCategoryIds,
       tags: effectiveSelectedTags,
+      eur: ledger,
     }),
-    [ledger.movements, filters.from, filters.through, filters.query, filters.account, filters.kind, accountNames, effectiveCategoryFilter, validCategoryIds, effectiveSelectedTags],
+    [ledger, filters.from, filters.through, filters.query, filters.account, filters.kind, accountNames, effectiveCategoryFilter, validCategoryIds, effectiveSelectedTags],
   )
   useEffect(() => {
     if (filterChangeCount === 0) return
@@ -736,6 +794,7 @@ export function PrivateLedger({
     setDeletingAccountId(null)
     setEditingAccountId(account.id)
     setEditClassification(classification)
+    setEditAccountCurrency(accountCurrency(account))
     setEditSubtype(account.subtype ?? (classification === 'liability' ? 'credit_card' : 'checking'))
   }
 
@@ -761,7 +820,7 @@ export function PrivateLedger({
       }
       await onCommit(
         result.ledger,
-        `Scadenza «${schedule.label}» registrata (${money(amountCents)}). Prossima scadenza: ${formatIsoDateIt(result.nextDueDate)}.`,
+        `Scadenza «${schedule.label}» registrata (${money(amountCents, schedule.scope === 'personal' ? accountCurrencyById(schedule.account) : undefined)}). Prossima scadenza: ${formatIsoDateIt(result.nextDueDate)}.`,
       )
     })
   }
@@ -1027,7 +1086,7 @@ export function PrivateLedger({
                 <strong className="net-worth-pillar-value">{money(netWorth.bankCashCents)}</strong>
                 <p className="net-worth-pillar-detail">
                   {netWorth.assetAccountCount > 0
-                    ? `${netWorth.assetAccountCount} ${netWorth.assetAccountCount === 1 ? 'conto' : 'conti'}${netWorth.assetAccountProviders.length > 0 ? ` · ${netWorth.assetAccountProviders.join(', ')}` : ''}`
+                    ? `${netWorth.assetAccountCount} ${netWorth.assetAccountCount === 1 ? 'conto' : 'conti'}${netWorth.assetAccountProviders.length > 0 ? ` · ${netWorth.assetAccountProviders.join(', ')}` : ''}${netWorth.convertedAccountCount > 0 ? ' · convertiti in EUR' : ''}`
                     : <>Nessun conto attivo · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Conti')}>Aggiungi in Conti</button> : 'aggiungi in Conti'}</>}
                 </p>
               </div>
@@ -1075,6 +1134,17 @@ export function PrivateLedger({
             </div>
           </div>
         </div>
+        {netWorth.unpricedAccounts.length > 0 && <div className="net-worth-fx-warning">
+          <p>
+            Tasso di cambio verso EUR mancante per <strong>{netWorth.unpricedCurrencies.join(', ')}</strong>:{' '}
+            {netWorth.unpricedAccounts.length === 1
+              ? `il conto «${netWorth.unpricedAccounts[0].accountName}» è escluso dal totale EUR.`
+              : `${netWorth.unpricedAccounts.length} conti in valuta estera sono esclusi dal totale EUR.`}
+          </p>
+          {onNavigate && <button type="button" className="quiet-button" onClick={() => onNavigate('Conti')}>
+            Imposta tassi in Conti
+          </button>}
+        </div>}
       </section>}
       {page === 'Panoramica' && <UpcomingSchedulesPanel
         dueItems={dueSchedules}
@@ -1100,6 +1170,8 @@ export function PrivateLedger({
           const currentBalance = balance(a.id, a.opening)
           const classification = getAccountClassification(a)
           const isLiability = classification === 'liability'
+          const cur = accountCurrency(a)
+          const converted = cur !== DEFAULT_CURRENCY ? convertCentsToEur(currentBalance, cur, ledger.fxRatesToEur) : null
           const movementCount = accountMovementCounts.get(a.id) ?? 0
           const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
           const isEditing = editingAccountId === a.id
@@ -1138,6 +1210,7 @@ export function PrivateLedger({
                   provider: field(d, 'provider'),
                   opening,
                   classification: editClassification,
+                  currency: editAccountCurrency,
                   subtype: editSubtype,
                 }),
                 () => {
@@ -1184,6 +1257,18 @@ export function PrivateLedger({
                   </select>
                 )}
               </FormField>
+              <FormField compact label="Valuta" id={editAccountErrors.fieldId('currency')}>
+                {props => (
+                  <select
+                    {...props}
+                    name="currency"
+                    value={editAccountCurrency}
+                    onChange={e => setEditAccountCurrency(e.target.value)}
+                  >
+                    {currencyOptionsFor(editAccountCurrency).map(opt => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
+                  </select>
+                )}
+              </FormField>
               <FormField compact label="Nome" id={editAccountErrors.fieldId('name')} error={editAccountErrors.errors.name}>
                 {props => (
                   <input
@@ -1196,7 +1281,7 @@ export function PrivateLedger({
                   />
                 )}
               </FormField>
-              <FormField compact label="Saldo iniziale in EUR" id={editAccountErrors.fieldId('opening')} error={editAccountErrors.errors.opening}>
+              <FormField compact label={`Saldo iniziale in ${editAccountCurrency}`} id={editAccountErrors.fieldId('opening')} error={editAccountErrors.errors.opening}>
                 {props => (
                   <input
                     {...props}
@@ -1270,9 +1355,20 @@ export function PrivateLedger({
                   >Elimina</button>
                 </div>
               </div>
-              <strong className={`investment-total${isLiability || currentBalance < 0 ? ' negative' : ''}`}>{money(currentBalance)}</strong>
+              <strong className={`investment-total${isLiability || currentBalance < 0 ? ' negative' : ''}`}>{money(currentBalance, cur)}</strong>
+              {cur !== DEFAULT_CURRENCY && (
+                converted ? (
+                  <p className="account-eur-equivalent">
+                    ≈ {money(converted.eurCents)} (1 {cur} = {formatFxRate(converted.rate)} EUR)
+                  </p>
+                ) : (
+                  <p className="account-fx-missing">
+                    Tasso {cur} → EUR mancante · escluso dal totale EUR
+                  </p>
+                )
+              )}
               <p className={`account-card-meta${isLiability ? ' account-meta-liability' : ''}`}>
-                {a.provider}{a.subtype ? ` · ${ACCOUNT_SUBTYPE_LABELS[a.subtype]}` : ''} · {ACCOUNT_CLASSIFICATION_LABELS[classification]} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale {money(a.opening)}
+                {a.provider}{a.subtype ? ` · ${ACCOUNT_SUBTYPE_LABELS[a.subtype]}` : ''} · {ACCOUNT_CLASSIFICATION_LABELS[classification]} · {cur} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale {money(a.opening, cur)}
                 {a.lastReconciledAt && (
                   <> · <span className="reconcile-verified">Verificato il {formatIsoDateIt(a.lastReconciledAt)}</span></>
                 )}
@@ -1302,7 +1398,7 @@ export function PrivateLedger({
                         })
                         const label = diffCents === 0
                           ? `Saldo di ${a.name} verificato al ${formatIsoDateIt(reconcileDateInput)}.`
-                          : `Saldo di ${a.name} riconciliato con rettifica di ${signedMoney(diffCents)}.${later ? ` ${laterCheckNote(later)}` : ''}`
+                          : `Saldo di ${a.name} riconciliato con rettifica di ${signedMoney(diffCents, cur)}.${later ? ` ${laterCheckNote(later, cur)}` : ''}`
                         await onCommit(next, label)
                         setCommitSeq(seq => seq + 1)
                         setReconcilingAccountId(null)
@@ -1310,7 +1406,7 @@ export function PrivateLedger({
                     }}
                   >
                     <label className="reconcile-field">
-                      <span>Saldo estratto conto (€)</span>
+                      <span>Saldo estratto conto ({cur === DEFAULT_CURRENCY ? '€' : cur})</span>
                       <input
                         type="text"
                         inputMode="decimal"
@@ -1345,11 +1441,11 @@ export function PrivateLedger({
                     <div className="reconcile-diff-slot" aria-live="polite">
                       {liveDiff !== null && (
                         <span className={`reconcile-diff${liveDiff === 0 ? ' is-zero' : liveDiff < 0 ? ' negative' : ' positive'}`}>
-                          Differenza: {liveDiff === 0 ? money(0) : signedMoney(liveDiff)}
+                          Differenza: {signedMoney(liveDiff, cur)}
                         </span>
                       )}
                       {laterVerified && (
-                        <small> {laterCheckNote(laterVerified)}</small>
+                        <small> {laterCheckNote(laterVerified, cur)}</small>
                       )}
                     </div>
                     <div className="reconcile-actions">
@@ -1426,6 +1522,66 @@ export function PrivateLedger({
           </article>
         )}
       </div>}
+
+      {page === 'Conti' && foreignCurrencies.length > 0 && <section className="panel investment-panel fx-rates-panel" aria-label="Tassi di cambio verso EUR">
+        <h2>Tassi di cambio verso EUR</h2>
+        <form className="fx-rates-form" noValidate onSubmit={event => {
+          event.preventDefault()
+          const nextRates: Record<string, number> = {}
+          for (const cur of foreignCurrencies) {
+            const stored = ledger.fxRatesToEur?.[cur]
+            // An untouched field keeps the stored number as it is, without re-reading the text.
+            if (stored && fxRateDrafts[cur] === undefined) {
+              nextRates[cur] = stored.rate
+              continue
+            }
+            const rawVal = fxRateDrafts[cur] ?? ''
+            if (!rawVal.trim()) {
+              setFxRateError(`Inserisci il tasso di cambio verso EUR per ${cur}.`)
+              return
+            }
+            const parsed = parseFxRate(rawVal)
+            if (!Number.isFinite(parsed)) {
+              setFxRateError(`Tasso non valido per ${cur}. Inserisci un numero positivo (es. 0,9200).`)
+              return
+            }
+            nextRates[cur] = parsed
+          }
+          setFxRateError('')
+          mutate(
+            'Tassi di cambio verso EUR aggiornati.',
+            current => setFxRatesToEur(current, nextRates),
+            () => setFxRateDrafts({}),
+          )
+        }}>
+          {foreignCurrencies.map(cur => {
+            const stored = ledger.fxRatesToEur?.[cur]
+            const value = fxRateDrafts[cur] ?? (stored ? formatFxRate(stored.rate) : '')
+            return <div className="fx-rate-row" key={cur}>
+              <label className="fx-rate-label">
+                <span>1 {cur} =</span>
+                <input
+                  className="fx-rate-input"
+                  name={`fx-${cur}`}
+                  inputMode="decimal"
+                  placeholder="0,9200"
+                  aria-label={`Tasso di cambio 1 ${cur} in EUR`}
+                  value={value}
+                  onChange={e => {
+                    setFxRateError('')
+                    setFxRateDrafts(prev => ({ ...prev, [cur]: e.target.value }))
+                  }}
+                />
+                <span>EUR</span>
+              </label>
+              <span className="fx-rate-updated">{formatFxUpdatedLabel(stored?.updatedAt, today)}</span>
+            </div>
+          })}
+          <button className="connect" disabled={busy}>Salva tassi</button>
+          <LiveStatus message={fxRateError} politeness="assertive" className="fx-rate-error" />
+        </form>
+      </section>}
+
       {page === 'Conti' && <article className="panel investment-panel">
         <h2>Aggiungi conto o carta</h2>
         <form noValidate onSubmit={event => {
@@ -1433,6 +1589,7 @@ export function PrivateLedger({
           const form = event.currentTarget
           const d = new FormData(form)
           const name = field(d, 'name')
+          const currency = field(d, 'currency') || newAccountCurrency
           const parsedOpening = parseCentsField(field(d, 'opening'))
           const nextErrors: FieldErrors = {}
           if (!name) nextErrors.name = 'Inserisci un nome per il conto.'
@@ -1450,18 +1607,19 @@ export function PrivateLedger({
           saveLedger(
             form,
             'Conto aggiunto.',
-            current => addAccount(current, { name, provider, opening, classification, subtype }),
+            current => addAccount(current, { name, provider, opening, classification, subtype, currency }),
             () => {
               accountErrors.clearErrors()
               setNewProvider('ING')
               setNewClassification('asset')
               setNewSubtype('checking')
+              setNewAccountCurrency(DEFAULT_CURRENCY)
             },
           )
         }}>
           <FormErrorSummary
             errors={accountErrors.errors}
-            fieldLabels={accountFieldLabels}
+            fieldLabels={dynamicAccountFieldLabels}
             fieldId={accountErrors.fieldId}
             submitCount={accountErrors.submitCount}
           />
@@ -1506,6 +1664,18 @@ export function PrivateLedger({
               </select>
             )}
           </FormField>
+          <FormField label="Valuta" id={accountErrors.fieldId('currency')}>
+            {props => (
+              <select
+                {...props}
+                name="currency"
+                value={newAccountCurrency}
+                onChange={e => setNewAccountCurrency(e.target.value)}
+              >
+                {SUPPORTED_CURRENCIES.map(opt => <option key={opt.code} value={opt.code}>{opt.label}</option>)}
+              </select>
+            )}
+          </FormField>
           <FormField label="Nome" id={accountErrors.fieldId('name')} error={accountErrors.errors.name}>
             {props => (
               <input
@@ -1517,7 +1687,7 @@ export function PrivateLedger({
               />
             )}
           </FormField>
-          <FormField label="Saldo iniziale in EUR" id={accountErrors.fieldId('opening')} error={accountErrors.errors.opening}>
+          <FormField label={`Saldo iniziale in ${newAccountCurrency}`} id={accountErrors.fieldId('opening')} error={accountErrors.errors.opening}>
             {props => (
               <>
               <input
@@ -1566,7 +1736,7 @@ export function PrivateLedger({
                 <div className="batch-meta">
                   <strong>{batch.fileName}</strong>
                   <span>
-                    {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {batch.rowCount} {movementLabel} · variazione {money(batch.netCents)}
+                    {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {batch.rowCount} {movementLabel} · variazione {formatCents(batch.netCents, accountCurrencyById(batch.account))}
                   </span>
                 </div>
                 {isConfirming ? (
@@ -1653,15 +1823,15 @@ export function PrivateLedger({
         <div className="period-summary" role="group" aria-label="Riepilogo del periodo filtrato">
           <div className="period-stat">
             <span>Entrate</span>
-            <strong className={periodIncome > 0 ? 'positive' : undefined}>{money(periodIncome)}</strong>
+            <strong className={periodIncome > 0 ? 'positive' : undefined}>{money(periodIncome, periodExpensesCurrency)}</strong>
           </div>
           <div className="period-stat">
             <span>Uscite</span>
-            <strong className={periodExpenses > 0 ? 'negative' : undefined}>{money(periodExpenses)}</strong>
+            <strong className={periodExpenses > 0 ? 'negative' : undefined}>{money(periodExpenses, periodExpensesCurrency)}</strong>
           </div>
           <div className="period-stat">
             <span>Flusso netto</span>
-            <strong className={periodNet > 0 ? 'positive' : periodNet < 0 ? 'negative' : undefined}>{signedMoney(periodNet)}</strong>
+            <strong className={periodNet > 0 ? 'positive' : periodNet < 0 ? 'negative' : undefined}>{signedMoney(periodNet, periodExpensesCurrency)}</strong>
           </div>
           <div className="period-stat">
             <span>Movimenti</span>
@@ -1669,6 +1839,9 @@ export function PrivateLedger({
             {movementsPage.hasMore && <small>{`Mostrati ${movementsPage.shown} di ${movementsPage.total} movimenti`}</small>}
           </div>
         </div>
+        {unpricedCurrencies.length > 0 && <p className="account-fx-missing">
+          Totali senza i movimenti in {unpricedCurrencies.join(', ')}: manca il tasso di cambio verso EUR.
+        </p>}
         <LiveStatus politeness="polite" visuallyHidden message={filterAnnouncement.text} announcementKey={filterAnnouncement.seq} />
         <div className="history-filters" role="search" aria-label="Filtra movimenti personali">
           <label className="filter-search">
@@ -1776,6 +1949,8 @@ export function PrivateLedger({
           const nextErrors: FieldErrors = {}
           if (kind === 'transfer' && (!target || target === account)) {
             nextErrors.target = 'Scegli un conto di destinazione diverso.'
+          } else if (kind === 'transfer' && accountCurrencyById(account) !== accountCurrencyById(target)) {
+            nextErrors.target = CROSS_CURRENCY_TRANSFER_ERROR
           }
           if (!date) nextErrors.date = 'Seleziona una data.'
           if (!label) nextErrors.label = 'Inserisci una descrizione per il movimento.'
@@ -1837,14 +2012,26 @@ export function PrivateLedger({
         }}>
           <FormErrorSummary
             errors={movementErrors.errors}
-            fieldLabels={movementFieldLabels}
+            fieldLabels={dynamicMovementFieldLabels}
             fieldId={movementErrors.fieldId}
             submitCount={movementErrors.submitCount}
           />
           <FormField label="Conto" id={movementErrors.fieldId('account')}>
             {props => (
-              <select {...props} name="account" onChange={() => movementErrors.clearField('target')}>
-                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              <select
+                {...props}
+                name="account"
+                value={activeNewMovementAccountId}
+                onChange={e => {
+                  setNewMovementAccountId(e.target.value)
+                  movementErrors.clearField('target')
+                }}
+              >
+                {ledger.accounts.map(a => (
+                  <option key={a.id} value={a.id}>
+                    {accountOptionLabel(a)}
+                  </option>
+                ))}
               </select>
             )}
           </FormField>
@@ -1861,7 +2048,11 @@ export function PrivateLedger({
             {props => (
               <select {...props} name="target" onChange={() => movementErrors.clearField('target')}>
                 <option value="">Scegli conto</option>
-                {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                {ledger.accounts.map(a => (
+                  <option key={a.id} value={a.id}>
+                    {accountOptionLabel(a)}
+                  </option>
+                ))}
               </select>
             )}
           </FormField>
@@ -1903,7 +2094,7 @@ export function PrivateLedger({
               />
             )}
           </FormField>
-          <FormField label="Importo in EUR" id={movementErrors.fieldId('amount')} error={movementErrors.errors.amount}>
+          <FormField label={`Importo in ${activeNewMovementCurrency}`} id={movementErrors.fieldId('amount')} error={movementErrors.errors.amount}>
             {props => (
               <input
                 {...props}
@@ -2206,6 +2397,8 @@ export function PrivateLedger({
                                 nextErrors.target = pair
                                   ? 'Scegli due conti diversi per il trasferimento.'
                                   : 'Scegli un conto di destinazione diverso.'
+                              } else if (target && accountCurrencyById(account) !== accountCurrencyById(target)) {
+                                nextErrors.target = CROSS_CURRENCY_TRANSFER_ERROR
                               }
                               if (!parsedAmount.ok) nextErrors.amount = parsedAmount.error
                               else if (parsedAmount.value <= 0) nextErrors.amount = 'Inserisci un importo maggiore di zero.'
@@ -2269,12 +2462,14 @@ export function PrivateLedger({
                                 {props => (
                                   <select
                                     {...props}
-                                    key={pair ? (editMovementKind === 'transfer' ? 'origine' : 'conto') : 'conto'}
                                     name="account"
-                                    defaultValue={editMovementKind === 'transfer' ? sourceAccount : m.account}
-                                    onChange={() => editMovementErrors.clearField('target')}
+                                    value={editMovementAccountId}
+                                    onChange={e => {
+                                      setEditMovementAccountId(e.target.value)
+                                      editMovementErrors.clearField('target')
+                                    }}
                                   >
-                                    {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                                    {ledger.accounts.map(a => <option key={a.id} value={a.id}>{accountOptionLabel(a)}</option>)}
                                   </select>
                                 )}
                               </FormField>
@@ -2285,7 +2480,9 @@ export function PrivateLedger({
                                     name="kind"
                                     value={editMovementKind}
                                     onChange={e => {
-                                      setEditMovementKind(e.target.value as Movement['kind'])
+                                      const kind = e.target.value as Movement['kind']
+                                      setEditMovementKind(kind)
+                                      setEditMovementAccountId(kind === 'transfer' ? sourceAccount : m.account)
                                       editMovementErrors.clearField('target')
                                     }}
                                   >
@@ -2309,7 +2506,7 @@ export function PrivateLedger({
                                       }}
                                     >
                                       <option value="">Scegli conto</option>
-                                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+                                      {ledger.accounts.map(a => <option key={a.id} value={a.id}>{accountOptionLabel(a)}</option>)}
                                     </select>
                                   )}
                                 </FormField>
@@ -2322,7 +2519,7 @@ export function PrivateLedger({
                                       <option value={NEW_TRANSFER_LEG}>Creane una nuova</option>
                                       {(editMovementTarget ? oppositeLegs(ledger.movements, m, editMovementTarget) : []).map(leg => (
                                         <option key={leg.id} value={leg.id}>
-                                          Collega: {leg.date} · {leg.label} · {accountName(leg.account)} · {money(leg.cents)}
+                                          Collega: {leg.date} · {leg.label} · {accountName(leg.account)} · {money(leg.cents, accountCurrencyById(leg.account))}
                                         </option>
                                       ))}
                                     </select>
@@ -2341,7 +2538,7 @@ export function PrivateLedger({
                                   )}
                                 </FormField>
                               )}
-                              <FormField compact label="Importo in EUR" id={editMovementErrors.fieldId('amount')} error={editMovementErrors.errors.amount}>
+                              <FormField compact label={`Importo in ${activeEditMovementCurrency}`} id={editMovementErrors.fieldId('amount')} error={editMovementErrors.errors.amount}>
                                 {props => (
                                   <input
                                     {...props}
@@ -2461,7 +2658,7 @@ export function PrivateLedger({
                           </span>
                         </td>
                         <td className={`num movement-amount${m.kind === 'expense' || (m.kind === 'adjustment' && m.cents < 0) ? ' negative' : m.kind === 'income' || m.kind === 'adjustment' ? ' positive' : ''}`}>
-                          {signedMoney(m.cents)}
+                          {signedMoney(m.cents, accountCurrencyById(m.account))}
                         </td>
                         <td className="movement-actions">
                           <div className="inline-actions">
@@ -2473,6 +2670,7 @@ export function PrivateLedger({
                                 editMovementErrors.clearAll()
                                 setEditingMovementId(m.id)
                                 setEditMovementKind(m.kind)
+                                setEditMovementAccountId(m.kind === 'transfer' ? sourceAccount : m.account)
                                 setEditNotes(m.notes ?? '')
                                 setEditMovementTarget(pair ? (m.cents < 0 ? pair.account : m.account) : '')
                               }}
@@ -2793,6 +2991,8 @@ export function PrivateLedger({
             periodIncome,
             periodExpenses,
             periodNet,
+            periodExpensesCurrency,
+            unpricedCurrencies,
             sortedPeriod,
             accountName,
             balance,

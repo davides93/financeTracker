@@ -439,3 +439,30 @@ test('rejects stale-writer CAS conflict on resetVault without mutating storage',
   assert.equal(store.get(STORAGE_KEY), concurrentWrite)
   assert.notEqual(store.get(STORAGE_KEY), originalRaw)
 })
+
+test('unlocks legacy EUR-only vault without currency/fxRatesToEur and round-trips multi-currency vaults', async () => {
+  const legacyLedger: Ledger = {
+    accounts: [{ id: 'legacy-1', name: 'Vecchio Conto', provider: 'ING', opening: 120_000 }],
+    movements: [],
+    spaces: [],
+  }
+  const legacyBackup = await createLegacyV1Envelope(PASSPHRASE, legacyLedger)
+  const unlockedLegacy = await unlockVault(PASSPHRASE, legacyBackup)
+  assert.equal(unlockedLegacy.ledger.accounts[0].currency, undefined)
+  assert.equal(unlockedLegacy.ledger.fxRatesToEur, undefined)
+
+  const multiCurrencyLedger: Ledger = {
+    accounts: [
+      { id: 'eur-1', name: 'Revolut EUR', provider: 'Revolut', opening: 245_000, currency: 'EUR' },
+      { id: 'usd-1', name: 'Revolut USD', provider: 'Revolut', opening: 185_000, currency: 'USD' },
+    ],
+    movements: [],
+    spaces: [],
+    fxRatesToEur: {
+      USD: { rate: 0.92, updatedAt: '2026-12-21T10:00:00.000Z' },
+    },
+  }
+  await unlockedLegacy.save(multiCurrencyLedger)
+  const reopened = await unlockVault(PASSPHRASE)
+  assert.deepEqual(reopened.ledger, multiCurrencyLedger)
+})

@@ -42,7 +42,7 @@ export type WizardRowSettings = {
   columns: CsvColumnIndices
   dateFormat: CsvDateFormat
   numberFormat: CsvNumberFormat
-  defaultCurrency: 'EUR' | ''
+  defaultCurrency: string
   skipInvalidRows: boolean
   appliedSavedProfile: boolean
 }
@@ -68,12 +68,14 @@ export function resolveRowSettings(params: {
     columns: CsvColumnIndices
     dateFormat: CsvDateFormat
     numberFormat: CsvNumberFormat
-    defaultCurrency: 'EUR' | ''
+    defaultCurrency: string
     skipInvalidRows: boolean
   }
   overrides?: ManualOverrides
+  /** Currency of the account that receives the rows. */
+  expectedCurrency?: string
 }): WizardRowSettings {
-  const { rows, chosenHeaderRow, saved, current, overrides } = params
+  const { rows, chosenHeaderRow, saved, current, overrides, expectedCurrency = 'EUR' } = params
   const clampedHeader = Math.max(0, Math.min(chosenHeaderRow, Math.max(0, rows.length - 1)))
   const headerCells = rows[clampedHeader]?.cells ?? []
 
@@ -83,14 +85,14 @@ export function resolveRowSettings(params: {
   let nextColumns: CsvColumnIndices
   let nextDateFormat: CsvDateFormat
   let nextNumberFormat: CsvNumberFormat
-  let nextDefaultCurrency: 'EUR' | ''
+  let nextDefaultCurrency: string
   let nextSkipInvalidRows: boolean
 
   if (useSaved && saved) {
     nextColumns = applySavedColumnMapping(headerCells, saved.columns)
     nextDateFormat = saved.dateFormat
     nextNumberFormat = saved.numberFormat
-    nextDefaultCurrency = saved.defaultCurrency
+    nextDefaultCurrency = saved.defaultCurrency ? expectedCurrency : ''
     nextSkipInvalidRows = saved.skipInvalidRows
   } else {
     const guessed = guessColumnIndices(headerCells)
@@ -119,7 +121,7 @@ export function resolveRowSettings(params: {
     nextDefaultCurrency =
       preserveManual && current && overrides?.defaultCurrency
         ? current.defaultCurrency
-        : 'EUR'
+        : expectedCurrency
     nextSkipInvalidRows =
       preserveManual && current && overrides?.skipInvalidRows
         ? current.skipInvalidRows

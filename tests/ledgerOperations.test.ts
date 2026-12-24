@@ -24,6 +24,7 @@ import {
   popRedo,
   popUndo,
   pushHistory,
+  setFxRatesToEur,
   unlinkTransfer,
   updateAccount,
   updateMovement,
@@ -508,4 +509,54 @@ test('addMovement and updateMovement trim notes, enforce 500-char limit, omit em
   )
   assert.equal(withTransfer.movements[0].notes, 'Fondo #viaggio-roma')
   assert.equal(withTransfer.movements[1].notes, 'Fondo #viaggio-roma')
+})
+
+test('per-account currencies, manual FX rates, and cross-currency transfer guards', () => {
+  let ledger = addAccount(empty, { name: 'Revolut EUR', provider: 'Revolut', opening: 100_000, currency: 'EUR' }, 'a-eur')
+  ledger = addAccount(ledger, { name: 'Revolut USD', provider: 'Revolut', opening: 50_000, currency: 'usd' }, 'a-usd')
+  ledger = addAccount(ledger, { name: 'Wise USD', provider: 'Altro', opening: 25_000, currency: 'USD' }, 'a-usd-2')
+
+  assert.equal(ledger.accounts.find(a => a.id === 'a-eur')?.currency, 'EUR')
+  assert.equal(ledger.accounts.find(a => a.id === 'a-usd')?.currency, 'USD')
+
+  // Updating FX rates stores positive rates and rejects non-positive rates
+  ledger = setFxRatesToEur(ledger, { USD: 0.92 }, '2026-12-21T10:00:00.000Z')
+  assert.deepEqual(ledger.fxRatesToEur?.USD, { rate: 0.92, updatedAt: '2026-12-21T10:00:00.000Z' })
+  assert.throws(() => setFxRatesToEur(ledger, { USD: 0 }))
+  assert.throws(() => setFxRatesToEur(ledger, { GBP: -1.1 }))
+
+  // Same-currency USD transfer succeeds
+  ledger = addMovement(
+    ledger,
+    { account: 'a-usd', date: '2026-12-01', label: 'Transfer USD', amount: 10_000, kind: 'transfer', targetAccount: 'a-usd-2' },
+    { primary: 't-usd-1', paired: 't-usd-2', transferGroup: 'tg-usd' },
+  )
+  assert.equal(accountBalanceCents(ledger, 'a-usd'), 40_000)
+  assert.equal(accountBalanceCents(ledger, 'a-usd-2'), 35_000)
+
+  // Cross-currency transfer via addMovement is rejected
+  assert.throws(
+    () => addMovement(ledger, { account: 'a-eur', date: '2026-12-02', label: 'Bad FX transfer', amount: 5_000, kind: 'transfer', targetAccount: 'a-usd' }),
+    /valute diverse/i,
+  )
+
+  // Editing an existing linked transfer to cross currencies is rejected
+  assert.throws(
+    () => updateMovement(ledger, 't-usd-1', { account: 'a-eur', targetAccount: 'a-usd-2', date: '2026-12-01', label: 'Bad edit', amount: 10_000, kind: 'transfer' }),
+    /valute diverse/i,
+  )
+
+  // Changing currency of an account with linked transfers is rejected
+  assert.throws(
+    () => updateAccount(ledger, 'a-usd', { name: 'Revolut GBP', provider: 'Revolut', opening: 50_000, currency: 'GBP' }),
+    /trasferimenti collegati/i,
+  )
+
+  // Linking two movements on accounts with different currencies is rejected
+  let unlinked = addMovement(ledger, { account: 'a-eur', date: '2026-12-03', label: 'Out EUR', amount: 10_000, kind: 'expense' }, { primary: 'm-eur' })
+  unlinked = addMovement(unlinked, { account: 'a-usd', date: '2026-12-03', label: 'In USD', amount: 10_000, kind: 'income' }, { primary: 'm-usd' })
+  assert.throws(() => linkMovementsAsTransfer(unlinked, 'm-eur', 'm-usd'), /valute diverse/i)
+
+  // Bulk-moving one leg of a linked transfer onto an account with a different currency is rejected
+  assert.throws(() => bulkUpdateMovements(ledger, ['t-usd-1'], { account: 'a-eur' }), /valute diverse/i)
 })

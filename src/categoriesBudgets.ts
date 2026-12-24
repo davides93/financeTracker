@@ -1,3 +1,4 @@
+import { createEurConverter, type EurRates } from './eurConversion.ts'
 import type {
   Category,
   CategoryBudget,
@@ -421,6 +422,8 @@ export type MonthlyCategoryBreakdown = {
   totalAvailableCents: number
   totalSpentCents: number
   totalRemainingCents: number
+  /** Currencies whose expenses are missing from these figures because there is no rate to EUR. */
+  unpricedCurrencies: string[]
 }
 
 const MAX_ROLLOVER_MONTHS = 1200
@@ -441,13 +444,20 @@ export function computeMonthlyCategoryBreakdown(
   const spentByCategoryMonth = new Map<string, Map<string, number>>()
   const earliestExpenseMonthByCategory = new Map<string, string>()
   let uncategorizedSpentCents = 0
+  const toEur = createEurConverter(ledger)
+  const unpriced = new Set<string>()
 
   for (const m of ledger.movements) {
     if (m.kind !== 'expense') continue
     const ym = m.date.slice(0, 7)
     if (!isValidYearMonth(ym)) continue
-    const expenseCents = -m.cents
+    const { eurCents, currency } = toEur(m)
+    const expenseCents = eurCents === null ? 0 : -eurCents
     const validCategoryId = m.categoryId && categoryIds.has(m.categoryId) ? m.categoryId : undefined
+    if (eurCents === null) {
+      const feedsRollover = validCategoryId && ym < targetMonth && budgetByCategory.get(validCategoryId)?.rollover
+      if (ym === targetMonth || feedsRollover) unpriced.add(currency)
+    }
 
     if (!validCategoryId) {
       if (ym === targetMonth) uncategorizedSpentCents += expenseCents
@@ -538,6 +548,7 @@ export function computeMonthlyCategoryBreakdown(
     totalAvailableCents,
     totalSpentCents,
     totalRemainingCents,
+    unpricedCurrencies: [...unpriced].sort(),
   }
 }
 
@@ -550,13 +561,17 @@ export type PeriodCategoryTotal = {
 export function computePeriodCategorySpending(
   movements: readonly Movement[],
   categories: readonly Category[] = [],
+  eur?: EurRates,
 ): PeriodCategoryTotal[] {
   const categoryMap = buildCategoryMap(categories)
   const totals = new Map<string | null, number>()
+  const toEur = eur ? createEurConverter(eur) : undefined
   for (const m of movements) {
     if (m.kind !== 'expense') continue
+    const cents = toEur ? toEur(m).eurCents : m.cents
+    if (cents === null) continue
     const key = m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : null
-    totals.set(key, (totals.get(key) ?? 0) - m.cents)
+    totals.set(key, (totals.get(key) ?? 0) - cents)
   }
   const result: PeriodCategoryTotal[] = []
   for (const cat of categories) {

@@ -1,5 +1,5 @@
-import type { Account, AccountClassification, AccountSubtype, Ledger, Space } from './ledgerVault'
-import { isValidIsoDate } from './formatters.ts'
+import { accountCurrency, DEFAULT_CURRENCY, isValidIsoDate, normalizeCurrency } from './formatters.ts'
+import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Space } from './ledgerVault'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -67,6 +67,13 @@ export type NetWorthTrend = {
   hasConstantSharedSpaces: boolean
 }
 
+export type UnpricedAccountSummary = {
+  accountId: string
+  accountName: string
+  currency: string
+  balanceCents: number
+}
+
 export type NetWorthSummary = {
   bankCashCents: number
   investmentsCents: number
@@ -89,6 +96,29 @@ export type NetWorthSummary = {
   latestInvestmentAsOf: string | null
   allocation: NetWorthAllocation
   trend: NetWorthTrend
+  unpricedCurrencies: string[]
+  unpricedAccounts: UnpricedAccountSummary[]
+  convertedAccountCount: number
+}
+
+export function convertCentsToEur(
+  cents: number,
+  currency: string,
+  fxRatesToEur?: Record<string, FxRateToEur>,
+): { eurCents: number; rate: number; updatedAt: string } | null {
+  const code = normalizeCurrency(currency)
+  if (code === DEFAULT_CURRENCY) {
+    return { eurCents: cents, rate: 1, updatedAt: '' }
+  }
+  const entry = fxRatesToEur?.[code]
+  if (!entry || typeof entry.rate !== 'number' || !Number.isFinite(entry.rate) || entry.rate <= 0) {
+    return null
+  }
+  return {
+    eurCents: Math.round(cents * entry.rate),
+    rate: entry.rate,
+    updatedAt: entry.updatedAt,
+  }
 }
 
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {
@@ -153,21 +183,26 @@ export function deriveMonthlyNetWorthTrend(
   const hasConstantSharedSpaces = ledger.spaces.some(s => s.expenses.length > 0)
   const monthlyDelta = new Map<string, number>()
 
-  if (options?.precomputedMonthlyByAccount) {
-    for (const account of ledger.accounts) {
-      const accountMonths = options.precomputedMonthlyByAccount.get(account.id)
-      if (!accountMonths) continue
-      for (const [ym, cents] of accountMonths) {
-        monthlyDelta.set(ym, (monthlyDelta.get(ym) ?? 0) + cents)
-      }
-    }
-  } else if (!options?.skipMovementScan) {
-    const accountIds = new Set(ledger.accounts.map(a => a.id))
+  let monthlyByAccount = options?.precomputedMonthlyByAccount
+  if (!monthlyByAccount && !options?.skipMovementScan) {
+    const scanned = new Map<string, Map<string, number>>()
     for (const movement of ledger.movements) {
-      if (!accountIds.has(movement.account)) continue
       if (!isValidIsoDate(movement.date)) continue
       const ym = movement.date.slice(0, 7)
-      monthlyDelta.set(ym, (monthlyDelta.get(ym) ?? 0) + movement.cents)
+      let byMonth = scanned.get(movement.account)
+      if (!byMonth) {
+        byMonth = new Map<string, number>()
+        scanned.set(movement.account, byMonth)
+      }
+      byMonth.set(ym, (byMonth.get(ym) ?? 0) + movement.cents)
+    }
+    monthlyByAccount = scanned
+  }
+  for (const account of ledger.accounts) {
+    for (const [ym, cents] of monthlyByAccount?.get(account.id) ?? []) {
+      // Accounts without a rate are outside the EUR total, so their changes stay out too.
+      const converted = convertCentsToEur(cents, accountCurrency(account), ledger.fxRatesToEur)
+      if (converted) monthlyDelta.set(ym, (monthlyDelta.get(ym) ?? 0) + converted.eurCents)
     }
   }
 
@@ -253,10 +288,28 @@ export function computeNetWorth(
   let overdraftAccountCount = 0
   const assetProviders = new Set<string>()
   const liabilityProviders = new Set<string>()
+  let convertedAccountCount = 0
+  const unpricedAccounts: UnpricedAccountSummary[] = []
+  const unpricedCurrencySet = new Set<string>()
 
   for (const account of ledger.accounts) {
-    const balance = account.opening + (movementsByAccount.get(account.id) ?? 0)
+    const rawBalanceCents = account.opening + (movementsByAccount.get(account.id) ?? 0)
     const classification = getAccountClassification(account)
+    const currency = accountCurrency(account)
+    const converted = convertCentsToEur(rawBalanceCents, currency, ledger.fxRatesToEur)
+    if (!converted) {
+      unpricedCurrencySet.add(currency)
+      unpricedAccounts.push({
+        accountId: account.id,
+        accountName: account.name,
+        currency,
+        balanceCents: rawBalanceCents,
+      })
+    } else if (currency !== DEFAULT_CURRENCY) {
+      convertedAccountCount++
+    }
+    // An account without a rate is still counted, but adds nothing to the EUR totals.
+    const balance = converted?.eurCents ?? 0
     if (classification === 'liability') {
       liabilityAccountCount += 1
       if (account.provider) liabilityProviders.add(account.provider)
@@ -276,6 +329,8 @@ export function computeNetWorth(
       }
     }
   }
+
+  const unpricedCurrencies = [...unpricedCurrencySet].sort()
 
   const investmentAccounts: InvestmentAccountSummary[] = Object.entries(ledger.portfolio?.config.accounts ?? {}).map(
     ([key, account]) => ({
@@ -355,5 +410,8 @@ export function computeNetWorth(
     latestInvestmentAsOf,
     allocation,
     trend,
+    unpricedCurrencies,
+    unpricedAccounts,
+    convertedAccountCount,
   }
 }

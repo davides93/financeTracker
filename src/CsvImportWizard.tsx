@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { formatItalianDate } from './formatDate'
-import { formatCents } from './formatters'
+import { accountCurrency, formatCents } from './formatters'
 import { useFocusHandoff } from './useFocusHandoff'
 import { LiveStatus } from './LiveStatus'
 import {
@@ -90,11 +90,13 @@ export function CsvDiagnostics({
   resetKey,
   open,
   onToggle,
+  expectedCurrency = 'EUR',
 }: {
   errors: readonly CsvRowError[]
   resetKey: unknown
   open: boolean
   onToggle: (open: boolean) => void
+  expectedCurrency?: string
 }) {
   const { visibleCount, showMore } = useIncrementalPagination(resetKey, DEFAULT_PAGE_SIZE)
   const page = open ? paginateItems(errors, visibleCount) : null
@@ -131,7 +133,9 @@ export function CsvDiagnostics({
                     <td><strong>{err.column}</strong></td>
                     <td>
                       <span className={err.kind === 'non_eur' ? 'csv-badge-warn' : 'csv-badge-err'}>
-                        {err.kind === 'non_eur' ? 'Non EUR' : 'Non valida'}
+                        {err.kind === 'non_eur'
+                          ? (expectedCurrency === 'EUR' ? 'Non EUR' : `Non ${expectedCurrency}`)
+                          : 'Non valida'}
                       </span>
                     </td>
                     <td><code>{err.rawValue || '—'}</code></td>
@@ -179,7 +183,7 @@ export function CsvImportWizard({
   const [columns, setColumns] = useState<CsvColumnIndices>(EMPTY_INDICES)
   const [dateFormat, setDateFormat] = useState<CsvDateFormat>('YYYY-MM-DD')
   const [numberFormat, setNumberFormat] = useState<CsvNumberFormat>('1.234,56')
-  const [defaultCurrency, setDefaultCurrency] = useState<'EUR' | ''>('EUR')
+  const [defaultCurrency, setDefaultCurrency] = useState<string>(() => accountCurrency(accounts[0]))
   const [skipInvalidRows, setSkipInvalidRows] = useState(true)
   const [appliedSavedProfile, setAppliedSavedProfile] = useState(false)
   const [manualOverrides, setManualOverrides] = useState<ManualOverrides>(createEmptyManualOverrides)
@@ -210,9 +214,11 @@ export function CsvImportWizard({
   const showPreviewStatus = (text: string) => setPreviewStatus(prev => ({ text, seq: text ? prev.seq + 1 : prev.seq }))
 
   const selectedAccountId = accounts.some(a => a.id === account) ? account : (accounts[0]?.id ?? '')
-  const selectedAccountName = accounts.find(a => a.id === selectedAccountId)?.name ?? 'Conto'
+  const selectedAccount = accounts.find(a => a.id === selectedAccountId)
+  const selectedAccountName = selectedAccount?.name ?? 'Conto'
   const savedProfileForAccount = savedMappings?.[selectedAccountId]
   const manualEditsActive = hasManualOverrides(manualOverrides)
+  const targetCurrency = accountCurrency(selectedAccount)
   const headers = rawRows[headerRow]?.cells ?? []
 
   function initializeFromRows(
@@ -222,6 +228,7 @@ export function CsvImportWizard({
       saved?: SavedImportProfile
       preserveOverrides?: boolean
     },
+    currencyOverride?: string,
   ) {
     const resolved = resolveRowSettings({
       rows,
@@ -231,6 +238,7 @@ export function CsvImportWizard({
         ? { columns, dateFormat, numberFormat, defaultCurrency, skipInvalidRows }
         : undefined,
       overrides: options?.preserveOverrides ? manualOverrides : undefined,
+      expectedCurrency: currencyOverride ?? targetCurrency,
     })
     setHeaderRow(resolved.headerRow)
     setColumns(resolved.columns)
@@ -289,7 +297,11 @@ export function CsvImportWizard({
     setDiagnosticsOpen(false)
     showWizardError('')
     showPreviewStatus('')
-    if (!rawText) return
+    const nextCurrency = accountCurrency(accounts.find(a => a.id === nextAccountId))
+    if (!rawText) {
+      setDefaultCurrency(nextCurrency)
+      return
+    }
     try {
       const saved = savedMappings?.[nextAccountId]
       const activeDelimiter = saved?.delimiter ?? detectedDelimiter
@@ -306,7 +318,7 @@ export function CsvImportWizard({
         setRawRows(rows)
       }
       setManualOverrides(createEmptyManualOverrides())
-      initializeFromRows(rows, chosenHeader, { saved })
+      initializeFromRows(rows, chosenHeader, { saved }, nextCurrency)
     } catch (err) {
       showWizardError(err instanceof Error ? err.message : 'Errore nella rilettura del CSV.')
     }
@@ -378,11 +390,11 @@ export function CsvImportWizard({
     if (columns.amount < 0 && columns.debit < 0 && columns.credit < 0) {
       return 'Seleziona la colonna Importo oppure almeno una tra Addebito e Accredito.'
     }
-    if (columns.currency < 0 && defaultCurrency !== 'EUR') {
-      return 'Mappa la colonna Valuta oppure attiva EUR come valuta predefinita.'
+    if (columns.currency < 0 && defaultCurrency !== targetCurrency) {
+      return `Mappa la colonna Valuta oppure attiva ${targetCurrency} come valuta predefinita.`
     }
     return ''
-  }, [columns, defaultCurrency])
+  }, [columns, defaultCurrency, targetCurrency])
 
   async function runPreview() {
     showWizardError('')
@@ -399,6 +411,7 @@ export function CsvImportWizard({
         dateFormat,
         numberFormat,
         expenseTracker,
+        expectedCurrency: targetCurrency,
         defaultCurrency,
         columns,
         rawRows,
@@ -631,18 +644,23 @@ export function CsvImportWizard({
       {step === 1 && (
         <div className="csv-step-body">
           <div className="csv-controls-grid">
-            <label>
-              <span>Conto di importazione</span>
-              <select
-                name="account"
-                value={selectedAccountId}
-                onChange={e => handleAccountChange(e.target.value)}
-              >
-                {accounts.map(a => (
-                  <option key={a.id} value={a.id}>{a.name}</option>
-                ))}
-              </select>
-            </label>
+            <div className="csv-account-field">
+              <label>
+                <span>Conto di importazione</span>
+                <select
+                  name="account"
+                  value={selectedAccountId}
+                  onChange={e => handleAccountChange(e.target.value)}
+                >
+                  {accounts.map(a => (
+                    <option key={a.id} value={a.id}>{a.name} ({accountCurrency(a)})</option>
+                  ))}
+                </select>
+              </label>
+              <p className="csv-helper">
+                Valuta attesa del conto: {targetCurrency}. Le righe in {targetCurrency} verranno importate senza errori.
+              </p>
+            </div>
             <label>
               <span>Estratto CSV (max 5 MB)</span>
               <input
@@ -852,14 +870,14 @@ export function CsvImportWizard({
             <label className="csv-checkbox">
               <input
                 type="checkbox"
-                checked={defaultCurrency === 'EUR'}
+                checked={defaultCurrency === targetCurrency}
                 onChange={e => {
-                  setDefaultCurrency(e.target.checked ? 'EUR' : '')
+                  setDefaultCurrency(e.target.checked ? targetCurrency : '')
                   setManualOverrides(prev => ({ ...prev, defaultCurrency: true }))
                   setAppliedSavedProfile(false)
                 }}
               />
-              <span>Usa EUR come valuta predefinita quando la colonna Valuta non è mappata</span>
+              <span>Usa {targetCurrency} come valuta predefinita quando la colonna Valuta non è mappata</span>
             </label>
             <label className="csv-checkbox">
               <input
@@ -871,7 +889,7 @@ export function CsvImportWizard({
                   setAppliedSavedProfile(false)
                 }}
               />
-              <span>Salta righe non-EUR o non valide e importa i movimenti EUR validi</span>
+              <span>Salta righe con valuta diversa da {targetCurrency} o non valide e importa i movimenti {targetCurrency} validi</span>
             </label>
           </div>
 
@@ -924,7 +942,7 @@ export function CsvImportWizard({
             <div className="csv-stat">
               <span>Variazione netta</span>
               <strong className={preview.netCents < 0 ? 'negative' : 'positive'}>
-                {formatCents(preview.netCents)}
+                {formatCents(preview.netCents, targetCurrency)}
               </strong>
             </div>
             {previewCategories.length > 0 && (
@@ -948,7 +966,7 @@ export function CsvImportWizard({
           )}
 
           <p className="csv-helper">
-            Conto di destinazione: <strong>{selectedAccountName}</strong>
+            Conto di destinazione: <strong>{selectedAccountName} ({targetCurrency})</strong>
             {preview.dateRange && (
               <> · Periodo dal <strong>{formatItalianDate(preview.dateRange.from)}</strong> al <strong>{formatItalianDate(preview.dateRange.to)}</strong></>
             )}
@@ -959,7 +977,7 @@ export function CsvImportWizard({
             <div className="csv-errors-box">
               <div className="csv-errors-top">
                 <p>
-                  Trovate <strong>{preview.errors.length}</strong> righe con problemi ({preview.nonEurCount} non-EUR, {preview.malformedCount} non valide).
+                  Trovate <strong>{preview.errors.length}</strong> righe con problemi ({preview.nonEurCount} con valuta diversa da {targetCurrency}, {preview.malformedCount} non valide).
                 </p>
                 <label className="csv-checkbox">
                   <input
@@ -974,9 +992,14 @@ export function CsvImportWizard({
                   <span>Salta righe con errori e importa i {preview.movements.length} movimenti validi</span>
                 </label>
               </div>
+              {preview.nonEurCount > 0 && (
+                <p className="csv-helper">
+                  Se il file contiene movimenti di un conto in un’altra valuta, seleziona il conto corrispondente nel passaggio 1 oppure salta le righe con valuta diversa da {targetCurrency}.
+                </p>
+              )}
               {!skipInvalidRows && (
                 <p className="csv-helper-error">
-                  Importazione bloccata: correggi la mappatura/formati oppure attiva l’opzione per saltare le righe non-EUR e non valide.
+                  Importazione bloccata: correggi la mappatura/formati, scegli un conto nella valuta corretta oppure attiva l’opzione per saltare le righe con errori.
                 </p>
               )}
               <CsvDiagnostics
@@ -984,6 +1007,7 @@ export function CsvImportWizard({
                 resetKey={preview}
                 open={diagnosticsOpen}
                 onToggle={setDiagnosticsOpen}
+                expectedCurrency={targetCurrency}
               />
             </div>
           )}
@@ -1088,7 +1112,7 @@ export function CsvImportWizard({
                             </td>
                           )}
                           <td className={`num ${m.cents < 0 ? 'negative' : 'positive'}`}>
-                            {formatCents(m.cents)}
+                            {formatCents(m.cents, targetCurrency)}
                           </td>
                         </tr>
                       )
@@ -1104,7 +1128,7 @@ export function CsvImportWizard({
             </div>
           ) : (
             <p className="csv-helper">
-              Nessun nuovo movimento EUR valido da importare (tutti duplicati, non contabilizzati o con errori).
+              Nessun nuovo movimento {targetCurrency} valido da importare (tutti duplicati, non contabilizzati o con errori).
             </p>
           )}
 

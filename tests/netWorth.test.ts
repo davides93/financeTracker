@@ -377,3 +377,30 @@ test('reuses precomputed accountMovementTotals with exact parity and skips scann
   }
   assert.deepEqual(computeNetWorth(guardedEmptyLedger, new Map()), computeNetWorth(noMovementLedger))
 })
+
+test('converts non-EUR accounts into EUR using fxRatesToEur and excludes unpriced foreign accounts', () => {
+  const ledger: Ledger = {
+    accounts: [
+      { id: 'acc-eur', name: 'Revolut EUR', provider: 'Revolut', opening: 200_000, currency: 'EUR' },
+      { id: 'acc-usd', name: 'Revolut USD', provider: 'Revolut', opening: 50_000, currency: 'USD' },
+      { id: 'acc-gbp', name: 'Revolut GBP', provider: 'Revolut', opening: 100_000, currency: 'GBP' },
+    ],
+    movements: [
+      { id: 'm-usd', account: 'acc-usd', date: '2026-12-01', label: 'Client payout', cents: 135_000, kind: 'income' },
+    ],
+    spaces: [],
+    fxRatesToEur: {
+      USD: { rate: 0.92, updatedAt: '2026-12-10T10:00:00.000Z' },
+    },
+  }
+
+  const summary = computeNetWorth(ledger)
+  // EUR: 200_000, USD: (50_000 + 135_000) * 0.92 = 170_200, GBP: unpriced -> excluded
+  assert.equal(summary.bankCashCents, 200_000 + 170_200)
+  assert.equal(summary.totalNetWorthCents, 370_200)
+  assert.equal(summary.convertedAccountCount, 1)
+  assert.deepEqual(summary.unpricedCurrencies, ['GBP'])
+  assert.deepEqual(summary.unpricedAccounts, [
+    { accountId: 'acc-gbp', accountName: 'Revolut GBP', currency: 'GBP', balanceCents: 100_000 },
+  ])
+})

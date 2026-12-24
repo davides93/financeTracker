@@ -1,7 +1,7 @@
 import type { FormEvent } from 'react'
 import { useState } from 'react'
 import { CategoryBadge } from './CategoriesBudgetsSection'
-import { isValidIsoDate } from './formatters'
+import { accountCurrency, isValidIsoDate } from './formatters'
 import { FormField } from './FormField'
 import { Icon } from './Icon'
 import type { Account, Category, RecurringFrequency, RecurringSchedule, SharedExpense, Space, WeekendShift } from './ledgerVault'
@@ -156,8 +156,8 @@ export function RecurringScheduleRow({
   categories?: Category[]
   categoryMap?: Map<string, Category>
   spaceById: Map<string, Space>
-  money: (cents: number) => string
-  signedMoney: (cents: number) => string
+  money: (cents: number, currency?: string) => string
+  signedMoney: (cents: number, currency?: string) => string
   busy: boolean
   compact?: boolean
   onPost: (schedule: RecurringSchedule, amountCents: number, updateDefault: boolean) => void
@@ -166,6 +166,7 @@ export function RecurringScheduleRow({
   onDelete?: (schedule: RecurringSchedule) => void
   onUpdate?: (schedule: RecurringSchedule, updates: UpdateScheduleInput, onSuccess: () => void) => void
 }) {
+  const currencyOf = (accountId?: string) => accountCurrency(accounts.find(acc => acc.id === accountId))
   const defaultInput = formatCentsInput(schedule.cents)
   const [amountInput, setAmountInput] = useState(defaultInput)
   const [lastDefaultCents, setLastDefaultCents] = useState(schedule.cents)
@@ -207,6 +208,7 @@ export function RecurringScheduleRow({
     : undefined
   const space = schedule.scope === 'shared' ? spaceById.get(schedule.spaceId) : undefined
 
+  const currency = currencyOf(schedule.scope === 'personal' ? schedule.account : undefined)
   const contextLabel = schedule.scope === 'personal'
     ? schedule.kind === 'transfer' && schedule.targetAccount
       ? `${accountName(schedule.account)} → ${accountName(schedule.targetAccount)}`
@@ -322,13 +324,13 @@ export function RecurringScheduleRow({
               checked={updateDefault}
               onChange={e => setUpdateDefault(e.target.checked)}
             />
-            <span>Aggiorna importo predefinito ({money(parsedInline.value)})</span>
+            <span>Aggiorna importo predefinito ({money(parsedInline.value, currency)})</span>
           </label>
         )}
       </div>
       <div className="recurring-row-actions">
         <b className={schedule.scope === 'personal' && schedule.kind === 'income' ? 'positive' : ''}>
-          {signedMoney(signedCents)}
+          {signedMoney(signedCents, currency)}
         </b>
         {!compact && !schedule.paused && (
           <FormField
@@ -436,7 +438,7 @@ export function RecurringScheduleRow({
               />
             </label>
             <label className="recurring-edit-field">
-              <span>Importo in EUR</span>
+              <span>Importo in {currencyOf(schedule.scope === 'personal' ? editAccount : undefined)}</span>
               <input
                 type="text"
                 inputMode="decimal"
@@ -651,8 +653,8 @@ export function UpcomingSchedulesPanel({
   categories?: Category[]
   categoryMap?: Map<string, Category>
   spaceById: Map<string, Space>
-  money: (cents: number) => string
-  signedMoney: (cents: number) => string
+  money: (cents: number, currency?: string) => string
+  signedMoney: (cents: number, currency?: string) => string
   busy: boolean
   compact?: boolean
   onNavigateSpese?: () => void

@@ -1,5 +1,4 @@
 import type { Account, Category, Ledger, Movement } from './ledgerVault.ts'
-import { isValidIsoDate } from './formatters.ts'
 import type { NetWorthSummary } from './netWorth.ts'
 import { registerAccountMonthlyDeltas } from './netWorth.ts'
 import {
@@ -9,6 +8,8 @@ import {
   getDefaultBudgetMonth,
   UNCATEGORIZED_FILTER,
 } from './categoriesBudgets.ts'
+import { createEurConverter, type EurRates } from './eurConversion.ts'
+import { accountCurrency, DEFAULT_CURRENCY, formatCents, isValidIsoDate } from './formatters.ts'
 import type { DueScheduleItem } from './recurringSchedules.ts'
 import { formatFrequencyLabel, scheduleSignedCents } from './recurringSchedules.ts'
 import { extractTags, normalizeTag } from './transactionTags.ts'
@@ -36,6 +37,8 @@ export type DeriveMovementFilterOptions = {
   from?: string
   through?: string
   tags?: readonly string[]
+  /** Converts the period totals to EUR. With an account filter they stay in that account's currency. */
+  eur?: EurRates
 }
 
 export const EMPTY_MOVEMENT_FILTERS: MovementFilters = {
@@ -170,6 +173,9 @@ export function derivePeriodMovements(
   periodIncome: number
   periodExpenses: number
   periodNet: number
+  /** Currency of all the period totals. */
+  periodExpensesCurrency: string
+  unpricedCurrencies: string[]
   sortedPeriod: Movement[]
 } {
   const from = typeof fromOrFilters === 'string' ? fromOrFilters : (fromOrFilters.from ?? '')
@@ -191,6 +197,10 @@ export function derivePeriodMovements(
   const period: Movement[] = []
   let periodIncome = 0
   let periodExpenses = 0
+  const filtered = accountId ? opts.eur?.accounts.find(a => a.id === accountId) : undefined
+  const periodExpensesCurrency = filtered ? accountCurrency(filtered) : DEFAULT_CURRENCY
+  const toEur = opts.eur && !accountId ? createEurConverter(opts.eur) : undefined
+  const unpriced = new Set<string>()
   for (const movement of movements) {
     if (from && movement.date < from) continue
     if (endDate && movement.date > endDate) continue
@@ -223,12 +233,22 @@ export function derivePeriodMovements(
       }
     }
     period.push(movement)
-    if (movement.kind === 'income') periodIncome += movement.cents
-    else if (movement.kind === 'expense') periodExpenses -= movement.cents
+    if (movement.kind !== 'income' && movement.kind !== 'expense') continue
+    let cents = movement.cents
+    if (toEur) {
+      const { eurCents, currency } = toEur(movement)
+      if (eurCents === null) {
+        unpriced.add(currency)
+        continue
+      }
+      cents = eurCents
+    }
+    if (movement.kind === 'income') periodIncome += cents
+    else periodExpenses -= cents
   }
   const periodNet = periodIncome - periodExpenses
   const sortedPeriod = [...period].sort((a, b) => b.date.localeCompare(a.date))
-  return { period, periodIncome, periodExpenses, periodNet, sortedPeriod }
+  return { period, periodIncome, periodExpenses, periodNet, periodExpensesCurrency, unpricedCurrencies: [...unpriced].sort(), sortedPeriod }
 }
 
 export function pruneSelectedMovementIds(
@@ -410,6 +430,8 @@ export function buildPrivateLedgerCopilotContext({
   periodIncome,
   periodExpenses,
   periodNet,
+  periodExpensesCurrency = DEFAULT_CURRENCY,
+  unpricedCurrencies = [],
   sortedPeriod,
   accountName,
   balance,
@@ -427,6 +449,8 @@ export function buildPrivateLedgerCopilotContext({
   periodIncome?: number
   periodExpenses: number
   periodNet?: number
+  periodExpensesCurrency?: string
+  unpricedCurrencies?: readonly string[]
   sortedPeriod: readonly Movement[]
   accountName: (id: string) => string
   balance: (id: string, opening: number) => number
@@ -449,8 +473,13 @@ export function buildPrivateLedgerCopilotContext({
     ? computeMonthlyCategoryBreakdown(ledger, activeMonth)
     : undefined
   const periodCategorySpending = hasCategoriesOrBudgets
-    ? computePeriodCategorySpending(sortedPeriod, categories)
+    ? computePeriodCategorySpending(sortedPeriod, categories, ledger)
     : undefined
+  const currencies = new Map(ledger.accounts.map(a => [a.id, accountCurrency(a)]))
+  // `money` formats EUR; amounts that belong to a foreign account keep their own currency.
+  const inCurrency = (cents: number, currency = DEFAULT_CURRENCY) =>
+    currency === DEFAULT_CURRENCY ? money(cents) : formatCents(cents, currency)
+  const accountMoney = (cents: number, accountId: string) => inCurrency(cents, currencies.get(accountId))
   const spaceNames = new Map(ledger.spaces.map(s => [s.id, s.name]))
   const formattedDueSchedules = dueSchedules && dueSchedules.length > 0
     ? dueSchedules.slice(0, 12).map(({ schedule, status }) => ({
@@ -458,7 +487,9 @@ export function buildPrivateLedgerCopilotContext({
         scadenza: schedule.nextDueDate,
         stato: status === 'overdue' ? 'scaduta' : status === 'today' ? 'oggi' : 'in arrivo',
         frequenza: formatFrequencyLabel(schedule.frequency),
-        importo: money(scheduleSignedCents(schedule)),
+        importo: schedule.scope === 'personal'
+          ? accountMoney(scheduleSignedCents(schedule), schedule.account)
+          : money(scheduleSignedCents(schedule)),
         ambito: schedule.scope === 'personal'
           ? accountName(schedule.account)
           : `Spazio: ${spaceNames.get(schedule.spaceId) ?? 'Condiviso'}`,
@@ -487,9 +518,10 @@ export function buildPrivateLedgerCopilotContext({
             al: a.asOf,
           })),
           numeroSpaziCondivisi: netWorth.sharedSpaceCount,
+          ...(netWorth.unpricedCurrencies.length > 0 && { contiEsclusiSenzaCambio: netWorth.unpricedCurrencies }),
         },
       }),
-      conti: ledger.accounts.map(a => ({ nome: a.name, saldo: money(balance(a.id, a.opening)) })),
+      conti: ledger.accounts.map(a => ({ nome: a.name, saldo: accountMoney(balance(a.id, a.opening), a.id) })),
       ...(page !== 'Conti' && {
         periodo: {
           dal: effectiveFrom || null,
@@ -499,9 +531,12 @@ export function buildPrivateLedgerCopilotContext({
           ...(filters?.kind ? { tipo: filters.kind } : {}),
           ...(filters?.tags && filters.tags.length > 0 ? { tag: filters.tags } : {}),
           numeroMovimenti: periodCount,
-          ...(periodIncome !== undefined ? { entrate: money(periodIncome) } : {}),
-          uscite: money(periodExpenses),
-          ...(periodNet !== undefined ? { flussoNetto: periodNet > 0 ? `+${money(periodNet)}` : money(periodNet) } : {}),
+          ...(periodIncome !== undefined ? { entrate: inCurrency(periodIncome, periodExpensesCurrency) } : {}),
+          uscite: inCurrency(periodExpenses, periodExpensesCurrency),
+          ...(periodNet !== undefined
+            ? { flussoNetto: `${periodNet > 0 ? '+' : ''}${inCurrency(periodNet, periodExpensesCurrency)}` }
+            : {}),
+          ...(unpricedCurrencies.length > 0 && { speseEscluseSenzaCambio: unpricedCurrencies }),
         },
         ...(hasCategoriesOrBudgets && periodCategorySpending && {
           categoriePeriodo: periodCategorySpending.map(entry => ({
@@ -517,6 +552,7 @@ export function buildPrivateLedgerCopilotContext({
             totaleSpeso: money(monthlyBreakdown.totalSpentCents),
             totaleResiduo: money(monthlyBreakdown.totalRemainingCents),
             senzaCategoria: money(monthlyBreakdown.uncategorizedSpentCents),
+            ...(monthlyBreakdown.unpricedCurrencies.length > 0 && { speseEscluseSenzaCambio: monthlyBreakdown.unpricedCurrencies }),
             categorie: monthlyBreakdown.rows.map(row => ({
               nome: row.category.name,
               budget: row.hasBudget ? money(row.budgetedCents) : null,
@@ -534,7 +570,7 @@ export function buildPrivateLedgerCopilotContext({
             data: m.date,
             descrizione: m.label,
             conto: accountName(m.account),
-            importo: money(m.cents),
+            importo: accountMoney(m.cents, m.account),
             tipo: m.kind,
             ...(categoryName ? { categoria: categoryName } : {}),
             ...(m.notes ? { note: m.notes } : {}),

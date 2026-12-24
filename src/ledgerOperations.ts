@@ -1,8 +1,15 @@
 import { parseEurCents } from './formatters.ts'
-import type { Account, AccountClassification, AccountSubtype, Ledger, Movement, SharedExpense, Space } from './ledgerVault.ts'
+import { accountCurrency, DEFAULT_CURRENCY, normalizeCurrency } from './formatters.ts'
+import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Movement, SharedExpense, Space } from './ledgerVault.ts'
 import { normalizeMovementNotes } from './transactionTags.ts'
 
 export const MAX_HISTORY = 30
+export const CROSS_CURRENCY_TRANSFER_ERROR =
+  'I trasferimenti tra conti in valute diverse non sono supportati. Registra separatamente uscita ed entrata nelle rispettive valute.'
+
+function currencyForAccount(accounts: readonly Account[], accountId: string): string {
+  return accountCurrency(accounts.find(a => a.id === accountId))
+}
 
 type HistorySnapshot = {
   ledger: Ledger
@@ -97,7 +104,7 @@ function stripTransferGroup(movement: Movement): Movement {
   return { ...rest, kind: movement.cents < 0 ? 'expense' : 'income' }
 }
 
-function cleanupOrphanTransfers(movements: Movement[]): Movement[] {
+function cleanupOrphanTransfers(movements: Movement[], accounts?: readonly Account[]): Movement[] {
   const groupCounts = new Map<string, Movement[]>()
   for (const m of movements) {
     if (!m.transferGroup) continue
@@ -107,7 +114,11 @@ function cleanupOrphanTransfers(movements: Movement[]): Movement[] {
   }
   const toUnlink = new Set<string>()
   for (const [group, legs] of groupCounts.entries()) {
-    if (legs.length !== 2 || legs[0].account === legs[1].account) {
+    if (
+      legs.length !== 2 ||
+      legs[0].account === legs[1].account ||
+      (accounts && currencyForAccount(accounts, legs[0].account) !== currencyForAccount(accounts, legs[1].account))
+    ) {
       toUnlink.add(group)
     }
   }
@@ -122,6 +133,7 @@ export function addAccount(
     provider: string
     opening: number
     classification?: AccountClassification
+    currency?: string
     subtype?: AccountSubtype
   },
   id: string = crypto.randomUUID(),
@@ -129,11 +141,13 @@ export function addAccount(
   const name = input.name.trim()
   const provider = input.provider.trim()
   if (!name) throw new Error('Inserisci un nome.')
+  const currency = normalizeCurrency(input.currency)
   const account: Account = {
     id,
     name,
     provider: provider || 'Altro',
     opening: input.opening,
+    currency,
     ...(input.classification ? { classification: input.classification } : {}),
     ...(input.subtype ? { subtype: input.subtype } : {}),
   }
@@ -148,13 +162,26 @@ export function updateAccount(
     provider: string
     opening: number
     classification?: AccountClassification
+    currency?: string
     subtype?: AccountSubtype
   },
 ): Ledger {
   const name = input.name.trim()
   const provider = input.provider.trim()
   if (!name) throw new Error('Inserisci un nome.')
-  if (!ledger.accounts.some(a => a.id === accountId)) throw new Error('Conto non trovato.')
+  const existing = ledger.accounts.find(a => a.id === accountId)
+  if (!existing) throw new Error('Conto non trovato.')
+  const nextCurrency = input.currency !== undefined ? normalizeCurrency(input.currency) : accountCurrency(existing)
+  if (nextCurrency !== accountCurrency(existing)) {
+    const hasCrossCurrencyTransfer = ledger.movements.some(m => {
+      if (m.account !== accountId || !m.transferGroup) return false
+      const pair = findTransferPair(ledger.movements, m)
+      return Boolean(pair && currencyForAccount(ledger.accounts, pair.account) !== nextCurrency)
+    })
+    if (hasCrossCurrencyTransfer) {
+      throw new Error('Impossibile cambiare la valuta di un conto con trasferimenti collegati in un’altra valuta. Scollega prima i trasferimenti.')
+    }
+  }
   return {
     ...ledger,
     accounts: ledger.accounts.map(a =>
@@ -166,10 +193,28 @@ export function updateAccount(
             opening: input.opening,
             ...(input.classification !== undefined ? { classification: input.classification } : {}),
             ...(input.subtype !== undefined ? { subtype: input.subtype } : {}),
+            ...(input.currency !== undefined ? { currency: nextCurrency } : {}),
           }
         : a,
     ),
   }
+}
+
+export function setFxRatesToEur(
+  ledger: Ledger,
+  rates: Record<string, number>,
+  updatedAt: string = new Date().toISOString(),
+): Ledger {
+  const nextRates: Record<string, FxRateToEur> = { ...(ledger.fxRatesToEur ?? {}) }
+  for (const [rawCode, rate] of Object.entries(rates)) {
+    const code = normalizeCurrency(rawCode)
+    if (code === DEFAULT_CURRENCY) continue
+    if (typeof rate !== 'number' || !Number.isFinite(rate) || rate <= 0) {
+      throw new Error(`Inserisci un tasso di cambio positivo per ${code}.`)
+    }
+    nextRates[code] = { rate, updatedAt }
+  }
+  return { ...ledger, fxRatesToEur: nextRates }
 }
 
 export function deleteAccount(
@@ -189,7 +234,7 @@ export function deleteAccount(
       throw new Error('Scegli un altro conto valido su cui spostare i movimenti.')
     }
     const reassigned = ledger.movements.map(m => (m.account === accountId ? { ...m, account: target } : m))
-    return { ...ledger, accounts: remainingAccounts, movements: cleanupOrphanTransfers(reassigned) }
+    return { ...ledger, accounts: remainingAccounts, movements: cleanupOrphanTransfers(reassigned, remainingAccounts) }
   }
   if (options.mode === 'cascade') {
     const kept = ledger.movements.filter(m => m.account !== accountId)
@@ -222,6 +267,9 @@ export function addMovement(
     const target = input.targetAccount ?? ''
     if (!target || target === input.account || !ledger.accounts.some(a => a.id === target)) {
       throw new Error('Scegli un conto di destinazione diverso.')
+    }
+    if (currencyForAccount(ledger.accounts, input.account) !== currencyForAccount(ledger.accounts, target)) {
+      throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
     }
     const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
     const pairedId = ids?.paired ?? crypto.randomUUID()
@@ -320,6 +368,9 @@ export function updateMovement(
     if (!target || target === source || !ledger.accounts.some(a => a.id === target)) {
       throw new Error('Scegli due conti diversi per il trasferimento.')
     }
+    if (currencyForAccount(ledger.accounts, source) !== currencyForAccount(ledger.accounts, target)) {
+      throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
+    }
     const outLegId = existing.cents < 0 ? existing.id : pair.id
     const inLegId = existing.cents < 0 ? pair.id : existing.id
     // Each bank keeps its own date and text: change the other side only where the two were the same.
@@ -347,6 +398,9 @@ export function updateMovement(
     if (target) {
       if (target === input.account || !ledger.accounts.some(a => a.id === target)) {
         throw new Error('Scegli un conto di destinazione diverso.')
+      }
+      if (currencyForAccount(ledger.accounts, input.account) !== currencyForAccount(ledger.accounts, target)) {
+        throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
       }
       const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
       // The edited row keeps its direction: money that came in stays incoming.
@@ -468,6 +522,9 @@ export function linkMovementsAsTransfer(
   if (!a || !b || a.id === b.id) throw new Error('Seleziona due movimenti distinti.')
   if (a.transferGroup || b.transferGroup) throw new Error('Uno dei movimenti è già collegato a un trasferimento.')
   if (a.account === b.account) throw new Error('I due movimenti devono appartenere a conti diversi.')
+  if (currencyForAccount(ledger.accounts, a.account) !== currencyForAccount(ledger.accounts, b.account)) {
+    throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
+  }
   if (!((a.cents < 0 && b.cents > 0) || (a.cents > 0 && b.cents < 0))) {
     throw new Error('I due movimenti devono avere segno opposto.')
   }
@@ -549,6 +606,9 @@ export function bulkUpdateMovements(
     for (const legs of byGroup.values()) {
       if (legs.length === 2 && legs[0].account === legs[1].account) {
         throw new Error('Impossibile spostare entrambi i lati di un trasferimento collegato sullo stesso conto.')
+      }
+      if (legs.length === 2 && currencyForAccount(ledger.accounts, legs[0].account) !== currencyForAccount(ledger.accounts, legs[1].account)) {
+        throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
       }
     }
   }

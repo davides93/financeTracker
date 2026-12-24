@@ -75,6 +75,7 @@ describe('ScrollableTableRegion accessibility and table integration', async () =
       totalAvailableCents: 47000,
       totalSpentCents: 33800,
       totalRemainingCents: 13200,
+      unpricedCurrencies: [],
     }
 
     const html = renderToStaticMarkup(

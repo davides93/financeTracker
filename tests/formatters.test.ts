@@ -1,6 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { formatCents, formatEur, formatIsoDateIt, formatPac, isValidIsoDate, parseEurCents } from '../src/formatters.ts'
+import {
+  accountCurrency,
+  formatCents,
+  formatCurrencyCents,
+  formatEur,
+  formatFxRate,
+  formatIsoDateIt,
+  formatPac,
+  isValidIsoDate,
+  normalizeCurrency,
+  parseEurCents,
+  parseFxRate,
+} from '../src/formatters.ts'
 
 const referenceEur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
 
@@ -125,4 +137,29 @@ test('formatPac handles unset, monthly-only, weekly-only, and dual-cadence plans
     formatPac({ monthly_eur: 200, weekly_eur: 50 }),
     `PAC: ${referenceEur.format(200)} al mese + ${referenceEur.format(50)} alla settimana`,
   )
+})
+
+test('formatCurrencyCents, normalizeCurrency, accountCurrency, and FX rate helpers handle multi-currency values', () => {
+  const usdRef = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'USD' })
+  const gbpRef = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'GBP' })
+  const chfRef = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'CHF' })
+
+  assert.equal(formatCents(185_000, 'USD'), usdRef.format(1850))
+  assert.equal(formatCurrencyCents(185_000, 'usd'), usdRef.format(1850))
+  assert.equal(formatCurrencyCents(-4_550, 'GBP'), gbpRef.format(-45.5))
+  assert.equal(formatCurrencyCents(100_000, 'CHF'), chfRef.format(1000))
+
+  assert.equal(normalizeCurrency(undefined), 'EUR')
+  assert.equal(normalizeCurrency(''), 'EUR')
+  assert.equal(normalizeCurrency(' usd '), 'USD')
+  assert.equal(normalizeCurrency('invalid'), 'EUR')
+  assert.equal(accountCurrency({}), 'EUR')
+  assert.equal(accountCurrency({ currency: 'gbp' }), 'GBP')
+
+  assert.equal(formatFxRate(0.92), new Intl.NumberFormat('it-IT', { minimumFractionDigits: 4, maximumFractionDigits: 4 }).format(0.92))
+  assert.equal(parseFxRate('0,9200'), 0.92)
+  assert.equal(parseFxRate('1.165'), 1.165)
+  assert.ok(Number.isNaN(parseFxRate('0')))
+  assert.ok(Number.isNaN(parseFxRate('-0.5')))
+  assert.ok(Number.isNaN(parseFxRate('abc')))
 })
