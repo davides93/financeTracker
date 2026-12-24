@@ -134,7 +134,7 @@ export function RecurringScheduleRow({
   status,
   today,
   accountName,
-  accounts = [],
+  accounts,
   categories = [],
   categoryMap,
   spaceById,
@@ -166,7 +166,10 @@ export function RecurringScheduleRow({
   onDelete?: (schedule: RecurringSchedule) => void
   onUpdate?: (schedule: RecurringSchedule, updates: UpdateScheduleInput, onSuccess: () => void) => void
 }) {
-  const currencyOf = (accountId?: string) => accountCurrency(accounts.find(acc => acc.id === accountId))
+  const accountList = accounts ?? []
+  const currencyOf = (accountId?: string) => accountCurrency(accountList.find(acc => acc.id === accountId))
+  // Without the account list a missing account cannot be told apart from an unknown one.
+  const accountExists = (accountId?: string) => !accounts || accounts.some(acc => acc.id === accountId)
   const defaultInput = formatCentsInput(schedule.cents)
   const [amountInput, setAmountInput] = useState(defaultInput)
   const [lastDefaultCents, setLastDefaultCents] = useState(schedule.cents)
@@ -208,6 +211,21 @@ export function RecurringScheduleRow({
     : undefined
   const space = schedule.scope === 'shared' ? spaceById.get(schedule.spaceId) : undefined
 
+  const isMissingAccount = schedule.scope === 'personal' && !accountExists(schedule.account)
+  const isMissingTargetAccount =
+    schedule.scope === 'personal' && schedule.kind === 'transfer' && !accountExists(schedule.targetAccount)
+  const isMissingSpace = schedule.scope === 'shared' && !space
+  const orphanBadgeText = isMissingAccount
+    ? 'Conto mancante'
+    : isMissingTargetAccount
+      ? 'Destinazione mancante'
+      : isMissingSpace
+        ? 'Spazio mancante'
+        : null
+  const orphanHint = isMissingSpace
+    ? 'Lo spazio collegato non esiste più: elimina la ricorrenza'
+    : 'Correggi il collegamento con Modifica prima di registrare'
+
   const currency = currencyOf(schedule.scope === 'personal' ? schedule.account : undefined)
   const contextLabel = schedule.scope === 'personal'
     ? schedule.kind === 'transfer' && schedule.targetAccount
@@ -231,8 +249,8 @@ export function RecurringScheduleRow({
         ? schedule.categoryId
         : '',
     )
-    setEditAccount(schedule.scope === 'personal' ? schedule.account : '')
-    setEditTargetAccount(schedule.scope === 'personal' ? (schedule.targetAccount ?? '') : '')
+    setEditAccount(schedule.scope === 'personal' && !isMissingAccount ? schedule.account : '')
+    setEditTargetAccount(schedule.scope === 'personal' && !isMissingTargetAccount ? (schedule.targetAccount ?? '') : '')
     setEditPayer(schedule.scope === 'shared' ? schedule.payer : 'me')
     setEditFrequency(schedule.frequency)
     setEditDayOfMonth(schedule.dayOfMonth ?? (Number(anchorDate.slice(8, 10)) || 1))
@@ -261,7 +279,7 @@ export function RecurringScheduleRow({
     }
     if (schedule.scope === 'personal') {
       if (!editAccount) {
-        setEditError('Seleziona un conto.')
+        setEditError('Seleziona un conto valido.')
         return
       }
       if (schedule.kind === 'transfer' && (!editTargetAccount || editTargetAccount === editAccount)) {
@@ -294,6 +312,7 @@ export function RecurringScheduleRow({
   }
 
   function handlePostClick() {
+    if (orphanBadgeText) return
     const parsed = parseScheduleAmountCents(amountInput)
     if (!parsed.ok) {
       const nextErrors = { amount: parsed.error }
@@ -311,6 +330,7 @@ export function RecurringScheduleRow({
         <div className="recurring-row-title-line">
           <strong>{schedule.label}</strong>
           {category && <CategoryBadge category={category} />}
+          {orphanBadgeText && <span className="recurring-badge recurring-badge-warning">{orphanBadgeText}</span>}
           {status === 'overdue' && !schedule.paused && <span className="recurring-badge recurring-badge-overdue">Scaduta</span>}
           {schedule.paused && <span className="recurring-badge recurring-badge-paused">In pausa</span>}
         </div>
@@ -351,7 +371,7 @@ export function RecurringScheduleRow({
                   setAmountInput(e.target.value)
                   amountErrors.clearField('amount')
                 }}
-                disabled={busy}
+                disabled={busy || orphanBadgeText !== null}
               />
             )}
           </FormField>
@@ -362,7 +382,8 @@ export function RecurringScheduleRow({
               <button
                 type="button"
                 className="connect recurring-btn-primary"
-                disabled={busy}
+                disabled={busy || orphanBadgeText !== null}
+                title={orphanBadgeText ? orphanHint : undefined}
                 onClick={handlePostClick}
               >
                 Registra
@@ -380,7 +401,7 @@ export function RecurringScheduleRow({
               </button>
             </>
           )}
-          {!compact && onUpdate && !editing && (
+          {!compact && onUpdate && !editing && !isMissingSpace && (
             <button
               type="button"
               className="quiet-button recurring-btn-secondary"
@@ -464,7 +485,8 @@ export function RecurringScheduleRow({
                       }}
                       disabled={busy}
                     >
-                      {accounts.map(acc => (
+                      {!editAccount && <option value="">Scegli conto</option>}
+                      {accountList.map(acc => (
                         <option key={acc.id} value={acc.id}>{acc.name}</option>
                       ))}
                     </select>
@@ -480,7 +502,7 @@ export function RecurringScheduleRow({
                       disabled={busy}
                     >
                       <option value="">Scegli conto</option>
-                      {accounts.map(acc => (
+                      {accountList.map(acc => (
                         <option key={acc.id} value={acc.id}>{acc.name}</option>
                       ))}
                     </select>
@@ -511,7 +533,8 @@ export function RecurringScheduleRow({
                       }}
                       disabled={busy}
                     >
-                      {accounts.map(acc => (
+                      {!editAccount && <option value="">Scegli conto</option>}
+                      {accountList.map(acc => (
                         <option key={acc.id} value={acc.id}>{acc.name}</option>
                       ))}
                     </select>
@@ -627,7 +650,7 @@ export function UpcomingSchedulesPanel({
   onWindowDaysChange,
   today,
   accountName,
-  accounts = [],
+  accounts,
   categories = [],
   categoryMap,
   spaceById,

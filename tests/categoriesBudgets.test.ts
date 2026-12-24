@@ -540,3 +540,49 @@ test('vault backward compatibility: unlocks legacy backup without categories/rul
   assert.equal(reopenedWithData.ledger.budgets?.length, 1)
   assert.equal(reopenedWithData.ledger.budgets?.[0].monthlyLimitCents, 50_000)
 })
+
+test('deleteCategory clears categoryId on referencing personal recurring schedules without removing them', () => {
+  let ledger: Ledger = {
+    ...baseLedger(),
+    categories: [
+      { id: 'cat-casa', name: 'Casa', color: 'forest' },
+      { id: 'cat-food', name: 'Alimentari', color: 'sage' },
+    ],
+    recurringSchedules: [
+      {
+        id: 's-casa',
+        scope: 'personal',
+        kind: 'expense',
+        label: 'Affitto',
+        cents: 72_000,
+        account: 'acc-1',
+        categoryId: 'cat-casa',
+        frequency: 'monthly',
+        dayOfMonth: 1,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-01',
+        nextDueDate: '2026-12-01',
+      },
+      {
+        id: 's-food',
+        scope: 'personal',
+        kind: 'expense',
+        label: 'Spesa settimanale',
+        cents: 10_000,
+        account: 'acc-1',
+        categoryId: 'cat-food',
+        frequency: 'weekly',
+        weekendShift: 'none',
+        baseDueDate: '2026-12-05',
+        nextDueDate: '2026-12-05',
+      },
+    ],
+  }
+
+  ledger = deleteCategory(ledger, 'cat-casa')
+  assert.equal(ledger.recurringSchedules?.length, 2)
+  const casaSchedule = ledger.recurringSchedules?.find(s => s.id === 's-casa')
+  const foodSchedule = ledger.recurringSchedules?.find(s => s.id === 's-food')
+  assert.equal(casaSchedule?.scope === 'personal' ? casaSchedule.categoryId : 'unexpected', undefined)
+  assert.equal(foodSchedule?.scope === 'personal' ? foodSchedule.categoryId : 'unexpected', 'cat-food')
+})

@@ -1,6 +1,6 @@
 import { parseEurCents } from './formatters.ts'
 import { accountCurrency, DEFAULT_CURRENCY, normalizeCurrency } from './formatters.ts'
-import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Movement, SharedExpense, Space } from './ledgerVault.ts'
+import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Movement, RecurringSchedule, SharedExpense, Space } from './ledgerVault.ts'
 import { normalizeMovementNotes } from './transactionTags.ts'
 
 export const MAX_HISTORY = 30
@@ -224,21 +224,58 @@ export function deleteAccount(
 ): Ledger {
   if (!ledger.accounts.some(a => a.id === accountId)) throw new Error('Conto non trovato.')
   const referencing = ledger.movements.filter(m => m.account === accountId)
-  if (referencing.length > 0 && options.mode === 'empty') {
+  const schedules = ledger.recurringSchedules ?? []
+  const referencingSchedules = schedules.filter(
+    s => s.scope === 'personal' && (s.account === accountId || s.targetAccount === accountId),
+  )
+  if ((referencing.length > 0 || referencingSchedules.length > 0) && options.mode === 'empty') {
+    if (referencing.length > 0 && referencingSchedules.length > 0) {
+      throw new Error('Questo conto contiene movimenti e ricorrenze collegate. Spostali su un altro conto o conferma l’eliminazione a cascata.')
+    }
+    if (referencingSchedules.length > 0) {
+      throw new Error('Questo conto ha ricorrenze collegate. Spostale su un altro conto o conferma l’eliminazione a cascata.')
+    }
     throw new Error('Questo conto contiene movimenti. Spostali su un altro conto o conferma l’eliminazione a cascata.')
   }
   const remainingAccounts = ledger.accounts.filter(a => a.id !== accountId)
-  if (options.mode === 'reassign' && referencing.length > 0) {
+  if (options.mode === 'reassign' && (referencing.length > 0 || referencingSchedules.length > 0)) {
     const target = options.targetAccountId
     if (!target || target === accountId || !remainingAccounts.some(a => a.id === target)) {
       throw new Error('Scegli un altro conto valido su cui spostare i movimenti.')
     }
     const reassigned = ledger.movements.map(m => (m.account === accountId ? { ...m, account: target } : m))
-    return { ...ledger, accounts: remainingAccounts, movements: cleanupOrphanTransfers(reassigned, remainingAccounts) }
+    const reassignedSchedules: RecurringSchedule[] | undefined = ledger.recurringSchedules !== undefined
+      ? schedules.flatMap<RecurringSchedule>(s => {
+          if (s.scope !== 'personal') return [s]
+          if (s.account !== accountId && s.targetAccount !== accountId) return [s]
+          const nextAccount = s.account === accountId ? target : s.account
+          const nextTarget = s.targetAccount === accountId ? target : s.targetAccount
+          if (s.kind === 'transfer' && nextTarget === nextAccount) return []
+          return [{
+            ...s,
+            account: nextAccount,
+            ...(s.targetAccount !== undefined ? { targetAccount: nextTarget } : {}),
+          }]
+        })
+      : undefined
+    return {
+      ...ledger,
+      accounts: remainingAccounts,
+      movements: cleanupOrphanTransfers(reassigned, remainingAccounts),
+      ...(reassignedSchedules !== undefined ? { recurringSchedules: reassignedSchedules } : {}),
+    }
   }
   if (options.mode === 'cascade') {
     const kept = ledger.movements.filter(m => m.account !== accountId)
-    return { ...ledger, accounts: remainingAccounts, movements: cleanupOrphanTransfers(kept) }
+    const keptSchedules = ledger.recurringSchedules !== undefined
+      ? schedules.filter(s => !(s.scope === 'personal' && (s.account === accountId || s.targetAccount === accountId)))
+      : undefined
+    return {
+      ...ledger,
+      accounts: remainingAccounts,
+      movements: cleanupOrphanTransfers(kept),
+      ...(keptSchedules !== undefined ? { recurringSchedules: keptSchedules } : {}),
+    }
   }
   return { ...ledger, accounts: remainingAccounts }
 }
@@ -637,7 +674,14 @@ export function updateSpace(ledger: Ledger, spaceId: string, input: { name: stri
 
 export function deleteSpace(ledger: Ledger, spaceId: string): Ledger {
   if (!ledger.spaces.some(s => s.id === spaceId)) throw new Error('Spazio non trovato.')
-  return { ...ledger, spaces: ledger.spaces.filter(s => s.id !== spaceId) }
+  const recurringSchedules = ledger.recurringSchedules !== undefined
+    ? ledger.recurringSchedules.filter(s => !(s.scope === 'shared' && s.spaceId === spaceId))
+    : undefined
+  return {
+    ...ledger,
+    spaces: ledger.spaces.filter(s => s.id !== spaceId),
+    ...(recurringSchedules !== undefined ? { recurringSchedules } : {}),
+  }
 }
 
 export function addSharedExpense(

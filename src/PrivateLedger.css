@@ -700,6 +700,7 @@ p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); 
 }
 .recurring-badge-overdue { background: #fbe3df; color: #8f2d20; }
 .recurring-badge-paused { background: #ecece6; color: #5b635e; }
+.recurring-badge-warning { background: #fbf0d9; color: #85580a; border: 1px solid #ead3a4; }
 .recurring-update-default {
   display: inline-flex;
   align-items: center;

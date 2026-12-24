@@ -698,6 +698,16 @@ export function PrivateLedger({
   )
   const spaceById = useMemo(() => new Map(ledger.spaces.map(s => [s.id, s])), [ledger.spaces])
   const allSchedules = useMemo(() => getRecurringSchedules(ledger), [ledger])
+  const accountScheduleCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const s of allSchedules) {
+      if (s.scope !== 'personal') continue
+      for (const id of new Set([s.account, s.targetAccount])) {
+        if (id) counts.set(id, (counts.get(id) ?? 0) + 1)
+      }
+    }
+    return counts
+  }, [allSchedules])
   const dueSchedules = useMemo(
     () => deriveDueSchedules(allSchedules, today, windowDays),
     [allSchedules, today, windowDays],
@@ -814,9 +824,26 @@ export function PrivateLedger({
         updateDefaultAmount: updateDefault,
       })
       if (!result.posted) {
-        throw new Error(result.reason === 'already-posted'
-          ? `La scadenza «${schedule.label}» risulta già registrata per questo ciclo.`
-          : 'Impossibile registrare la scadenza selezionata.')
+        switch (result.reason) {
+          case 'already-posted':
+            throw new Error(`La scadenza «${schedule.label}» risulta già registrata per questo ciclo.`)
+          case 'missing-account':
+            throw new Error(`Il conto collegato alla ricorrenza «${schedule.label}» non esiste più. Usa «Modifica» per selezionare un conto valido o elimina la ricorrenza.`)
+          case 'missing-target-account':
+            throw new Error(`Il conto di destinazione della ricorrenza «${schedule.label}» non esiste più. Usa «Modifica» per selezionare un conto valido o elimina la ricorrenza.`)
+          case 'missing-space':
+            throw new Error(`Lo spazio condiviso collegato alla ricorrenza «${schedule.label}» non esiste più. Elimina la ricorrenza o ricreala in uno spazio attivo.`)
+          case 'invalid-transfer':
+            throw new Error(`Il trasferimento ricorrente «${schedule.label}» richiede due conti diversi. Usa «Modifica» per correggerlo.`)
+          case 'currency-mismatch':
+            throw new Error(`Il trasferimento ricorrente «${schedule.label}» collega conti in valute diverse. Usa «Modifica» per scegliere conti nella stessa valuta.`)
+          case 'invalid-amount':
+            throw new Error('Inserisci un importo positivo valido.')
+          case 'paused':
+            throw new Error(`La ricorrenza «${schedule.label}» è in pausa. Riattivala prima di registrarla.`)
+          default:
+            throw new Error('Impossibile registrare la scadenza selezionata.')
+        }
       }
       await onCommit(
         result.ledger,
@@ -1152,6 +1179,7 @@ export function PrivateLedger({
         windowDays={windowDays}
         onWindowDaysChange={setWindowDays}
         today={today}
+        accounts={ledger.accounts}
         accountName={accountName}
         categoryMap={categoryMap}
         spaceById={spaceById}
@@ -1173,6 +1201,7 @@ export function PrivateLedger({
           const cur = accountCurrency(a)
           const converted = cur !== DEFAULT_CURRENCY ? convertCentsToEur(currentBalance, cur, ledger.fxRatesToEur) : null
           const movementCount = accountMovementCounts.get(a.id) ?? 0
+          const scheduleCount = accountScheduleCounts.get(a.id) ?? 0
           const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
           const isEditing = editingAccountId === a.id
           const isDeleting = deletingAccountId === a.id
@@ -1186,6 +1215,20 @@ export function PrivateLedger({
             ? laterCheck(ledger, a.id, reconcileDateInput, liveDiff)
             : null
           const providerOptions = PROVIDERS.includes(a.provider) ? PROVIDERS : [a.provider, ...PROVIDERS]
+          const linkedSummaryParts: string[] = []
+          if (movementCount > 0) {
+            linkedSummaryParts.push(`${movementCount} ${movementCount === 1 ? 'movimento collegato' : 'movimenti collegati'}`)
+          }
+          if (scheduleCount > 0) {
+            linkedSummaryParts.push(`${scheduleCount} ${scheduleCount === 1 ? 'ricorrenza collegata' : 'ricorrenze collegate'}`)
+          }
+          const cascadeParts: string[] = []
+          if (movementCount > 0) {
+            cascadeParts.push(`${movementCount} ${movementCount === 1 ? 'movimento' : 'movimenti'}`)
+          }
+          if (scheduleCount > 0) {
+            cascadeParts.push(`${scheduleCount} ${scheduleCount === 1 ? 'ricorrenza' : 'ricorrenze'}`)
+          }
           return <article className="panel investment-panel account-card" key={a.id}>
             {isEditing ? <form noValidate className="inline-edit-form" onSubmit={event => {
               event.preventDefault()
@@ -1343,7 +1386,7 @@ export function PrivateLedger({
                     onClick={() => {
                       setReconcilingAccountId(null)
                       setReconcileError('')
-                      if (movementCount === 0) {
+                      if (movementCount === 0 && scheduleCount === 0) {
                         mutate(`Conto "${a.name}" eliminato.`, current => deleteAccount(current, a.id, { mode: 'empty' }))
                       } else {
                         editAccountErrors.clearAll()
@@ -1368,7 +1411,9 @@ export function PrivateLedger({
                 )
               )}
               <p className={`account-card-meta${isLiability ? ' account-meta-liability' : ''}`}>
-                {a.provider}{a.subtype ? ` · ${ACCOUNT_SUBTYPE_LABELS[a.subtype]}` : ''} · {ACCOUNT_CLASSIFICATION_LABELS[classification]} · {cur} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale {money(a.opening, cur)}
+                {a.provider}{a.subtype ? ` · ${ACCOUNT_SUBTYPE_LABELS[a.subtype]}` : ''} · {ACCOUNT_CLASSIFICATION_LABELS[classification]} · {cur} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'}
+                {scheduleCount > 0 ? ` · ${scheduleCount} ${scheduleCount === 1 ? 'ricorrenza' : 'ricorrenze'}` : ''}
+                {' · '}saldo iniziale {money(a.opening, cur)}
                 {a.lastReconciledAt && (
                   <> · <span className="reconcile-verified">Verificato il {formatIsoDateIt(a.lastReconciledAt)}</span></>
                 )}
@@ -1469,7 +1514,7 @@ export function PrivateLedger({
                 </div>
               )}
               {isDeleting && <div className="danger-box">
-                <p>Questo conto ha {movementCount} {movementCount === 1 ? 'movimento collegato' : 'movimenti collegati'}. Scegli come procedere:</p>
+                <p>Questo conto ha {linkedSummaryParts.join(' e ')}. Scegli come procedere:</p>
                 {otherAccounts.length > 0 && <div className="danger-row">
                   <label>Sposta su
                     <select value={reassignTargetId} onChange={e => setReassignTargetId(e.target.value)}>
@@ -1481,7 +1526,9 @@ export function PrivateLedger({
                     className="quiet-button"
                     disabled={busy || !reassignTargetId}
                     onClick={() => mutate(
-                      `Conto "${a.name}" eliminato e movimenti spostati.`,
+                      scheduleCount > 0
+                        ? `Conto "${a.name}" eliminato; movimenti e ricorrenze spostati.`
+                        : `Conto "${a.name}" eliminato e movimenti spostati.`,
                       current => deleteAccount(current, a.id, { mode: 'reassign', targetAccountId: reassignTargetId }),
                       () => setDeletingAccountId(null),
                     )}
@@ -1493,11 +1540,11 @@ export function PrivateLedger({
                     className="quiet-button danger-button"
                     disabled={busy}
                     onClick={() => mutate(
-                      `Conto "${a.name}" e ${movementCount} movimenti eliminati.`,
+                      `Conto "${a.name}" e ${cascadeParts.join(' e ')} eliminati.`,
                       current => deleteAccount(current, a.id, { mode: 'cascade' }),
                       () => setDeletingAccountId(null),
                     )}
-                  >Elimina conto e {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'}</button>
+                  >Elimina conto e {cascadeParts.join(' e ')}</button>
                   <button type="button" className="quiet-button" disabled={busy} onClick={() => setDeletingAccountId(null)}>Annulla</button>
                 </div>
               </div>}
@@ -2866,6 +2913,7 @@ export function PrivateLedger({
                     status={spaceDueMap.get(schedule.id)}
                     today={today}
                     accountName={accountName}
+                    accounts={ledger.accounts}
                     spaceById={spaceById}
                     money={money}
                     signedMoney={signedMoney}

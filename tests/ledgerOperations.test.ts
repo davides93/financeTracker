@@ -560,3 +560,130 @@ test('per-account currencies, manual FX rates, and cross-currency transfer guard
   // Bulk-moving one leg of a linked transfer onto an account with a different currency is rejected
   assert.throws(() => bulkUpdateMovements(ledger, ['t-usd-1'], { account: 'a-eur' }), /valute diverse/i)
 })
+
+test('deleteAccount handles linked recurring schedules in empty, reassign, and cascade modes', () => {
+  let ledger = addAccount(empty, { name: 'Conto A', provider: 'ING', opening: 100_00 }, 'acc-a')
+  ledger = addAccount(ledger, { name: 'Conto B', provider: 'Revolut', opening: 50_00 }, 'acc-b')
+  ledger = addAccount(ledger, { name: 'Conto C', provider: 'Altro', opening: 20_00 }, 'acc-c')
+  ledger = {
+    ...ledger,
+    recurringSchedules: [
+      {
+        id: 'sched-exp',
+        scope: 'personal',
+        kind: 'expense',
+        label: 'Affitto',
+        cents: 80_000,
+        account: 'acc-a',
+        frequency: 'monthly',
+        dayOfMonth: 1,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-01',
+        nextDueDate: '2026-12-01',
+      },
+      {
+        id: 'sched-tr-self',
+        scope: 'personal',
+        kind: 'transfer',
+        label: 'Giroconto A->B',
+        cents: 10_000,
+        account: 'acc-a',
+        targetAccount: 'acc-b',
+        frequency: 'monthly',
+        dayOfMonth: 5,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-05',
+        nextDueDate: '2026-12-05',
+      },
+      {
+        id: 'sched-tr-keep',
+        scope: 'personal',
+        kind: 'transfer',
+        label: 'Giroconto C->A',
+        cents: 5_000,
+        account: 'acc-c',
+        targetAccount: 'acc-a',
+        frequency: 'monthly',
+        dayOfMonth: 10,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-10',
+        nextDueDate: '2026-12-10',
+      },
+      {
+        id: 'sched-other',
+        scope: 'personal',
+        kind: 'expense',
+        label: 'Abbonamento C',
+        cents: 1_500,
+        account: 'acc-c',
+        frequency: 'monthly',
+        dayOfMonth: 12,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-12',
+        nextDueDate: '2026-12-12',
+      },
+    ],
+  }
+
+  // Empty mode blocks deletion when recurring schedules reference the account (even with 0 movements)
+  assert.throws(() => deleteAccount(ledger, 'acc-a', { mode: 'empty' }))
+
+  // Reassign mode repoints schedules to acc-b and removes self-transfers (A->B becomes B->B)
+  const reassigned = deleteAccount(ledger, 'acc-a', { mode: 'reassign', targetAccountId: 'acc-b' })
+  assert.deepEqual(
+    reassigned.recurringSchedules?.map(s => s.id),
+    ['sched-exp', 'sched-tr-keep', 'sched-other'],
+  )
+  const repointedExp = reassigned.recurringSchedules?.find(s => s.id === 'sched-exp')
+  assert.equal(repointedExp?.scope === 'personal' ? repointedExp.account : null, 'acc-b')
+  const repointedTr = reassigned.recurringSchedules?.find(s => s.id === 'sched-tr-keep')
+  assert.equal(repointedTr?.scope === 'personal' ? repointedTr.account : null, 'acc-c')
+  assert.equal(repointedTr?.scope === 'personal' ? repointedTr.targetAccount : null, 'acc-b')
+
+  // Cascade mode removes all personal schedules referencing acc-a (source or target)
+  const cascaded = deleteAccount(ledger, 'acc-a', { mode: 'cascade' })
+  assert.deepEqual(
+    cascaded.recurringSchedules?.map(s => s.id),
+    ['sched-other'],
+  )
+})
+
+test('deleteSpace removes shared recurring schedules targeting the deleted space', () => {
+  let ledger = addSpace(empty, { name: 'Casa', member: 'Alex' }, 'sp-1')
+  ledger = addSpace(ledger, { name: 'Vacanze', member: 'Sam' }, 'sp-2')
+  ledger = {
+    ...ledger,
+    recurringSchedules: [
+      {
+        id: 'sh-1',
+        scope: 'shared',
+        spaceId: 'sp-1',
+        label: 'Affitto casa',
+        cents: 100_000,
+        payer: 'me',
+        frequency: 'monthly',
+        dayOfMonth: 1,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-01',
+        nextDueDate: '2026-12-01',
+      },
+      {
+        id: 'sh-2',
+        scope: 'shared',
+        spaceId: 'sp-2',
+        label: 'Fondo vacanze',
+        cents: 20_000,
+        payer: 'other',
+        frequency: 'monthly',
+        dayOfMonth: 15,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-15',
+        nextDueDate: '2026-12-15',
+      },
+    ],
+  }
+
+  const afterDelete = deleteSpace(ledger, 'sp-1')
+  assert.equal(afterDelete.spaces.length, 1)
+  assert.deepEqual(afterDelete.recurringSchedules?.map(s => s.id), ['sh-2'])
+})
