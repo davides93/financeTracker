@@ -221,6 +221,11 @@ function App() {
     }
   }
 
+  async function saveLedgerPatch(patch: Partial<Ledger>, label: string) {
+    const currentVault = vaultRef.current
+    if (!currentVault) throw new Error('Archivio bloccato.')
+    await commitLedger({ ...currentVault.ledger, ...patch }, label)
+  }
   const brandButton = (
     <button type="button" className="brand" disabled={locked} onClick={() => selectNav('Panoramica')} aria-label="Orizzonte, vai alla panoramica">
       <span className="brand-mark" />Orizzonte
@@ -305,15 +310,9 @@ function App() {
       : activeNav === 'Previsioni'
         ? <ForecastStudio ledger={vault.ledger} save={saveLedgerUpdate} />
         : activeNav === 'Portafoglio'
-          ? <><Portfolio showForecast={false} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={async report => {
-              await commitLedger({ ...vault.ledger, portfolio: report }, 'Report portafoglio aggiornato.')
-            }} />
-            <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={async revolutInvestments => {
-              await commitLedger({ ...vault.ledger, revolutInvestments }, 'Snapshot Revolut aggiornato.')
-            }} />
-            <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={async (portfolio, revolutValuation) => {
-              await commitLedger({ ...vault.ledger, portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')
-            }} />
+          ? <><Portfolio showForecast={false} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
+            <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')} />
+            <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />
           </>
           : <PrivateLedger
               page={activeNav}

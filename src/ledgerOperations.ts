@@ -1,8 +1,9 @@
+import { parseEurCents } from './formatters.ts'
 import type { Account, Ledger, Movement, SavingsGoal, SharedExpense, Space } from './ledgerVault'
 
 export const MAX_HISTORY = 30
 
-export type HistorySnapshot = {
+type HistorySnapshot = {
   ledger: Ledger
   label: string
 }
@@ -42,11 +43,11 @@ export function popRedo(history: LedgerHistory, currentLedger: Ledger): { target
 }
 
 export function parseCents(value: string): number {
-  const normalized = value.trim().replace(',', '.')
-  if (!/^-?\d{1,9}(\.\d{1,2})?$/.test(normalized)) {
+  const cents = parseEurCents(value.trim())
+  if (Number.isNaN(cents)) {
     throw new Error('Inserisci un importo con al massimo due decimali.')
   }
-  return Math.round(Number(normalized) * 100)
+  return cents
 }
 
 export function formatCentsInput(cents: number): string {
@@ -55,19 +56,6 @@ export function formatCentsInput(cents: number): string {
   const units = Math.floor(abs / 100)
   const remainder = abs % 100
   return remainder === 0 ? `${sign}${units}` : `${sign}${units}.${String(remainder).padStart(2, '0')}`
-}
-
-export function accountBalance(ledger: Ledger, accountId: string): number {
-  const account = ledger.accounts.find(a => a.id === accountId)
-  if (!account) return 0
-  return account.opening + ledger.movements.filter(m => m.account === accountId).reduce((sum, m) => sum + m.cents, 0)
-}
-
-export function sharedSpaceNet(space: Space): number {
-  return space.expenses.reduce(
-    (sum, expense) => sum + (expense.payer === 'me' ? Math.floor(expense.cents / 2) : -Math.ceil(expense.cents / 2)),
-    0,
-  )
 }
 
 export function findTransferPair(movements: Movement[], movement: Movement): Movement | undefined {
@@ -226,6 +214,7 @@ export function updateMovement(
     amount: number
     kind: Movement['kind']
     targetAccount?: string
+    categoryId?: string
   },
   ids?: { paired?: string; transferGroup?: string },
 ): Ledger {
@@ -261,6 +250,7 @@ export function updateMovement(
 
   if (input.kind === 'transfer') {
     const target = input.targetAccount ?? ''
+    const { categoryId: _removedCategory, ...existingWithoutCategory } = existing
     if (target) {
       if (target === input.account || !ledger.accounts.some(a => a.id === target)) {
         throw new Error('Scegli un conto di destinazione diverso.')
@@ -268,7 +258,7 @@ export function updateMovement(
       const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
       const pairedId = ids?.paired ?? crypto.randomUUID()
       const updatedOutgoing: Movement = {
-        ...existing,
+        ...existingWithoutCategory,
         account: input.account,
         date: input.date,
         label,
@@ -295,7 +285,7 @@ export function updateMovement(
       ...ledger,
       movements: ledger.movements.map(m =>
         m.id === movementId
-          ? { ...m, account: input.account, date: input.date, label, kind: 'transfer', cents: existing.cents < 0 ? -input.amount : input.amount }
+          ? { ...existingWithoutCategory, account: input.account, date: input.date, label, kind: 'transfer', cents: existing.cents < 0 ? -input.amount : input.amount }
           : m,
       ),
     }
@@ -303,11 +293,22 @@ export function updateMovement(
 
   return {
     ...ledger,
-    movements: ledger.movements.map(m =>
-      m.id === movementId
-        ? { ...m, account: input.account, date: input.date, label, kind: input.kind, cents: input.kind === 'income' ? input.amount : -input.amount }
-        : m,
-    ),
+    movements: ledger.movements.map(m => {
+      if (m.id !== movementId) return m
+      const next: Movement = {
+        ...m,
+        account: input.account,
+        date: input.date,
+        label,
+        kind: input.kind,
+        cents: input.kind === 'income' ? input.amount : -input.amount,
+      }
+      if ('categoryId' in input) {
+        if (input.categoryId) next.categoryId = input.categoryId
+        else delete next.categoryId
+      }
+      return next
+    }),
   }
 }
 
@@ -348,9 +349,11 @@ export function linkMovementsAsTransfer(
   }
   return {
     ...ledger,
-    movements: ledger.movements.map(m =>
-      m.id === idA || m.id === idB ? { ...m, kind: 'transfer', transferGroup } : m,
-    ),
+    movements: ledger.movements.map(m => {
+      if (m.id !== idA && m.id !== idB) return m
+      const { categoryId: _removedCategory, ...rest } = m
+      return { ...rest, kind: 'transfer', transferGroup }
+    }),
   }
 }
 
@@ -427,46 +430,6 @@ export function bulkUpdateMovements(
   }
 
   return { ...ledger, movements: updated }
-}
-
-export function tagImportBatch(movements: Movement[], batchId: string = crypto.randomUUID()): Movement[] {
-  return movements.map(m => ({ ...m, importBatchId: batchId }))
-}
-
-export type ImportBatchSummary = {
-  batchId: string
-  count: number
-  account: string
-  fromDate: string
-  toDate: string
-  totalCents: number
-}
-
-export function listImportBatches(movements: Movement[]): ImportBatchSummary[] {
-  const map = new Map<string, Movement[]>()
-  for (const m of movements) {
-    if (!m.importBatchId) continue
-    const list = map.get(m.importBatchId) ?? []
-    list.push(m)
-    map.set(m.importBatchId, list)
-  }
-  return [...map.entries()].map(([batchId, list]) => {
-    const dates = list.map(m => m.date).sort()
-    return {
-      batchId,
-      count: list.length,
-      account: list[0].account,
-      fromDate: dates[0],
-      toDate: dates[dates.length - 1],
-      totalCents: list.reduce((sum, m) => sum + m.cents, 0),
-    }
-  })
-}
-
-export function deleteImportBatch(ledger: Ledger, batchId: string): Ledger {
-  const remaining = ledger.movements.filter(m => m.importBatchId !== batchId)
-  if (remaining.length === ledger.movements.length) throw new Error('Importazione non trovata.')
-  return { ...ledger, movements: cleanupOrphanTransfers(remaining) }
 }
 
 export function addSpace(ledger: Ledger, input: { name: string; member: string }, id: string = crypto.randomUUID()): Ledger {

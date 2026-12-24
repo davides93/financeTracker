@@ -1,5 +1,6 @@
 import { clearStorage, readStorage, writeStorage } from './vaultStorage.ts'
-import type { SavedValuation } from './RevolutValuation'
+import { normalizeSavedValuation } from './revolutPricing.ts'
+import type { SavedValuation } from './revolutPricing.ts'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 export type CsvDelimiter = ',' | ';' | '\t'
@@ -76,6 +77,7 @@ export type PersonalRecurringSchedule = RecurringScheduleBase & {
   kind: 'income' | 'expense' | 'transfer'
   account: string
   targetAccount?: string
+  categoryId?: string
 }
 export type SharedRecurringSchedule = RecurringScheduleBase & {
   scope: 'shared'
@@ -296,6 +298,9 @@ function parseLedger(plaintext: string): Ledger {
       'Le impostazioni di previsione nell’archivio non sono valide. Seleziona una copia cifrata compatibile con Orizzonte.',
     )
   }
+  if (candidate.revolutValuation && typeof candidate.revolutValuation === 'object') {
+    candidate.revolutValuation = normalizeSavedValuation(candidate.revolutValuation)
+  }
   return candidate
 }
 
@@ -370,7 +375,10 @@ export async function unlockVault(password: string, backup?: string, options?: U
     if (previous !== currentLedger) throw new VaultError('storage-failure', 'Archivio aggiornato durante l’operazione. Riprova.')
     const expected = revision
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(next)))
+    const payload: Ledger = next.revolutValuation && typeof next.revolutValuation === 'object'
+      ? { ...next, revolutValuation: normalizeSavedValuation(next.revolutValuation) }
+      : next
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoder.encode(JSON.stringify(payload)))
     const serialized = JSON.stringify({ v: 2, salt: saltBase64, iv: encodeBase64(iv), data: encodeBase64(new Uint8Array(data)) })
     try {
       await writeStorage(expected, serialized)
