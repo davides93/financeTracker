@@ -108,7 +108,39 @@ test('category CRUD: create, rename, duplicate rejection, and cascading delete l
   if (!budgetRes.ok) return
   ledger = budgetRes.ledger
 
-  // Delete category -> movement stays intact as uncategorized, rule & budget cleaned up
+  // Add recurring schedules (personal linked to cat-food, personal linked to cat-dining, and shared)
+  ledger = {
+    ...ledger,
+    recurringSchedules: [
+      {
+        id: 'sched-food',
+        scope: 'personal',
+        label: 'Spesa settimanale',
+        cents: 8_000,
+        kind: 'expense',
+        account: 'acc-1',
+        categoryId: 'cat-food',
+        frequency: 'weekly',
+        weekendShift: 'none',
+        nextDueDate: '2026-01-19',
+      },
+      {
+        id: 'sched-dining',
+        scope: 'personal',
+        label: 'Cena mensile',
+        cents: 6_000,
+        kind: 'expense',
+        account: 'acc-1',
+        categoryId: 'cat-dining',
+        frequency: 'monthly',
+        dayOfMonth: 15,
+        weekendShift: 'none',
+        nextDueDate: '2026-01-15',
+      },
+    ],
+  }
+
+  // Delete category -> movement & schedule stay intact as uncategorized, rule & budget cleaned up
   ledger = deleteCategory(ledger, 'cat-food')
   assert.equal(ledger.categories?.length, 1)
   assert.equal(ledger.categories?.[0].id, 'cat-dining')
@@ -116,6 +148,10 @@ test('category CRUD: create, rename, duplicate rejection, and cascading delete l
   assert.equal(ledger.movements.find(m => m.id === 'm1')?.categoryId, undefined)
   assert.equal(ledger.payeeRules?.length, 0)
   assert.equal(ledger.budgets?.length, 0)
+  const schedFood = ledger.recurringSchedules?.find(s => s.id === 'sched-food')
+  const schedDining = ledger.recurringSchedules?.find(s => s.id === 'sched-dining')
+  assert.equal(schedFood?.scope === 'personal' ? schedFood.categoryId : 'invalid', undefined)
+  assert.equal(schedDining?.scope === 'personal' ? schedDining.categoryId : 'invalid', 'cat-dining')
 })
 
 test('ordered keyword payee rules match case-insensitively, reorder cleanly, and apply on demand to uncategorized movements', () => {

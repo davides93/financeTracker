@@ -77,6 +77,7 @@ export type PersonalRecurringSchedule = RecurringScheduleBase & {
   kind: 'income' | 'expense' | 'transfer'
   account: string
   targetAccount?: string
+  categoryId?: string
 }
 export type SharedRecurringSchedule = RecurringScheduleBase & {
   scope: 'shared'

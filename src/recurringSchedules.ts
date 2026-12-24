@@ -1,3 +1,5 @@
+import { matchPayeeRule } from './categoriesBudgets.ts'
+import { isValidIsoDate } from './formatters.ts'
 import type {
   Ledger,
   Movement,
@@ -170,6 +172,7 @@ export function createPersonalSchedule(params: {
   kind: Movement['kind']
   account: string
   targetAccount?: string
+  categoryId?: string
   startDate: string
   frequency: RecurringFrequency
   dayOfMonth?: number
@@ -189,6 +192,7 @@ export function createPersonalSchedule(params: {
     kind: params.kind,
     account: params.account,
     ...(params.kind === 'transfer' && params.targetAccount ? { targetAccount: params.targetAccount } : {}),
+    ...(params.kind !== 'transfer' && params.categoryId ? { categoryId: params.categoryId } : {}),
     frequency: params.frequency,
     ...(resolvedDayOfMonth !== undefined ? { dayOfMonth: resolvedDayOfMonth } : {}),
     weekendShift: params.weekendShift,
@@ -284,6 +288,15 @@ export function postDueSchedule(
       return { ledger, posted: false, reason: 'invalid-transfer' }
     }
     const transferGroup = schedule.kind === 'transfer' && schedule.targetAccount ? crypto.randomUUID() : undefined
+    let resolvedCategoryId: string | undefined
+    if (schedule.kind !== 'transfer') {
+      const validCategoryIds = new Set((ledger.categories ?? []).map(c => c.id))
+      if (schedule.categoryId && validCategoryIds.has(schedule.categoryId)) {
+        resolvedCategoryId = schedule.categoryId
+      } else {
+        resolvedCategoryId = matchPayeeRule(schedule.label, ledger.payeeRules ?? [], validCategoryIds)
+      }
+    }
     const baseMovement: Movement = {
       id: crypto.randomUUID(),
       account: schedule.account,
@@ -291,6 +304,7 @@ export function postDueSchedule(
       label: schedule.label,
       kind: schedule.kind,
       cents: schedule.kind === 'income' ? effectiveCents : -effectiveCents,
+      ...(resolvedCategoryId ? { categoryId: resolvedCategoryId } : {}),
       ...(transferGroup ? { transferGroup } : {}),
       scheduleId: schedule.id,
       scheduleCycleDate: cycleDate,
@@ -365,6 +379,117 @@ export function deleteSchedule(ledger: Ledger, scheduleId: string): Ledger {
   return {
     ...ledger,
     recurringSchedules: schedules.filter(s => s.id !== scheduleId),
+  }
+}
+
+export type UpdateScheduleInput = {
+  label: string
+  cents: number
+  startDate: string
+  frequency: RecurringFrequency
+  dayOfMonth?: number
+  weekendShift: WeekendShift
+  kind?: Movement['kind']
+  account?: string
+  targetAccount?: string
+  categoryId?: string
+  payer?: SharedExpense['payer']
+}
+
+export type UpdateScheduleResult =
+  | { ok: true; ledger: Ledger; schedule: RecurringSchedule }
+  | { ok: false; error: string }
+
+export function updateSchedule(
+  ledger: Ledger,
+  scheduleId: string,
+  input: UpdateScheduleInput,
+): UpdateScheduleResult {
+  const schedules = getRecurringSchedules(ledger)
+  const existing = schedules.find(s => s.id === scheduleId)
+  if (!existing) {
+    return { ok: false, error: 'Ricorrenza non trovata.' }
+  }
+  const trimmedLabel = input.label.trim()
+  if (!trimmedLabel) {
+    return { ok: false, error: 'Inserisci una descrizione per la ricorrenza.' }
+  }
+  if (!Number.isInteger(input.cents) || input.cents <= 0) {
+    return { ok: false, error: 'Inserisci un importo maggiore di zero.' }
+  }
+  if (!isValidIsoDate(input.startDate)) {
+    return { ok: false, error: 'Seleziona una data valida per la prossima scadenza.' }
+  }
+
+  const { baseDueDate, nextDueDate, resolvedDayOfMonth } = computeInitialDueDates(
+    input.startDate,
+    input.frequency,
+    input.dayOfMonth,
+    input.weekendShift,
+  )
+
+  let updated: RecurringSchedule
+  if (existing.scope === 'personal') {
+    const kind = input.kind ?? existing.kind
+    const account = input.account ?? existing.account
+    if (!account) {
+      return { ok: false, error: 'Seleziona un conto.' }
+    }
+    const targetAccount = kind === 'transfer' ? (input.targetAccount ?? existing.targetAccount) : undefined
+    if (kind === 'transfer' && (!targetAccount || targetAccount === account)) {
+      return { ok: false, error: 'Scegli un conto di destinazione diverso.' }
+    }
+    let resolvedCategoryId: string | undefined
+    if (kind !== 'transfer') {
+      const validCategoryIds = new Set((ledger.categories ?? []).map(c => c.id))
+      const candidateCategoryId = 'categoryId' in input ? input.categoryId : existing.categoryId
+      if (candidateCategoryId && validCategoryIds.has(candidateCategoryId)) {
+        resolvedCategoryId = candidateCategoryId
+      }
+    }
+    updated = {
+      id: existing.id,
+      scope: 'personal',
+      label: trimmedLabel,
+      cents: input.cents,
+      kind,
+      account,
+      ...(kind === 'transfer' && targetAccount ? { targetAccount } : {}),
+      ...(kind !== 'transfer' && resolvedCategoryId ? { categoryId: resolvedCategoryId } : {}),
+      frequency: input.frequency,
+      ...(resolvedDayOfMonth !== undefined ? { dayOfMonth: resolvedDayOfMonth } : {}),
+      weekendShift: input.weekendShift,
+      baseDueDate,
+      nextDueDate,
+      ...(existing.paused !== undefined ? { paused: existing.paused } : {}),
+      ...(existing.lastPostedCycleDate !== undefined ? { lastPostedCycleDate: existing.lastPostedCycleDate } : {}),
+    }
+  } else {
+    const payer = input.payer ?? existing.payer
+    updated = {
+      id: existing.id,
+      scope: 'shared',
+      spaceId: existing.spaceId,
+      label: trimmedLabel,
+      cents: input.cents,
+      payer,
+      frequency: input.frequency,
+      ...(resolvedDayOfMonth !== undefined ? { dayOfMonth: resolvedDayOfMonth } : {}),
+      weekendShift: input.weekendShift,
+      baseDueDate,
+      nextDueDate,
+      ...(existing.paused !== undefined ? { paused: existing.paused } : {}),
+      ...(existing.lastPostedCycleDate !== undefined ? { lastPostedCycleDate: existing.lastPostedCycleDate } : {}),
+    }
+  }
+
+  return {
+    ok: true,
+    schedule: updated,
+    ledger: {
+      ...ledger,
+      recurringSchedules: schedules.map(s => (s.id === scheduleId ? updated : s)),
+    },
   }
 }
 

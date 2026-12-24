@@ -123,6 +123,14 @@ export function deleteCategory(ledger: Ledger, categoryId: string): Ledger {
   const budgets = ledger.budgets
     ? ledger.budgets.filter(b => b.categoryId !== categoryId)
     : undefined
+  const recurringSchedules = ledger.recurringSchedules
+    ? ledger.recurringSchedules.map(s => {
+        if (s.scope !== 'personal' || s.categoryId !== categoryId) return s
+        const next = { ...s }
+        delete next.categoryId
+        return next
+      })
+    : undefined
 
   return {
     ...ledger,
@@ -130,6 +138,7 @@ export function deleteCategory(ledger: Ledger, categoryId: string): Ledger {
     movements,
     ...(payeeRules !== undefined ? { payeeRules } : {}),
     ...(budgets !== undefined ? { budgets } : {}),
+    ...(recurringSchedules !== undefined ? { recurringSchedules } : {}),
   }
 }
 
