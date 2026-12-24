@@ -93,6 +93,13 @@
   outline-offset: 1px;
 }
 
+.form-field-hint {
+  margin: 0 !important;
+  font-size: 12px;
+  color: #475048;
+  line-height: 1.45;
+}
+
 .form-field-error {
   margin: 0 !important;
   font-size: 12px;

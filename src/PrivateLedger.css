@@ -81,9 +81,11 @@
 .vault-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
 .vault-field label { font-size: 13px; font-weight: 500; color: #2c3630; }
 .vault-password-wrap { position: relative; display: flex; align-items: center; }
-.vault-password-wrap input { width: 100%; height: 42px; padding: 8px 76px 8px 13px; border: 1px solid var(--control-border); border-radius: 8px; background: #ffffff; color: #18201c; font: inherit; font-size: 14px; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
-.vault-password-wrap input:focus, .vault-password-wrap input:focus-visible { border-color: var(--control-border-strong); }
-.vault-password-wrap input:disabled { background: #f5f6f3; color: #6c7570; }
+.form-field .vault-password-wrap input { width: 100%; height: 42px; padding: 8px 76px 8px 13px; border: 1px solid var(--control-border); border-radius: 8px; background: #ffffff; color: #18201c; font: inherit; font-size: 14px; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
+.form-field-invalid .vault-password-wrap input { border: 1.5px solid #b91c1c; }
+.form-field .vault-password-wrap input:focus, .form-field .vault-password-wrap input:focus-visible { border-color: var(--control-border-strong); }
+.form-field-invalid .vault-password-wrap input:focus, .form-field-invalid .vault-password-wrap input:focus-visible { border-color: #b91c1c; }
+.form-field .vault-password-wrap input:disabled { background: #f5f6f3; color: #6c7570; }
 .vault-visibility-toggle { position: absolute; right: 4px; top: 4px; bottom: 4px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: #55605a; font-size: 12.5px; font-weight: 500; cursor: pointer; }
 .vault-visibility-toggle:hover:not(:disabled) { color: #18201c; background: #f2f4f1; }
 .vault-visibility-toggle:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -114,7 +116,9 @@
 .vault-clear-file { border: 0; background: transparent; color: #647069; font-size: 12px; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .vault-clear-file:hover:not(:disabled) { color: #18201c; }
 
+.vault-confirm-field { display: grid; gap: 6px; }
 .vault-confirm-check { display: flex; align-items: flex-start; gap: 10px; padding: 11px 13px; border: 1px solid #e5e7e2; border-radius: 8px; background: #fafaf7; font-size: 12.5px; line-height: 1.45; color: #36403a; cursor: pointer; }
+.vault-confirm-field-invalid .vault-confirm-check { border: 1.5px solid #b91c1c; }
 .vault-confirm-check input[type="checkbox"] { margin-top: 2px; accent-color: var(--green); flex: none; }
 
 .vault-recovery-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }

@@ -13,24 +13,35 @@ export function FormField({
   label,
   id,
   error,
+  hint,
   children,
 }: {
   label: string
   id?: string
   error?: string
+  hint?: string
   children: (props: FormFieldControlProps) => ReactNode
 }) {
   const generatedId = useId()
   const errorId = useId()
+  const hintId = useId()
   const controlId = id ?? generatedId
-  const controlProps: FormFieldControlProps = error
-    ? { id: controlId, 'aria-invalid': true, 'aria-describedby': errorId }
-    : { id: controlId }
+  const describedBy = [error ? errorId : undefined, hint ? hintId : undefined].filter(Boolean).join(' ')
+  const controlProps: FormFieldControlProps = {
+    id: controlId,
+    ...(error ? { 'aria-invalid': true as const } : {}),
+    ...(describedBy ? { 'aria-describedby': describedBy } : {}),
+  }
 
   return (
     <div className={error ? 'form-field form-field-invalid' : 'form-field'}>
       <label htmlFor={controlId}>{label}</label>
       {children(controlProps)}
+      {hint && (
+        <p id={hintId} className="form-field-hint">
+          {hint}
+        </p>
+      )}
       {error && (
         <p id={errorId} className="form-field-error">
           {error}
