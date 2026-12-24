@@ -47,11 +47,13 @@ Solo dopo conferma si ricalcolano cinque anni dalla data quotazioni, con
 PAC e tassi del rapporto corrente, ACT/365.25 e versamenti a fine giornata.
 Gli altri conti conservano saldo e data precedenti: non vengono rivalutati.
 La data quotazioni non può precedere la data di un altro conto. Rapporto,
-quotazioni usate, snapshot dello storico e rapporto precedente vengono salvati
-insieme nell'archivio cifrato. Lo storico importato resta separato. La
-conferma successiva conserva il rapporto immediatamente precedente, non un
-archivio illimitato di tutte le versioni. Altri import possono sostituire il
-rapporto: l'evidenza dell'ultima conferma resta datata e va rivalutata.
+quotazioni usate, stima precedente e riepilogo dello storico (prima data,
+ultima data e numero di movimenti) vengono salvati insieme nell'archivio
+cifrato, senza duplicare l'intero rapporto precedente né lo snapshot completo.
+Lo storico importato resta separato. La conferma successiva conserva la stima
+immediatamente precedente, non un archivio illimitato di tutte le versioni.
+Altri import possono sostituire il rapporto: l'evidenza dell'ultima conferma
+resta datata e va rivalutata.
 
 ## Prova riproducibile con dati sintetici
 
@@ -78,7 +80,8 @@ npm run dev -- --port 5174 --strictPort
    scenario a rendimento zero a cinque anni 35.200 EUR, con i PAC 200 EUR
    mensili Directa e 50 EUR settimanali Revolut.
 6. Ricaricare e sbloccare: valori ed evidenza restano disponibili. Il backup
-   cifrato include anche il rapporto precedente e lo snapshot alla conferma.
+   cifrato include anche la valorizzazione, la stima precedente e il riepilogo
+   dello storico alla conferma.
 
 Passi 1–6 verificati nell'interfaccia il 6 novembre 2026. I test automatici
 coprono blocchi, calcoli, input e confronto di ogni punto della serie con il

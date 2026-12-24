@@ -79,7 +79,7 @@ export function Portfolio({ showForecast, report, save, onNavigate, onLock }: {
       await save(target.next)
       setPendingReplace(undefined)
       setPreview(undefined)
-      reportErrors.clearAll()
+      reportErrors.clearErrors()
       if (target.source === 'file') fileFormRef.current?.reset()
       setNotice('Rapporto investimenti sostituito nell’archivio privato.')
       restorePendingTriggerFocus(target.source)
@@ -144,7 +144,7 @@ export function Portfolio({ showForecast, report, save, onNavigate, onLock }: {
           }
           await save(next)
           setPreview(undefined)
-          reportErrors.clearAll()
+          reportErrors.clearErrors()
           form.reset()
           setNotice('Rapporto investimenti salvato nell’archivio privato.')
         })
