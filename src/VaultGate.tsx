@@ -1,418 +1,493 @@
-import { useId, useRef, useState } from 'react'
-import type { SubmitEvent } from 'react'
+import { useReducer, useRef } from 'react'
+import type { RefObject, SubmitEvent } from 'react'
 import { FormErrorSummary, FormField } from './FormField'
 import { hasVault, resetVault, unlockVault } from './ledgerVault'
 import { useFocusHandoff } from './useFocusHandoff'
-import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 import { nativeStorage } from './vaultStorage'
+import {
+  confirmResetWorkflow,
+  createInitialVaultGateState,
+  getAccessSubmitLabel,
+  getResetConfirmLabel,
+  getRestoreSubmitLabel,
+  submitAccessWorkflow,
+  submitRestoreWorkflow,
+  vaultGateReducer,
+} from './vaultGateState'
+import type { BackupFileLike, VaultField, VaultGateState, VaultMode } from './vaultGateState'
 import './PrivateLedger.css'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 
-const vaultFieldLabels: Record<string, string> = {
+const vaultFieldLabels: Record<VaultField, string> = {
   passphrase: 'Passphrase',
   confirmPassphrase: 'Conferma passphrase',
-  backupFile: 'Ripristina da copia cifrata (.json)',
-  confirmDestructive: 'Conferma azione',
+  backupFile: 'Copia cifrata (.json)',
+  backupPassphrase: 'Passphrase della copia cifrata',
+  confirmReplace: 'Conferma sostituzione',
 }
 
-export function VaultGate({ onUnlock, focusHeading, onFocusHandled, onStartDemo }: {
-  onUnlock: (vault: Vault) => void
-  focusHeading?: boolean
+const vaultFieldIds: Record<string, string> = {
+  passphrase: 'vault-passphrase',
+  confirmPassphrase: 'vault-confirm-passphrase',
+  backupFile: 'vault-backup-file',
+  backupPassphrase: 'vault-backup-passphrase',
+  confirmReplace: 'vault-confirm-replace',
+} satisfies Record<VaultField, string>
+
+const vaultFieldId = (field: string) => vaultFieldIds[field] ?? field
+
+export type VaultGateViewProps = {
+  state: VaultGateState
+  nativeStorage: boolean
+  fileInputRef?: RefObject<HTMLInputElement | null>
+  headingRef?: RefObject<HTMLHeadingElement | null>
   onStartDemo?: () => void
-  onFocusHandled?: () => void
-}) {
-  const [vaultExists, setVaultExists] = useState(() => hasVault())
-  const [passphrase, setPassphrase] = useState('')
-  const [confirmPassphrase, setConfirmPassphrase] = useState('')
-  const [showPassphrase, setShowPassphrase] = useState(false)
-  const [showConfirmPassphrase, setShowConfirmPassphrase] = useState(false)
-  const [backupFile, setBackupFile] = useState<File | null>(null)
-  const [recoveryOpen, setRecoveryOpen] = useState(false)
-  const [confirmDestructive, setConfirmDestructive] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [notice, setNotice] = useState('')
-  const locked = useRef(false)
-  const headingRef = useRef<HTMLHeadingElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const headingFocusHandoff = useFocusHandoff({
-    targetRef: headingRef,
-    ready: !busy,
-    active: focusHeading,
-    onHandled: onFocusHandled,
-  })
-  const vaultErrors = useFieldErrors()
-  const confirmDestructiveErrorId = useId()
+  onSwitchMode: (mode: VaultMode) => void
+  onPassphraseChange: (value: string) => void
+  onConfirmPassphraseChange: (value: string) => void
+  onToggleShowPassphrase: () => void
+  onToggleShowConfirmPassphrase: () => void
+  onAccessSubmit: (event: SubmitEvent<HTMLFormElement>) => void
+  onBackupFileChange: (file: BackupFileLike | null) => void
+  onClearBackupFile: () => void
+  onBackupPassphraseChange: (value: string) => void
+  onToggleShowBackupPassphrase: () => void
+  onConfirmReplaceChange: (checked: boolean) => void
+  onRestoreSubmit: (event: SubmitEvent<HTMLFormElement>) => void
+  onRequestReset: () => void
+  onCancelReset: () => void
+  onConfirmReset: () => void
+}
 
-  const passphraseId = vaultErrors.fieldId('passphrase')
-  const confirmPassphraseId = vaultErrors.fieldId('confirmPassphrase')
-  const backupFileId = vaultErrors.fieldId('backupFile')
-  const confirmDestructiveId = vaultErrors.fieldId('confirmDestructive')
+function VaultAlerts({ error, notice }: { error: string; notice: string }) {
+  return (
+    <>
+      {error && (
+        <div className="vault-alert" role="alert">
+          <svg
+            className="vault-alert-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+          <span>{error}</span>
+        </div>
+      )}
 
-  function clearInputs() {
-    setPassphrase('')
-    setConfirmPassphrase('')
-    setShowPassphrase(false)
-    setShowConfirmPassphrase(false)
-    setBackupFile(null)
-    setConfirmDestructive(false)
-    if (fileInputRef.current) fileInputRef.current.value = ''
-  }
+      {notice && (
+        <div className="vault-notice" role="status">
+          <span>{notice}</span>
+        </div>
+      )}
+    </>
+  )
+}
 
-  async function run(action: () => Promise<void>) {
-    if (locked.current) return
-    locked.current = true
-    setBusy(true)
-    vaultErrors.clearAll()
-    setNotice('')
-    try {
-      await action()
-    } catch (err) {
-      vaultErrors.setOperationalError(err instanceof Error ? err.message : 'Operazione non riuscita.')
-    } finally {
-      locked.current = false
-      setBusy(false)
-    }
-  }
-
-  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const nextErrors: FieldErrors = {}
-    if (passphrase.length < 12) {
-      nextErrors.passphrase = 'La passphrase deve contenere almeno 12 caratteri.'
-    }
-    if (!vaultExists && passphrase !== confirmPassphrase) {
-      nextErrors.confirmPassphrase = 'Le due passphrase non coincidono. Controlla entrambi i campi prima di continuare.'
-    }
-    if (Object.keys(nextErrors).length > 0) {
-      vaultErrors.setOperationalError('')
-      vaultErrors.setErrors(nextErrors)
-      setNotice('')
-      return
-    }
-    void run(async () => {
-      const unlocked = await unlockVault(passphrase)
-      clearInputs()
-      onUnlock(unlocked)
-    })
-  }
-
-  function handleRestoreBackup() {
-    const nextErrors: FieldErrors = {}
-    if (!backupFile) {
-      nextErrors.backupFile = 'Seleziona un file di backup .json prima di procedere.'
-    } else if (backupFile.size > 10_000_000) {
-      nextErrors.backupFile = 'Il file di backup supera il limite di 10 MB.'
-    }
-    if (vaultExists && !confirmDestructive) {
-      nextErrors.confirmDestructive = 'Conferma prima di sostituire l’archivio locale esistente.'
-    }
-    if (passphrase.length < 12) {
-      nextErrors.passphrase = 'Inserisci nel campo Passphrase la passphrase della copia cifrata (almeno 12 caratteri).'
-    }
-    if (Object.keys(nextErrors).length > 0) {
-      vaultErrors.setOperationalError('')
-      vaultErrors.setErrors(nextErrors)
-      setNotice('')
-      return
-    }
-    if (!backupFile) return
-    void run(async () => {
-      const unlocked = await unlockVault(passphrase, await backupFile.text(), { replace: vaultExists })
-      clearInputs()
-      onUnlock(unlocked)
-    })
-  }
-
-  function handleResetVault() {
-    if (!confirmDestructive) {
-      vaultErrors.setOperationalError('')
-      vaultErrors.setFieldError('confirmDestructive', 'Conferma prima di azzerare l’archivio locale.')
-      setNotice('')
-      return
-    }
-    void run(async () => {
-      await resetVault()
-      clearInputs()
-      setRecoveryOpen(false)
-      setVaultExists(false)
-      headingFocusHandoff.arm()
-      setNotice('Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.')
-    })
-  }
-
-  function toggleRecoveryPanel() {
-    setRecoveryOpen(open => {
-      if (open) {
-        vaultErrors.clearField('backupFile')
-        vaultErrors.clearField('confirmDestructive')
-      }
-      return !open
-    })
-  }
+export function VaultGateView({
+  state,
+  nativeStorage: isNativeStorage,
+  fileInputRef,
+  headingRef,
+  onStartDemo,
+  onSwitchMode,
+  onPassphraseChange,
+  onConfirmPassphraseChange,
+  onToggleShowPassphrase,
+  onToggleShowConfirmPassphrase,
+  onAccessSubmit,
+  onBackupFileChange,
+  onClearBackupFile,
+  onBackupPassphraseChange,
+  onToggleShowBackupPassphrase,
+  onConfirmReplaceChange,
+  onRestoreSubmit,
+  onRequestReset,
+  onCancelReset,
+  onConfirmReset,
+}: VaultGateViewProps) {
+  const busy = state.activeOp !== null
+  const errorSummary = (
+    <FormErrorSummary
+      errors={state.fieldErrors as FieldErrors}
+      fieldLabels={vaultFieldLabels}
+      fieldId={vaultFieldId}
+      submitCount={state.submitCount}
+      actionLabel="continuare"
+    />
+  )
+  const restoreDisabled = busy || !state.backupFile || (state.vaultExists && !state.confirmReplace)
 
   return (
     <div className="vault-gate">
       <header className="topbar vault-gate-header">
         <div>
           <h1>Accesso archivio</h1>
-          <p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
+          <p>
+            {isNativeStorage
+              ? 'Archivio cifrato nel database locale del dispositivo'
+              : 'Archivio personale cifrato su questo browser'}
+          </p>
         </div>
       </header>
 
       <section className="panel vault-gate-card">
-        <div className="vault-gate-intro">
-          <h2 ref={headingRef} tabIndex={-1}>{vaultExists ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
-          <p>Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione automatica è in preparazione.</p>
+        <div className="vault-tabs" role="tablist" aria-label="Modalità di accesso archivio">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={state.mode === 'access'}
+            className={state.mode === 'access' ? 'vault-tab active' : 'vault-tab'}
+            disabled={busy}
+            onClick={() => onSwitchMode('access')}
+          >
+            {state.vaultExists ? 'Sblocca archivio' : 'Crea archivio'}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={state.mode === 'restore'}
+            className={state.mode === 'restore' ? 'vault-tab active' : 'vault-tab'}
+            disabled={busy}
+            onClick={() => onSwitchMode('restore')}
+          >
+            Ripristina da copia
+          </button>
         </div>
 
-        <form className="vault-gate-form" noValidate onSubmit={handleSubmit}>
-          <FormErrorSummary
-            errors={vaultErrors.errors}
-            fieldLabels={vaultFieldLabels}
-            fieldId={vaultErrors.fieldId}
-            submitCount={vaultErrors.submitCount}
-            actionLabel="continuare"
-          />
+        {state.mode === 'access' ? (
+          <>
+            <div className="vault-gate-intro">
+              <h2 ref={headingRef} tabIndex={-1}>{state.vaultExists ? 'Sblocca archivio' : 'Crea archivio privato'}</h2>
+              <p>
+                Conserva la passphrase. Puoi esportare una copia cifrata dal Profilo. La sincronizzazione
+                automatica è in preparazione.
+              </p>
+            </div>
 
-          <div className={vaultExists ? 'vault-fields-single' : 'vault-fields-grid'}>
-            <FormField
-              label="Passphrase"
-              id={passphraseId}
-              error={vaultErrors.errors.passphrase}
-              hint="Almeno 12 caratteri."
-            >
-              {props => (
-                <div className="vault-password-wrap">
-                  <input
-                    {...props}
-                    name="password"
-                    type={showPassphrase ? 'text' : 'password'}
-                    value={passphrase}
-                    onChange={e => {
-                      setPassphrase(e.target.value)
-                      vaultErrors.clearField('passphrase')
-                    }}
-                    minLength={12}
-                    required
-                    autoComplete={vaultExists ? 'current-password' : 'new-password'}
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="vault-visibility-toggle"
-                    onClick={() => setShowPassphrase(v => !v)}
-                    aria-label={showPassphrase ? 'Nascondi passphrase' : 'Mostra passphrase'}
-                    aria-controls={props.id}
-                    disabled={busy}
-                  >
-                    {showPassphrase ? 'Nascondi' : 'Mostra'}
-                  </button>
-                </div>
-              )}
-            </FormField>
+            <form className="vault-gate-form" noValidate onSubmit={onAccessSubmit}>
+              {errorSummary}
 
-            {!vaultExists && (
-              <FormField
-                label="Conferma passphrase"
-                id={confirmPassphraseId}
-                error={vaultErrors.errors.confirmPassphrase}
-              >
-                {props => (
-                  <div className="vault-password-wrap">
+              <div className={state.vaultExists ? 'vault-fields-single' : 'vault-fields-grid'}>
+                <FormField id="vault-passphrase" label="Passphrase" hint="Almeno 12 caratteri."
+                  error={state.fieldErrors.passphrase}
+                >
+                  {props => <div className="vault-password-wrap">
                     <input
                       {...props}
-                      name="confirmPassword"
-                      type={showConfirmPassphrase ? 'text' : 'password'}
-                      value={confirmPassphrase}
-                      onChange={e => {
-                        setConfirmPassphrase(e.target.value)
-                        vaultErrors.clearField('confirmPassphrase')
-                      }}
-                      autoComplete="new-password"
+                      name="password"
+                      type={state.showPassphrase ? 'text' : 'password'}
+                      value={state.passphrase}
+                      onChange={e => onPassphraseChange(e.target.value)}
+                      minLength={12}
+                      required
+                      autoComplete={state.vaultExists ? 'current-password' : 'new-password'}
                       disabled={busy}
                     />
                     <button
                       type="button"
                       className="vault-visibility-toggle"
-                      onClick={() => setShowConfirmPassphrase(v => !v)}
-                      aria-label={showConfirmPassphrase ? 'Nascondi conferma passphrase' : 'Mostra conferma passphrase'}
-                      aria-controls={props.id}
+                      onClick={onToggleShowPassphrase}
+                      aria-label={state.showPassphrase ? 'Nascondi passphrase' : 'Mostra passphrase'}
+                      aria-controls="vault-passphrase"
                       disabled={busy}
                     >
-                      {showConfirmPassphrase ? 'Nascondi' : 'Mostra'}
+                      {state.showPassphrase ? 'Nascondi' : 'Mostra'}
                     </button>
-                  </div>
-                )}
-              </FormField>
-            )}
-          </div>
+                  </div>}
+                </FormField>
 
-          {vaultErrors.operationalError && (
-            <div className="vault-alert" role="alert">
-              <svg className="vault-alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
-              <span>{vaultErrors.operationalError}</span>
-            </div>
-          )}
-
-          {notice && (
-            <div className="vault-notice" role="status">
-              <span>{notice}</span>
-            </div>
-          )}
-
-          <div className="vault-submit-row">
-            <button className="connect vault-submit" type="submit" disabled={busy}>
-              {vaultExists ? 'Sblocca archivio' : 'Crea archivio'}
-            </button>
-          </div>
-        </form>
-
-        {onStartDemo && (
-          <>
-            <hr className="vault-divider" />
-            <div className="vault-demo-row">
-              <div className="vault-demo-copy">
-                <h3>Oppure prova Orizzonte subito</h3>
-                <p>Esplora Panoramica, Conti, Spese e Portafoglio con dati di esempio in memoria. Nulla viene salvato sul dispositivo.</p>
-              </div>
-              <button
-                type="button"
-                className="vault-demo-button"
-                disabled={busy}
-                onClick={onStartDemo}
-              >
-                Esplora con dati di esempio
-              </button>
-            </div>
-          </>
-        )}
-
-        <hr className="vault-divider" />
-
-        <div className="vault-recovery">
-          <button
-            type="button"
-            className="vault-recovery-toggle"
-            aria-expanded={recoveryOpen}
-            aria-controls="vault-recovery-panel"
-            onClick={toggleRecoveryPanel}
-          >
-            <span>{vaultExists ? 'Recupero archivio' : 'Hai già una copia cifrata o vuoi ripristinare?'}</span>
-            <svg
-              className={recoveryOpen ? 'vault-chevron open' : 'vault-chevron'}
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </button>
-
-          {recoveryOpen && (
-            <div className="vault-recovery-panel" id="vault-recovery-panel">
-              <FormField
-                label="Ripristina da copia cifrata (.json)"
-                id={backupFileId}
-                error={vaultErrors.errors.backupFile}
-                hint={
-                  vaultExists
-                    ? 'Inserisci la passphrase della copia cifrata nel campo sopra: il file viene decifrato e verificato prima di sostituire i dati locali.'
-                    : 'Inserisci la passphrase della copia cifrata nel campo Passphrase sopra e poi avvia il ripristino.'
-                }
-              >
-                {props => (
-                  <div className="vault-file-row">
-                    <input
-                      {...props}
-                      ref={fileInputRef}
-                      name="backup"
-                      type="file"
-                      accept=".json,application/json"
-                      disabled={busy}
-                      onChange={e => {
-                        setBackupFile(e.target.files?.[0] ?? null)
-                        vaultErrors.clearField('backupFile')
-                        vaultErrors.setOperationalError('')
-                      }}
-                    />
-                    {backupFile && (
+                {!state.vaultExists && (
+                  <FormField id="vault-confirm-passphrase" label="Conferma passphrase" error={state.fieldErrors.confirmPassphrase}>
+                    {props => <div className="vault-password-wrap">
+                      <input
+                        {...props}
+                        name="confirmPassword"
+                        type={state.showConfirmPassphrase ? 'text' : 'password'}
+                        value={state.confirmPassphrase}
+                        onChange={e => onConfirmPassphraseChange(e.target.value)}
+                        autoComplete="new-password"
+                        disabled={busy}
+                      />
                       <button
                         type="button"
-                        className="vault-clear-file"
+                        className="vault-visibility-toggle"
+                        onClick={onToggleShowConfirmPassphrase}
+                        aria-label={state.showConfirmPassphrase ? 'Nascondi conferma passphrase' : 'Mostra conferma passphrase'}
+                        aria-controls="vault-confirm-passphrase"
                         disabled={busy}
-                        onClick={() => {
-                          setBackupFile(null)
-                          vaultErrors.clearField('backupFile')
-                          if (fileInputRef.current) fileInputRef.current.value = ''
-                        }}
                       >
-                        Rimuovi
+                        {state.showConfirmPassphrase ? 'Nascondi' : 'Mostra'}
                       </button>
-                    )}
-                  </div>
+                    </div>}
+                  </FormField>
                 )}
+              </div>
+
+              <VaultAlerts error={state.error} notice={state.notice} />
+
+              <div className="vault-submit-row">
+                <button className="connect vault-submit" type="submit" disabled={busy}>
+                  {getAccessSubmitLabel(state.vaultExists, state.activeOp)}
+                </button>
+              </div>
+            </form>
+
+            {onStartDemo && (
+              <>
+                <hr className="vault-divider" />
+                <div className="vault-demo-row">
+                  <div className="vault-demo-copy">
+                    <h3>Oppure prova Orizzonte subito</h3>
+                    <p>Esplora Panoramica, Conti, Spese e Portafoglio con dati di esempio in memoria. Nulla viene salvato sul dispositivo.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="vault-demo-button"
+                    disabled={busy}
+                    onClick={onStartDemo}
+                  >
+                    Esplora con dati di esempio
+                  </button>
+                </div>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="vault-gate-intro">
+              <h2>Ripristina da copia cifrata</h2>
+              <p>
+                {state.vaultExists
+                  ? 'Il file viene decifrato e verificato prima di sostituire i dati locali.'
+                  : 'Seleziona una copia cifrata esportata da Orizzonte e inserisci la sua passphrase per ripristinare l’archivio.'}
+              </p>
+            </div>
+
+            <form className="vault-gate-form" noValidate onSubmit={onRestoreSubmit}>
+              {errorSummary}
+
+              <FormField id="vault-backup-file" label="Copia cifrata (.json)"
+                hint="Seleziona un file .json esportato dal Profilo di Orizzonte."
+                error={state.fieldErrors.backupFile}
+              >
+                {props => <div className="vault-file-box">
+                  <input
+                    ref={fileInputRef}
+                    {...props}
+                    name="backup"
+                    type="file"
+                    accept=".json,application/json"
+                    disabled={busy}
+                    onChange={e => onBackupFileChange(e.target.files?.[0] ?? null)}
+                  />
+                  {state.backupFile && (
+                    <button
+                      type="button"
+                      className="vault-clear-file"
+                      disabled={busy}
+                      onClick={onClearBackupFile}
+                    >
+                      Rimuovi
+                    </button>
+                  )}
+                </div>}
               </FormField>
 
-              {vaultExists && (
-                <div className={vaultErrors.errors.confirmDestructive ? 'vault-confirm-field vault-confirm-field-invalid' : 'vault-confirm-field'}>
-                  <label className="vault-confirm-check" htmlFor={confirmDestructiveId}>
+              <FormField id="vault-backup-passphrase" label="Passphrase della copia cifrata" hint="Almeno 12 caratteri." error={state.fieldErrors.backupPassphrase}>
+                {props => <div className="vault-password-wrap">
+                  <input
+                    {...props}
+                    name="backupPassword"
+                    type={state.showBackupPassphrase ? 'text' : 'password'}
+                    value={state.backupPassphrase}
+                    onChange={e => onBackupPassphraseChange(e.target.value)}
+                    autoComplete="off"
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="vault-visibility-toggle"
+                    onClick={onToggleShowBackupPassphrase}
+                    aria-label={state.showBackupPassphrase ? 'Nascondi passphrase della copia cifrata' : 'Mostra passphrase della copia cifrata'}
+                    aria-controls="vault-backup-passphrase"
+                    disabled={busy}
+                  >
+                    {state.showBackupPassphrase ? 'Nascondi' : 'Mostra'}
+                  </button>
+                </div>}
+              </FormField>
+
+              {state.vaultExists && (
+                <div className={state.fieldErrors.confirmReplace ? 'vault-confirm-field vault-confirm-field-invalid' : 'vault-confirm-field'}>
+                  <label className="vault-confirm-check" htmlFor="vault-confirm-replace">
                     <input
-                      id={confirmDestructiveId}
+                      id="vault-confirm-replace"
                       type="checkbox"
-                      checked={confirmDestructive}
-                      aria-invalid={vaultErrors.errors.confirmDestructive ? true : undefined}
-                      aria-describedby={vaultErrors.errors.confirmDestructive ? confirmDestructiveErrorId : undefined}
-                      onChange={e => {
-                        setConfirmDestructive(e.target.checked)
-                        vaultErrors.clearField('confirmDestructive')
-                      }}
+                      aria-invalid={state.fieldErrors.confirmReplace ? true : undefined}
+                      aria-describedby={state.fieldErrors.confirmReplace ? 'vault-confirm-replace-error' : undefined}
+                      checked={state.confirmReplace}
+                      onChange={e => onConfirmReplaceChange(e.target.checked)}
                       disabled={busy}
                     />
-                    <span>Confermo di voler sostituire o azzerare l’archivio locale esistente. I dati non esportati andranno persi.</span>
+                    <span>
+                      Confermo di voler sostituire l’archivio locale esistente. I dati non esportati andranno persi.
+                    </span>
                   </label>
-                  {vaultErrors.errors.confirmDestructive && (
-                    <p id={confirmDestructiveErrorId} className="form-field-error">
-                      {vaultErrors.errors.confirmDestructive}
-                    </p>
+                  {state.fieldErrors.confirmReplace && (
+                    <p id="vault-confirm-replace-error" className="form-field-error">{state.fieldErrors.confirmReplace}</p>
                   )}
                 </div>
               )}
 
-              <div className="vault-recovery-actions">
-                <button
-                  type="button"
-                  className="quiet-button"
-                  disabled={busy || !backupFile || (vaultExists && !confirmDestructive)}
-                  onClick={handleRestoreBackup}
-                >
-                  {vaultExists ? 'Sostituisci da copia cifrata' : 'Ripristina da copia cifrata'}
-                </button>
+              <VaultAlerts error={state.error} notice={state.notice} />
 
-                {vaultExists && (
-                  <button
-                    type="button"
-                    className="vault-reset-link"
-                    disabled={busy || !confirmDestructive}
-                    onClick={handleResetVault}
-                  >
-                    Azzera archivio locale
-                  </button>
-                )}
+              <div className="vault-submit-row">
+                <button className="connect vault-submit vault-submit-full" type="submit" disabled={restoreDisabled}>
+                  {getRestoreSubmitLabel(state.vaultExists, state.activeOp)}
+                </button>
               </div>
-            </div>
-          )}
-        </div>
+            </form>
+
+            {state.vaultExists && (
+              <>
+                <hr className="vault-divider" />
+                <div className="vault-danger-zone">
+                  <h3>Azzera archivio locale</h3>
+                  <p>
+                    {isNativeStorage
+                      ? 'Elimina definitivamente i dati cifrati su questo dispositivo.'
+                      : 'Elimina definitivamente i dati cifrati su questo browser.'}
+                  </p>
+                  {state.confirmResetOpen ? (
+                    <>
+                      <p className="vault-danger-warning">
+                        Questa operazione non può essere annullata. I dati locali non esportati andranno persi.
+                      </p>
+                      <div className="vault-danger-actions">
+                        <button
+                          type="button"
+                          className="vault-danger-button"
+                          disabled={busy}
+                          onClick={onConfirmReset}
+                        >
+                          {getResetConfirmLabel(state.activeOp)}
+                        </button>
+                        <button
+                          type="button"
+                          className="vault-danger-cancel"
+                          disabled={busy}
+                          onClick={onCancelReset}
+                        >
+                          Annulla
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="vault-danger-actions">
+                      <button
+                        type="button"
+                        className="vault-danger-button"
+                        disabled={busy}
+                        onClick={onRequestReset}
+                      >
+                        Azzera archivio locale
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+          </>
+        )}
       </section>
     </div>
+  )
+}
+
+export function VaultGate({ onUnlock, focusHeading, onFocusHandled, onStartDemo }: {
+  onUnlock: (vault: Vault) => void
+  focusHeading?: boolean
+  onFocusHandled?: () => void
+  onStartDemo?: () => void
+}) {
+  const [state, dispatch] = useReducer(vaultGateReducer, undefined, () => createInitialVaultGateState(hasVault()))
+  const lockedRef = useRef(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const headingFocusHandoff = useFocusHandoff({
+    targetRef: headingRef,
+    ready: state.activeOp === null,
+    active: focusHeading,
+    onHandled: onFocusHandled,
+  })
+
+  function clearFileInput() {
+    if (fileInputRef.current) fileInputRef.current.value = ''
+  }
+
+  const runContext = {
+    getState: () => state,
+    dispatch,
+    isLocked: () => lockedRef.current,
+    setLocked: (value: boolean) => {
+      lockedRef.current = value
+    },
+    unlockVault,
+    resetVault: async () => {
+      await resetVault()
+      headingFocusHandoff.arm()
+    },
+    onUnlock,
+    onInputsCleared: clearFileInput,
+  }
+
+  function handleAccessSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitAccessWorkflow(runContext)
+  }
+
+  function handleRestoreSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void submitRestoreWorkflow(runContext)
+  }
+
+  return (
+    <VaultGateView
+      state={state}
+      nativeStorage={nativeStorage}
+      fileInputRef={fileInputRef}
+      headingRef={headingRef}
+      onStartDemo={onStartDemo}
+      onSwitchMode={mode => dispatch({ type: 'switchMode', mode })}
+      onPassphraseChange={value => dispatch({ type: 'setPassphrase', value })}
+      onConfirmPassphraseChange={value => dispatch({ type: 'setConfirmPassphrase', value })}
+      onToggleShowPassphrase={() => dispatch({ type: 'toggleShowPassphrase' })}
+      onToggleShowConfirmPassphrase={() => dispatch({ type: 'toggleShowConfirmPassphrase' })}
+      onAccessSubmit={handleAccessSubmit}
+      onBackupFileChange={file => dispatch({ type: 'setBackupFile', file })}
+      onClearBackupFile={() => {
+        dispatch({ type: 'setBackupFile', file: null })
+        clearFileInput()
+      }}
+      onBackupPassphraseChange={value => dispatch({ type: 'setBackupPassphrase', value })}
+      onToggleShowBackupPassphrase={() => dispatch({ type: 'toggleShowBackupPassphrase' })}
+      onConfirmReplaceChange={checked => dispatch({ type: 'setConfirmReplace', checked })}
+      onRestoreSubmit={handleRestoreSubmit}
+      onRequestReset={() => dispatch({ type: 'requestReset' })}
+      onCancelReset={() => dispatch({ type: 'cancelReset' })}
+      onConfirmReset={() => {
+        void confirmResetWorkflow(runContext)
+      }}
+    />
   )
 }
