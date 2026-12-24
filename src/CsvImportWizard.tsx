@@ -25,6 +25,7 @@ import type {
   SavedImportProfile,
 } from './ledgerVault'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
+import { ScrollableTableRegion } from './ScrollableTableRegion'
 
 const MAX_CSV_BYTES = 5_000_000
 const PAGE_SIZE = 20
@@ -91,15 +92,15 @@ export function CsvDiagnostics({
           <p className="csv-helper">
             Mostrate {page.shown} di {page.total} righe con errori
           </p>
-          <div className="csv-table-scroll">
+          <ScrollableTableRegion aria-label="Tabella diagnostica righe saltate">
             <table className="csv-table">
               <thead>
                 <tr>
-                  <th>Riga</th>
-                  <th>Colonna</th>
-                  <th>Tipo</th>
-                  <th>Valore</th>
-                  <th>Motivo</th>
+                  <th scope="col">Riga</th>
+                  <th scope="col">Colonna</th>
+                  <th scope="col">Tipo</th>
+                  <th scope="col">Valore</th>
+                  <th scope="col">Motivo</th>
                 </tr>
               </thead>
               <tbody>
@@ -122,7 +123,7 @@ export function CsvDiagnostics({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableRegion>
           {page.hasMore && (
             <div className="csv-pagination">
               <button type="button" className="quiet-button" onClick={() => showMore(page.total)}>
@@ -589,7 +590,7 @@ export function CsvImportWizard({
                   File caricato: <strong>{fileName}</strong> ({rawRows.length} righe non vuote).
                   Seleziona una riga per impostarla come intestazione:
                 </p>
-                <div className="csv-table-scroll">
+                <ScrollableTableRegion aria-label="Tabella anteprima righe CSV">
                   <table className="csv-table">
                     <thead>
                       <tr>
@@ -635,7 +636,7 @@ export function CsvImportWizard({
                       })}
                     </tbody>
                   </table>
-                </div>
+                </ScrollableTableRegion>
               </div>
 
               <div className="csv-actions">
@@ -896,15 +897,17 @@ export function CsvImportWizard({
                 </div>
               </div>
 
-              <div className="csv-table-scroll">
+              <ScrollableTableRegion aria-label="Tabella anteprima movimenti da importare">
                 <table className="csv-table">
                   <thead>
                     <tr>
-                      <th>Data</th>
-                      <th>Descrizione</th>
-                      <th>Tipo</th>
-                      {previewCategories.length > 0 && <th>Categoria</th>}
-                      <th className="num">Importo</th>
+                      <th scope="col">Data</th>
+                      <th scope="col">Descrizione</th>
+                      <th scope="col">Tipo</th>
+                      {previewCategories.length > 0 && <th scope="col">Categoria</th>}
+                      <th scope="col" className="num">
+                        Importo
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -967,7 +970,7 @@ export function CsvImportWizard({
                     )}
                   </tbody>
                 </table>
-              </div>
+              </ScrollableTableRegion>
             </div>
           ) : (
             <p className="csv-helper">

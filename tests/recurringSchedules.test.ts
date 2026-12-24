@@ -5,6 +5,7 @@ import { unlockVault } from '../src/ledgerVault.ts'
 import type { Ledger } from '../src/ledgerVault.ts'
 import { accountBalanceCents, computeNetWorth, spaceNetBalanceCents } from '../src/netWorth.ts'
 import { buildPrivateLedgerCopilotContext } from '../src/privateLedgerDerivations.ts'
+import { computeMonthlyCategoryBreakdown, deleteCategory } from '../src/categoriesBudgets.ts'
 import {
   addRecurringSchedule,
   advanceScheduleCycle,
@@ -17,6 +18,7 @@ import {
   postDueSchedule,
   skipDueSchedule,
   togglePauseSchedule,
+  updateSchedule,
 } from '../src/recurringSchedules.ts'
 
 const store = new Map<string, string>()
@@ -502,4 +504,365 @@ test('unlocks existing encrypted vaults without recurringSchedules and preserves
   assert.equal(reopened.ledger.accounts[0].name, 'Conto Storico')
   assert.equal(reopened.ledger.movements.length, 1)
   assert.equal(reopened.ledger.spaces[0].expenses.length, 1)
+})
+
+test('stores categoryId on personal non-transfer schedules, posts into monthly budgets, and falls back to payee rules', () => {
+  let ledger: Ledger = {
+    accounts: [
+      { id: 'acc-1', name: 'Conto Principale', provider: 'ING', opening: 300_000 },
+      { id: 'acc-2', name: 'Risparmio', provider: 'Revolut', opening: 50_000 },
+    ],
+    categories: [
+      { id: 'cat-casa', name: 'Casa', color: 'forest' },
+      { id: 'cat-utenze', name: 'Utenze', color: 'amber' },
+      { id: 'cat-lavoro', name: 'Lavoro', color: 'teal' },
+    ],
+    payeeRules: [
+      { id: 'r-enel', keyword: 'enel', categoryId: 'cat-utenze' },
+      { id: 'r-transfer', keyword: 'risparmio', categoryId: 'cat-casa' },
+    ],
+    budgets: [
+      { categoryId: 'cat-casa', monthlyLimitCents: 90_000, rollover: false, startMonth: '2026-12' },
+      {
+        categoryId: 'cat-utenze',
+        monthlyLimitCents: 15_000,
+        rollover: false,
+        startMonth: '2026-12',
+      },
+    ],
+    movements: [],
+    spaces: [],
+  }
+
+  const rent = createPersonalSchedule({
+    id: 'rent-cat',
+    label: 'Affitto mensile',
+    cents: 72_000,
+    kind: 'expense',
+    account: 'acc-1',
+    categoryId: 'cat-casa',
+    startDate: '2026-12-20',
+    frequency: 'monthly',
+    dayOfMonth: 20,
+    weekendShift: 'none',
+  })
+  const salary = createPersonalSchedule({
+    id: 'sal-cat',
+    label: 'Stipendio',
+    cents: 240_000,
+    kind: 'income',
+    account: 'acc-1',
+    categoryId: 'cat-lavoro',
+    startDate: '2026-12-27',
+    frequency: 'monthly',
+    dayOfMonth: 27,
+    weekendShift: 'none',
+  })
+  const uncategorizedBill = createPersonalSchedule({
+    id: 'enel-uncat',
+    label: 'Bolletta Enel Energia',
+    cents: 7_950,
+    kind: 'expense',
+    account: 'acc-1',
+    startDate: '2026-12-20',
+    frequency: 'monthly',
+    dayOfMonth: 20,
+    weekendShift: 'none',
+  })
+  const transferWithCategoryAttempt = createPersonalSchedule({
+    id: 'tr-nocat',
+    label: 'Risparmio mensile',
+    cents: 25_000,
+    kind: 'transfer',
+    account: 'acc-1',
+    targetAccount: 'acc-2',
+    categoryId: 'cat-casa',
+    startDate: '2026-12-21',
+    frequency: 'monthly',
+    dayOfMonth: 21,
+    weekendShift: 'none',
+  })
+
+  assert.equal(rent.categoryId, 'cat-casa')
+  assert.equal(salary.categoryId, 'cat-lavoro')
+  assert.equal(uncategorizedBill.categoryId, undefined)
+  assert.equal(transferWithCategoryAttempt.categoryId, undefined)
+
+  ledger = addRecurringSchedule(ledger, rent)
+  ledger = addRecurringSchedule(ledger, salary)
+  ledger = addRecurringSchedule(ledger, uncategorizedBill)
+  ledger = addRecurringSchedule(ledger, transferWithCategoryAttempt)
+
+  const p1 = postDueSchedule(ledger, 'rent-cat')
+  assert.equal(p1.posted, true)
+  if (p1.posted) ledger = p1.ledger
+
+  const p2 = postDueSchedule(ledger, 'sal-cat')
+  assert.equal(p2.posted, true)
+  if (p2.posted) ledger = p2.ledger
+
+  const p3 = postDueSchedule(ledger, 'enel-uncat')
+  assert.equal(p3.posted, true)
+  if (p3.posted) ledger = p3.ledger
+
+  const p4 = postDueSchedule(ledger, 'tr-nocat')
+  assert.equal(p4.posted, true)
+  if (p4.posted) ledger = p4.ledger
+
+  assert.equal(ledger.movements.find((m) => m.scheduleId === 'rent-cat')?.categoryId, 'cat-casa')
+  assert.equal(ledger.movements.find((m) => m.scheduleId === 'sal-cat')?.categoryId, 'cat-lavoro')
+  // Uncategorized personal schedule inherits matching payee rule
+  assert.equal(
+    ledger.movements.find((m) => m.scheduleId === 'enel-uncat')?.categoryId,
+    'cat-utenze',
+  )
+  // Transfer legs never receive a categoryId even when a payee rule matches the label
+  for (const leg of ledger.movements.filter((m) => m.scheduleId === 'tr-nocat')) {
+    assert.equal(leg.categoryId, undefined)
+  }
+
+  // Monthly budget breakdown immediately reflects posted categorized expenses
+  const breakdown = computeMonthlyCategoryBreakdown(ledger, '2026-12')
+  assert.equal(breakdown.rows.find((r) => r.category.id === 'cat-casa')?.spentCents, 72_000)
+  assert.equal(breakdown.rows.find((r) => r.category.id === 'cat-casa')?.remainingCents, 18_000)
+  assert.equal(breakdown.rows.find((r) => r.category.id === 'cat-utenze')?.spentCents, 7_950)
+  assert.equal(breakdown.uncategorizedSpentCents, 0)
+})
+
+test('updateSchedule edits personal and shared schedules in place, preserves lastPostedCycleDate/paused, and validates inputs', () => {
+  let ledger: Ledger = {
+    accounts: [
+      { id: 'acc-1', name: 'Conto 1', provider: 'ING', opening: 100_000 },
+      { id: 'acc-2', name: 'Conto 2', provider: 'Revolut', opening: 50_000 },
+    ],
+    categories: [
+      { id: 'cat-casa', name: 'Casa', color: 'forest' },
+      { id: 'cat-utenze', name: 'Utenze', color: 'amber' },
+    ],
+    movements: [],
+    spaces: [{ id: 'sp-1', name: 'Casa', member: 'Giulia', expenses: [] }],
+  }
+
+  const personal = createPersonalSchedule({
+    id: 'p-1',
+    label: 'Affitto',
+    cents: 70_000,
+    kind: 'expense',
+    account: 'acc-1',
+    categoryId: 'cat-casa',
+    startDate: '2026-12-20',
+    frequency: 'monthly',
+    dayOfMonth: 20,
+    weekendShift: 'none',
+  })
+  const transfer = createPersonalSchedule({
+    id: 't-1',
+    label: 'Giroconto',
+    cents: 15_000,
+    kind: 'transfer',
+    account: 'acc-1',
+    targetAccount: 'acc-2',
+    startDate: '2026-12-22',
+    frequency: 'monthly',
+    dayOfMonth: 22,
+    weekendShift: 'none',
+  })
+  const shared = createSharedSchedule({
+    id: 's-1',
+    spaceId: 'sp-1',
+    label: 'Fibra casa',
+    cents: 3_000,
+    payer: 'me',
+    startDate: '2026-12-18',
+    frequency: 'monthly',
+    dayOfMonth: 18,
+    weekendShift: 'none',
+  })
+
+  ledger = addRecurringSchedule(ledger, personal)
+  ledger = addRecurringSchedule(ledger, transfer)
+  ledger = addRecurringSchedule(ledger, shared)
+
+  // Post personal once so lastPostedCycleDate is populated, then pause it
+  const posted = postDueSchedule(ledger, 'p-1')
+  assert.equal(posted.posted, true)
+  if (posted.posted) ledger = posted.ledger
+  ledger = togglePauseSchedule(ledger, 'p-1')
+
+  // Validation failures
+  assert.equal(
+    updateSchedule(ledger, 'missing', {
+      label: 'X',
+      cents: 100,
+      startDate: '2027-01-10',
+      frequency: 'monthly',
+      weekendShift: 'none',
+    }).ok,
+    false,
+  )
+  assert.equal(
+    updateSchedule(ledger, 'p-1', {
+      label: '   ',
+      cents: 100,
+      startDate: '2027-01-10',
+      frequency: 'monthly',
+      weekendShift: 'none',
+    }).ok,
+    false,
+  )
+  assert.equal(
+    updateSchedule(ledger, 'p-1', {
+      label: 'Ok',
+      cents: 0,
+      startDate: '2027-01-10',
+      frequency: 'monthly',
+      weekendShift: 'none',
+    }).ok,
+    false,
+  )
+  assert.equal(
+    updateSchedule(ledger, 'p-1', {
+      label: 'Ok',
+      cents: 100,
+      startDate: '2027-02-30',
+      frequency: 'monthly',
+      weekendShift: 'none',
+    }).ok,
+    false,
+  )
+  assert.equal(
+    updateSchedule(ledger, 't-1', {
+      label: 'Giro',
+      cents: 10_000,
+      startDate: '2027-01-10',
+      frequency: 'monthly',
+      weekendShift: 'none',
+      account: 'acc-1',
+      targetAccount: 'acc-1',
+    }).ok,
+    false,
+  )
+
+  // Valid update on personal schedule: change label, amount, category, account, frequency (weekly clears dayOfMonth), weekend shift
+  // 2027-01-23 is Saturday -> previous shifts to 2027-01-22
+  const updatedPersonal = updateSchedule(ledger, 'p-1', {
+    label: '  Affitto aggiornato ',
+    cents: 75_000,
+    account: 'acc-2',
+    categoryId: 'cat-utenze',
+    startDate: '2027-01-23',
+    frequency: 'weekly',
+    weekendShift: 'previous',
+  })
+  assert.equal(updatedPersonal.ok, true)
+  if (!updatedPersonal.ok) return
+  ledger = updatedPersonal.ledger
+  assert.equal(updatedPersonal.schedule.id, 'p-1')
+  assert.equal(updatedPersonal.schedule.label, 'Affitto aggiornato')
+  assert.equal(updatedPersonal.schedule.cents, 75_000)
+  assert.equal(updatedPersonal.schedule.baseDueDate, '2027-01-23')
+  assert.equal(updatedPersonal.schedule.nextDueDate, '2027-01-22')
+  assert.equal(updatedPersonal.schedule.dayOfMonth, undefined)
+  assert.equal(updatedPersonal.schedule.paused, true)
+  assert.equal(updatedPersonal.schedule.lastPostedCycleDate, '2026-12-20')
+  if (updatedPersonal.schedule.scope === 'personal') {
+    assert.equal(updatedPersonal.schedule.account, 'acc-2')
+    assert.equal(updatedPersonal.schedule.categoryId, 'cat-utenze')
+  }
+
+  // Valid update on transfer schedule never stores categoryId
+  const updatedTransfer = updateSchedule(ledger, 't-1', {
+    label: 'Giroconto inverso',
+    cents: 20_000,
+    account: 'acc-2',
+    targetAccount: 'acc-1',
+    categoryId: 'cat-casa',
+    startDate: '2027-01-15',
+    frequency: 'monthly',
+    dayOfMonth: 15,
+    weekendShift: 'none',
+  })
+  assert.equal(updatedTransfer.ok, true)
+  if (!updatedTransfer.ok) return
+  if (updatedTransfer.schedule.scope === 'personal') {
+    assert.equal(updatedTransfer.schedule.account, 'acc-2')
+    assert.equal(updatedTransfer.schedule.targetAccount, 'acc-1')
+    assert.equal(updatedTransfer.schedule.categoryId, undefined)
+  }
+
+  // Valid update on shared schedule updates payer and due dates
+  const updatedShared = updateSchedule(ledger, 's-1', {
+    label: 'Fibra casa 1Gbps',
+    cents: 3_490,
+    payer: 'other',
+    startDate: '2027-01-05',
+    frequency: 'quarterly',
+    dayOfMonth: 5,
+    weekendShift: 'none',
+  })
+  assert.equal(updatedShared.ok, true)
+  if (!updatedShared.ok) return
+  assert.equal(updatedShared.schedule.scope, 'shared')
+  if (updatedShared.schedule.scope === 'shared') {
+    assert.equal(updatedShared.schedule.payer, 'other')
+    assert.equal(updatedShared.schedule.cents, 3_490)
+    assert.equal(updatedShared.schedule.nextDueDate, '2027-01-05')
+    assert.equal(updatedShared.schedule.dayOfMonth, 5)
+  }
+})
+
+test('unlocks encrypted vault with legacy schedules lacking categoryId and cleans up on category deletion', async () => {
+  const passphrase = 'passphrase-legacy-sched-2026'
+  const created = await unlockVault(passphrase)
+  const legacyWithSchedule: Ledger = {
+    accounts: [{ id: 'a1', name: 'Conto', provider: 'ING', opening: 100_000 }],
+    categories: [{ id: 'cat-casa', name: 'Casa', color: 'forest' }],
+    movements: [],
+    spaces: [],
+    recurringSchedules: [
+      {
+        id: 'legacy-s1',
+        scope: 'personal',
+        label: 'Condominio',
+        cents: 12_000,
+        kind: 'expense',
+        account: 'a1',
+        frequency: 'monthly',
+        dayOfMonth: 10,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-10',
+        nextDueDate: '2026-12-10',
+      },
+      {
+        id: 'cat-s2',
+        scope: 'personal',
+        label: 'Affitto',
+        cents: 80_000,
+        kind: 'expense',
+        account: 'a1',
+        categoryId: 'cat-casa',
+        frequency: 'monthly',
+        dayOfMonth: 15,
+        weekendShift: 'none',
+        baseDueDate: '2026-12-15',
+        nextDueDate: '2026-12-15',
+      },
+    ],
+  }
+  await created.save(legacyWithSchedule, created.ledger)
+
+  const reopened = await unlockVault(passphrase)
+  assert.equal(reopened.ledger.recurringSchedules?.length, 2)
+  const cleaned = deleteCategory(reopened.ledger, 'cat-casa')
+  const affitto = cleaned.recurringSchedules?.find((s) => s.id === 'cat-s2')
+  assert.equal(affitto?.scope === 'personal' ? affitto.categoryId : 'invalid', undefined)
+
+  // Posting both schedules after category deletion succeeds cleanly without throwing
+  const p1 = postDueSchedule(cleaned, 'legacy-s1')
+  assert.equal(p1.posted, true)
+  if (!p1.posted) return
+  const p2 = postDueSchedule(p1.ledger, 'cat-s2')
+  assert.equal(p2.posted, true)
+  if (!p2.posted) return
+  assert.equal(p2.ledger.movements.find((m) => m.scheduleId === 'cat-s2')?.categoryId, undefined)
 })

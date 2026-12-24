@@ -83,6 +83,7 @@ mypy
 ### Python Forecasting
 
 ```bash
+python3 -m pip install -r forecasting/requirements-ci.txt
 HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 python -m unittest discover -s forecasting/tests -v
 ```
 
@@ -126,4 +127,4 @@ gitleaks git . --log-opts="HEAD" --redact --no-banner
 - Pin all third-party GitHub Actions in `.github/workflows/` to full 40-character commit SHAs and set `persist-credentials: false` on `actions/checkout`.
 - Pin every `FROM` line in `Dockerfile` to a multi-arch manifest list SHA-256 digest (keeping the tracked tag before `@sha256:`); see `docs/RELEASING.md` for digest refresh commands.
 - Keep workflow permissions read-only (`permissions: contents: read`).
-- Keep GitHub ruleset `27118584` ("Protect main: PR and passing CI") in sync with `.github/workflows/ci.yml`: `main` requires all 5 GitHub Actions (`integration_id: 15368`) status checks (`Secrets and private files`, `Frontend build and tests`, `Python lint and format`, `Python forecasting tests`, and `Rust and Tauri checks`). Update ruleset `27118584` whenever a job in `.github/workflows/ci.yml` is added or renamed.
+- Keep GitHub ruleset `27118584` ("Protect main: PR and passing CI") in sync with `.github/workflows/ci.yml`: `main` requires all 6 GitHub Actions (`integration_id: 15368`) status checks (`Secrets and private files`, `Frontend build and tests`, `Python lint, format, and type check`, `Python forecasting tests`, `Rust and Tauri checks`, and `Container build and smoke test`). Update ruleset `27118584` whenever a job in `.github/workflows/ci.yml` is added or renamed.

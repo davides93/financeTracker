@@ -1,20 +1,7 @@
 import type { ReactNode } from 'react'
 
 export type IconName =
-  | 'home'
-  | 'wallet'
-  | 'pie'
-  | 'chart'
-  | 'sparkle'
-  | 'plus'
-  | 'arrow'
-  | 'close'
-  | 'calendar'
-  | 'users'
-  | 'lock'
-  | 'repeat'
-  | 'check'
-  | 'menu'
+  'home' | 'wallet' | 'pie' | 'chart' | 'sparkle' | 'close' | 'users' | 'lock' | 'repeat' | 'menu'
 
 export const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => {
   const paths: Record<IconName, ReactNode> = {
@@ -50,25 +37,9 @@ export const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => 
         <path d="m19 15-.7 2.3L16 18l2.3.7L19 21l.7-2.3L22 18l-2.3-.7L19 15Z" />
       </>
     ),
-    plus: (
-      <>
-        <path d="M12 5v14M5 12h14" />
-      </>
-    ),
-    arrow: (
-      <>
-        <path d="M5 12h14M13 6l6 6-6 6" />
-      </>
-    ),
     close: (
       <>
         <path d="m6 6 12 12M18 6 6 18" />
-      </>
-    ),
-    calendar: (
-      <>
-        <rect x="3" y="5" width="18" height="16" rx="2" />
-        <path d="M16 3v4M8 3v4M3 10h18" />
       </>
     ),
     users: (
@@ -92,7 +63,6 @@ export const Icon = ({ name, size = 19 }: { name: IconName; size?: number }) => 
         <path d="M21 13v2a4 4 0 0 1-4 4H3" />
       </>
     ),
-    check: <path d="m5 12 4 4L19 6" />,
     menu: (
       <>
         <path d="M4 6h16M4 12h16M4 18h16" />

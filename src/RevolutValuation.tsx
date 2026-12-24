@@ -2,17 +2,18 @@ import { useState } from 'react'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatEur } from './formatters'
-import { applyValuation, parseQuotes, valueRevolut } from './revolutPricing'
-import type { Valuation } from './revolutPricing'
+import {
+  applyValuation,
+  createSavedValuation,
+  getPreviousInitialEur,
+  parseQuotes,
+  valueRevolut,
+} from './revolutPricing'
+import type { SavedValuation, SnapshotSummary, Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
-export type SavedValuation = {
-  value: Valuation
-  previousReport: Report
-  snapshot: RevolutSnapshot
-  confirmedAt: string
-}
+export type { SavedValuation, SnapshotSummary }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
 export function RevolutValuation({
   snapshot,
@@ -162,12 +163,10 @@ export function RevolutValuation({
               void run(async () => {
                 // Compute only after explicit confirmation; persist report and evidence atomically.
                 const next = applyValuation(preview.report, preview.value)
-                await save(next, {
-                  value: preview.value,
-                  previousReport: preview.report,
-                  snapshot: preview.snapshot,
-                  confirmedAt: new Date().toISOString(),
-                })
+                await save(
+                  next,
+                  createSavedValuation(preview.value, preview.report, preview.snapshot),
+                )
                 setPreview(undefined)
                 setChecked(false)
               })
@@ -188,9 +187,8 @@ export function RevolutValuation({
           </summary>
           <p>
             Confermata il {saved.confirmedAt}. Stima precedente conservata:{' '}
-            {formatEur(saved.previousReport.config.accounts.revolut.initial_eur)}. L’evidenza si
-            riferisce allo storico presente alla conferma; import successivi richiedono una nuova
-            valorizzazione.
+            {formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente
+            alla conferma; import successivi richiedono una nuova valorizzazione.
           </p>
           <ul>
             {saved.value.rows.map((r) => (

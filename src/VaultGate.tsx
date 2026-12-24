@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { SubmitEvent } from 'react'
 import { hasVault, resetVault, unlockVault } from './ledgerVault'
 import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
@@ -47,7 +47,7 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
     }
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (passphrase.length < 12) {
       setError('La passphrase deve contenere almeno 12 caratteri.')

@@ -100,7 +100,7 @@ describe('CSV diagnostics lazy mounting and incremental pagination', async () =>
     )
     for (const heading of ['Riga', 'Colonna', 'Tipo', 'Valore', 'Motivo']) {
       assert.ok(
-        html.includes(`<th>${heading}</th>`),
+        html.includes(`<th scope="col">${heading}</th>`),
         `Expanded diagnostics must preserve column header ${heading}`,
       )
     }

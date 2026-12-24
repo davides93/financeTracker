@@ -1,11 +1,13 @@
 :root {
   --ink: #1f2421;
-  --muted: #747a75;
+  --muted: #59615b;
   --line: #e8e4db;
   --paper: #fcfbf7;
   --panel: rgba(255, 255, 255, 0.5);
   --green: #1e6a50;
   --coral: #d96f60;
+  --control-border: #6f787d;
+  --control-border-strong: #1e6a50;
 }
 
 .app-shell {
@@ -25,6 +27,7 @@
   z-index: 2;
   --focus-ring-color: #91c4a0;
   --focus-halo-color: #202824;
+  --sidebar-muted: #aab5ae;
 }
 .brand {
   display: flex;
@@ -102,7 +105,7 @@ nav {
   font-size: 12px;
 }
 .profile small {
-  color: #aab5ae;
+  color: var(--sidebar-muted);
   font-size: 11px;
   margin-top: 2px;
 }
@@ -204,6 +207,24 @@ nav {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
+  }
+  .sidebar-lock-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0;
+    color: #9eb0a5;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .sidebar-lock-badge .icon {
+    width: 14px;
+    height: 14px;
     flex-shrink: 0;
   }
   .brand {
@@ -332,6 +353,11 @@ nav {
   .sidebar-actions {
     gap: 6px;
   }
+  .sidebar-lock-badge {
+    gap: 5px;
+    padding: 2px 0;
+    font-size: 11.5px;
+  }
   .brand {
     font-size: 17px;
   }
@@ -355,7 +381,7 @@ nav {
 }
 
 .quiet-button {
-  border: 1px solid #d8d9d1;
+  border: 1px solid var(--control-border);
   border-radius: 7px;
   background: transparent;
   color: #38423c;
@@ -395,7 +421,7 @@ nav {
   margin: 0;
   padding: 0 10px 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(231, 235, 230, 0.45);
+  color: var(--sidebar-muted);
   font-size: 11.5px;
   line-height: 1.35;
 }
@@ -414,4 +440,7 @@ nav {
   .nav-lock {
     display: none;
   }
+}
+.quiet-button:focus-visible {
+  border-color: var(--control-border-strong);
 }

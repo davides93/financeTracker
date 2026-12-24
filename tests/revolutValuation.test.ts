@@ -1,7 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RevolutSnapshot } from '../src/RevolutInvestments.tsx'
-import { parseQuotes, valueRevolut, applyValuation, type QuoteFile } from '../src/revolutPricing.ts'
+import type { Report } from '../src/portfolioReport.ts'
+import {
+  applyValuation,
+  createSavedValuation,
+  getPreviousInitialEur,
+  normalizeSavedValuation,
+  parseQuotes,
+  valueRevolut,
+  type QuoteFile,
+  type SavedValuation,
+} from '../src/revolutPricing.ts'
+import { initializeStorage } from '../src/vaultStorage.ts'
+import { emptyLedger, encryptedBackup, unlockVault, type Ledger } from '../src/ledgerVault.ts'
 const snapshot = {
   first_transaction: '2026-11-01',
   last_transaction: '2026-11-05',
@@ -118,6 +130,215 @@ test('matches the Python engine with growth and end-of-month contributions', asy
     assert.equal(point.capital_without_returns_eur, python.path[i].capital_without_returns_eur)
   })
 })
+
+test('createSavedValuation stores scalar previousInitialEur and compact snapshotSummary without full duplicates', () => {
+  const value = valueRevolut(snapshot, quotes, '2026-11-06')
+  const saved = createSavedValuation(value, report, snapshot, '2026-11-06T12:00:00.000Z')
+  assert.deepEqual(saved, {
+    value,
+    previousInitialEur: 50,
+    snapshotSummary: {
+      first_transaction: '2026-11-01',
+      last_transaction: '2026-11-05',
+      transaction_count: 1,
+    },
+    confirmedAt: '2026-11-06T12:00:00.000Z',
+  })
+  assert.equal('previousReport' in saved, false)
+  assert.equal('snapshot' in saved, false)
+
+  const reportWithoutRevolut: Report = {
+    ...report,
+    config: { accounts: { directa: report.config.accounts.directa } },
+  }
+  const withoutRevolut = createSavedValuation(
+    value,
+    reportWithoutRevolut,
+    snapshot,
+    '2026-11-06T12:00:00.000Z',
+  )
+  assert.equal(withoutRevolut.previousInitialEur, 0)
+})
+
+test('getPreviousInitialEur and normalizeSavedValuation preserve legacy values and strip bloated fields', () => {
+  const value = valueRevolut(snapshot, quotes, '2026-11-06')
+  assert.equal(getPreviousInitialEur({ previousInitialEur: 0, previousReport: report }), 0)
+  assert.equal(getPreviousInitialEur({ previousReport: report }), 50)
+  assert.equal(
+    getPreviousInitialEur({
+      previousReport: {
+        ...report,
+        config: { accounts: { directa: report.config.accounts.directa } },
+      },
+    }),
+    0,
+  )
+  assert.equal(getPreviousInitialEur({}), 0)
+
+  const legacySaved = {
+    value,
+    previousReport: report,
+    snapshot,
+    confirmedAt: '2026-11-06T12:00:00.000Z',
+  } as unknown as SavedValuation
+  const normalized = normalizeSavedValuation(legacySaved)
+  assert.deepEqual(normalized, {
+    value,
+    previousInitialEur: 50,
+    snapshotSummary: {
+      first_transaction: '2026-11-01',
+      last_transaction: '2026-11-05',
+      transaction_count: 1,
+    },
+    confirmedAt: '2026-11-06T12:00:00.000Z',
+  })
+  assert.equal('previousReport' in normalized, false)
+  assert.equal('snapshot' in normalized, false)
+})
+
+test('unlockVault and save prune legacy previousReport and snapshot while preserving concurrency identity', async () => {
+  const store = new Map<string, string>()
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value))
+      },
+      removeItem: (key: string) => {
+        store.delete(key)
+      },
+      clear: () => {
+        store.clear()
+      },
+      key: (index: number) => [...store.keys()][index] ?? null,
+      get length() {
+        return store.size
+      },
+    },
+    configurable: true,
+  })
+  try {
+    await initializeStorage()
+    const passphrase = 'passphrase-valutazione-compatta'
+    const value = valueRevolut(snapshot, quotes, '2026-11-06')
+    const heavyReport: Report = {
+      ...report,
+      results: {
+        invariato: {
+          ...report.results.invariato,
+          path: Array.from({ length: 1000 }, (_, i) => ({
+            date: `2026-11-${String((i % 28) + 1).padStart(2, '0')}`,
+            total_eur: 10050 + i,
+            capital_without_returns_eur: 10050 + i,
+          })),
+        },
+      },
+    }
+    const heavySnapshot: RevolutSnapshot = {
+      ...snapshot,
+      transaction_count: 500,
+      movements: Array.from({ length: 500 }, (_, i) => ({
+        date: '2026-11-05',
+        type: 'BUY',
+        ticker: 'DEMO',
+        amount: String(10 + i),
+        currency: 'EUR',
+      })),
+    }
+    const legacySaved = {
+      value,
+      previousReport: heavyReport,
+      snapshot: heavySnapshot,
+      confirmedAt: '2026-11-06T12:00:00.000Z',
+    } as unknown as SavedValuation
+
+    // Build a legacy encrypted backup directly so previousReport and snapshot are stored inside it.
+    const legacyLedger: Ledger = {
+      ...emptyLedger,
+      portfolio: heavyReport,
+      revolutInvestments: heavySnapshot,
+      revolutValuation: legacySaved,
+    }
+    const encoder = new TextEncoder()
+    const salt = crypto.getRandomValues(new Uint8Array(16))
+    const iv = crypto.getRandomValues(new Uint8Array(12))
+    const material = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(passphrase),
+      'PBKDF2',
+      false,
+      ['deriveKey'],
+    )
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' },
+      material,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt'],
+    )
+    const encryptedLegacy = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv },
+      key,
+      encoder.encode(JSON.stringify(legacyLedger)),
+    )
+    const legacyBackup = JSON.stringify({
+      salt: [...salt],
+      iv: [...iv],
+      data: [...new Uint8Array(encryptedLegacy)],
+    })
+
+    // Unlocking the legacy backup strips previousReport & snapshot in memory and persists the pruned v2 vault.
+    const restored = await unlockVault(passphrase, legacyBackup)
+    assert.ok(restored.ledger.revolutValuation)
+    assert.equal(restored.ledger.revolutValuation.previousInitialEur, 50)
+    assert.deepEqual(restored.ledger.revolutValuation.snapshotSummary, {
+      first_transaction: '2026-11-01',
+      last_transaction: '2026-11-05',
+      transaction_count: 500,
+    })
+    assert.equal('previousReport' in restored.ledger.revolutValuation, false)
+    assert.equal('snapshot' in restored.ledger.revolutValuation, false)
+
+    // Saving a ledger that still carries legacy fields prunes the persisted payload
+    // while keeping `currentLedger === next` so subsequent saves with `previous = next` succeed.
+    const nextWithLegacy: Ledger = {
+      ...restored.ledger,
+      revolutValuation: legacySaved,
+    }
+    await restored.save(nextWithLegacy, restored.ledger)
+    const prunedEncrypted = encryptedBackup()
+    assert.ok(prunedEncrypted)
+
+    // Follow-up save using `nextWithLegacy` as `previous` must not trigger a false concurrency error.
+    const followUp: Ledger = {
+      ...nextWithLegacy,
+      accounts: [{ id: 'a1', name: 'Conto', provider: 'ING', opening: 1000 }],
+    }
+    await restored.save(followUp, nextWithLegacy)
+
+    // Re-unlocking verifies persisted payload has no legacy duplicate fields and stays compact.
+    const reopened = await unlockVault(passphrase)
+    assert.equal(reopened.ledger.accounts.length, 1)
+    assert.ok(reopened.ledger.revolutValuation)
+    assert.equal(reopened.ledger.revolutValuation.previousInitialEur, 50)
+    assert.equal('previousReport' in reopened.ledger.revolutValuation, false)
+    assert.equal('snapshot' in reopened.ledger.revolutValuation, false)
+
+    // Compare against plaintext size of unpruned legacy ledger to verify substantial size reduction.
+    const legacyPlaintextSize = JSON.stringify(legacyLedger).length
+    const prunedPlaintextSize = JSON.stringify(reopened.ledger).length
+    assert.ok(
+      prunedPlaintextSize < legacyPlaintextSize * 0.6,
+      `expected pruned ledger (${prunedPlaintextSize}) to be <60% of legacy (${legacyPlaintextSize})`,
+    )
+  } finally {
+    if (originalLocalStorage)
+      Object.defineProperty(globalThis, 'localStorage', originalLocalStorage)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
+
 test('parseQuotes reports clean JSON syntax and field-specific errors with 1-based index and ticker', () => {
   const baseQuote = quotes.quotes[0]
   assert.throws(() => parseQuotes('{invalid json', '2026-11-06'), /sintassi JSON non corretta/)
