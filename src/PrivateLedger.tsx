@@ -338,24 +338,6 @@ export function PrivateLedger({
   }
   const hasActiveFilters = Boolean(searchQuery || accountFilter || kindFilter || categoryFilter || from || through)
 
-  function handleLock() {
-    clearError()
-    resetFilters()
-    accountErrors.clearErrors()
-    movementErrors.clearErrors()
-    spaceErrors.clearErrors()
-    setEditingAccountId(null)
-    setDeletingAccountId(null)
-    setEditingMovementId(null)
-    setSelectedMovementIds([])
-    setBulkAccount('')
-    setBulkDate('')
-    setEditingSpaceId(null)
-    setEditingExpenseKey(null)
-    setSelectedBudgetMonth('')
-    onLock()
-  }
-
   const busy = localBusy || saving
   const ledger = vault.ledger
   const accountNames = useMemo(() => buildAccountNames(ledger.accounts), [ledger.accounts])
@@ -538,7 +520,7 @@ export function PrivateLedger({
         <h1>{page}</h1>
         <p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
       </div>
-      {vault && <div className="ledger-header-actions">
+      <div className="ledger-header-actions">
         <button
           type="button"
           className="quiet-button"
@@ -553,8 +535,8 @@ export function PrivateLedger({
           onClick={() => void onRedo()}
           title={redoLabel ? `Ripristina: ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Ripristina (Ctrl/Cmd+Shift+Z)'}
         >Ripristina</button>
-        <button type="button" className="quiet-button" disabled={busy} onClick={handleLock}>Blocca archivio</button>
-      </div>}
+        <button type="button" className="quiet-button" disabled={busy} onClick={onLock}>Blocca archivio</button>
+      </div>
     </header>
 
     {displayError && <div className="status-banner status-error" role="alert">
