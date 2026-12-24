@@ -328,7 +328,6 @@ export function PrivateLedger({
     movementErrors.clearAll()
     spaceErrors.clearAll()
   }
-
   function resetFilters() {
     setSearchQuery('')
     setAccountFilter('')
