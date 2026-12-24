@@ -238,6 +238,11 @@
 .csv-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 4px; }
 
 .csv-table-scroll { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; background: white; }
+.csv-table-scroll:focus-visible {
+  outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, var(--green));
+  outline-offset: var(--focus-ring-offset, 2px);
+  box-shadow: 0 0 0 var(--focus-ring-offset, 2px) var(--focus-halo-color, #fcfbf7);
+}
 .csv-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .csv-table th, .csv-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .csv-table th { background: #f6f5ef; color: #545c56; font-size: 11px; text-transform: uppercase; letter-spacing: 0.03em; }

@@ -21,6 +21,7 @@ import {
 import type { MonthlyCategoryBreakdown } from './categoriesBudgets'
 import { countUncategorizedMovements } from './privateLedgerDerivations'
 import { FormErrorSummary, FormField } from './FormField'
+import { ScrollableTableRegion } from './ScrollableTableRegion'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 
@@ -141,16 +142,16 @@ export function MonthlyBudgetPanel({
             </div>
           </div>
 
-          <div className="csv-table-scroll">
+          <ScrollableTableRegion aria-label="Tabella budget mensile per categoria">
             <table className="csv-table budget-table">
               <thead>
                 <tr>
-                  <th>Categoria</th>
-                  <th className="num">Budget</th>
-                  <th className="num">Riporto</th>
-                  <th className="num">Speso</th>
-                  <th className="num">Residuo</th>
-                  <th>Avanzamento</th>
+                  <th scope="col">Categoria</th>
+                  <th scope="col" className="num">Budget</th>
+                  <th scope="col" className="num">Riporto</th>
+                  <th scope="col" className="num">Speso</th>
+                  <th scope="col" className="num">Residuo</th>
+                  <th scope="col">Avanzamento</th>
                 </tr>
               </thead>
               <tbody>
@@ -218,7 +219,7 @@ export function MonthlyBudgetPanel({
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableRegion>
         </>
       )}
     </article>
@@ -426,14 +427,14 @@ export function CategoryManagementPanel({
         {inlineError && <p role="alert" className="csv-alert">{inlineError}</p>}
 
         {categories.length > 0 && (
-          <div className="csv-table-scroll">
+          <ScrollableTableRegion aria-label="Tabella categorie e budget mensili">
             <table className="csv-table">
               <thead>
                 <tr>
-                  <th>Categoria</th>
-                  <th className="num">Budget mensile</th>
-                  <th>Riporto</th>
-                  <th>Azioni</th>
+                  <th scope="col">Categoria</th>
+                  <th scope="col" className="num">Budget mensile</th>
+                  <th scope="col">Riporto</th>
+                  <th scope="col">Azioni</th>
                 </tr>
               </thead>
               <tbody>
@@ -544,7 +545,7 @@ export function CategoryManagementPanel({
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableRegion>
         )}
       </section>
 
@@ -626,14 +627,14 @@ export function CategoryManagementPanel({
 
             {payeeRules.length > 0 && (
               <>
-                <div className="csv-table-scroll">
+                <ScrollableTableRegion aria-label="Tabella regole automatiche per parola chiave">
                   <table className="csv-table">
                     <thead>
                       <tr>
-                        <th>Priorità</th>
-                        <th>Parola chiave</th>
-                        <th>Categoria</th>
-                        <th>Azioni</th>
+                        <th scope="col">Priorità</th>
+                        <th scope="col">Parola chiave</th>
+                        <th scope="col">Categoria</th>
+                        <th scope="col">Azioni</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -696,7 +697,7 @@ export function CategoryManagementPanel({
                       })}
                     </tbody>
                   </table>
-                </div>
+                </ScrollableTableRegion>
 
                 <div className="csv-actions">
                   <button

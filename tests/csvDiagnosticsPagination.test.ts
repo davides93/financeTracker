@@ -88,7 +88,7 @@ describe('CSV diagnostics lazy mounting and incremental pagination', async () =>
     )
     assert.ok(html.includes('Mostra altri'), 'Expanded diagnostics should render Mostra altri when remaining > 0')
     for (const heading of ['Riga', 'Colonna', 'Tipo', 'Valore', 'Motivo']) {
-      assert.ok(html.includes(`<th>${heading}</th>`), `Expanded diagnostics must preserve column header ${heading}`)
+      assert.ok(html.includes(`<th scope="col">${heading}</th>`), `Expanded diagnostics must preserve column header ${heading}`)
     }
   })
 
