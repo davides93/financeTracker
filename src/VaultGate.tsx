@@ -1,5 +1,5 @@
 import { useReducer, useRef } from 'react'
-import type { FormEvent, RefObject } from 'react'
+import type { RefObject, SubmitEvent } from 'react'
 import { FormField } from './FormField'
 import { hasVault, resetVault, unlockVault } from './ledgerVault'
 import { nativeStorage } from './vaultStorage'
@@ -27,13 +27,13 @@ export type VaultGateViewProps = {
   onConfirmPassphraseChange: (value: string) => void
   onToggleShowPassphrase: () => void
   onToggleShowConfirmPassphrase: () => void
-  onAccessSubmit: (event: FormEvent<HTMLFormElement>) => void
+  onAccessSubmit: (event: SubmitEvent<HTMLFormElement>) => void
   onBackupFileChange: (file: BackupFileLike | null) => void
   onClearBackupFile: () => void
   onBackupPassphraseChange: (value: string) => void
   onToggleShowBackupPassphrase: () => void
   onConfirmReplaceChange: (checked: boolean) => void
-  onRestoreSubmit: (event: FormEvent<HTMLFormElement>) => void
+  onRestoreSubmit: (event: SubmitEvent<HTMLFormElement>) => void
   onRequestReset: () => void
   onCancelReset: () => void
   onConfirmReset: () => void
@@ -376,12 +376,12 @@ export function VaultGate({ onUnlock }: { onUnlock: (vault: Vault) => void }) {
     onInputsCleared: clearFileInput,
   }
 
-  function handleAccessSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleAccessSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     void submitAccessWorkflow(runContext)
   }
 
-  function handleRestoreSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleRestoreSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     void submitRestoreWorkflow(runContext)
   }

@@ -1,11 +1,13 @@
 :root {
   --ink: #1f2421;
-  --muted: #747a75;
+  --muted: #59615b;
   --line: #e8e4db;
   --paper: #fcfbf7;
   --panel: rgba(255, 255, 255, .5);
   --green: #1e6a50;
   --coral: #d96f60;
+  --control-border: #6f787d;
+  --control-border-strong: #1e6a50;
 }
 
 .app-shell { min-height: 100vh; background: var(--paper); display: flex; }
@@ -81,7 +83,7 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
   .connect .icon { display: none; }
 }
 
-.quiet-button { border: 1px solid #d8d9d1; border-radius: 7px; background: transparent; color: #38423c; font-size: 11px; font-weight: 600; padding: 8px 10px; cursor: pointer; }
+.quiet-button { border: 1px solid var(--control-border); border-radius: 7px; background: transparent; color: #38423c; font-size: 11px; font-weight: 600; padding: 8px 10px; cursor: pointer; }
 .quiet-button:hover { background: #edf4ed; }
 .brand:disabled{cursor:default}
 .nav-item:disabled{color:rgba(231,235,230,.38);cursor:not-allowed}
@@ -94,3 +96,4 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
 .profile:disabled{cursor:default;opacity:.85}
 .profile:disabled:hover{background:transparent}
 @media(max-width:760px){.sidebar-footer,.nav-lock{display:none}}
+.quiet-button:focus-visible { border-color: var(--control-border-strong); }
