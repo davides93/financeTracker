@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { formatItalianDate } from './formatDate'
 import { formatCents } from './formatters'
+import { useFocusHandoff } from './useFocusHandoff'
 import {
   applySavedColumnMapping,
   collectDateSamples,
@@ -171,6 +172,20 @@ export function CsvImportWizard({
   const [categoryOverrides, setCategoryOverrides] = useState<Record<string, string>>({})
   const [searchQuery, setSearchQuery] = useState('')
   const [page, setPage] = useState(1)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const generatePreviewButtonRef = useRef<HTMLButtonElement>(null)
+
+  const resetFocusHandoff = useFocusHandoff({
+    targetRef: fileInputRef,
+    fallbackRef: headingRef,
+    ready: step === 1 && !preview && !busy,
+  })
+  const mappingFocusHandoff = useFocusHandoff({
+    targetRef: generatePreviewButtonRef,
+    fallbackRef: headingRef,
+    ready: step === 2 && !busy,
+  })
 
   const selectedAccountId = accounts.some(a => a.id === account) ? account : (accounts[0]?.id ?? '')
   const selectedAccountName = accounts.find(a => a.id === selectedAccountId)?.name ?? 'Conto'
@@ -340,6 +355,7 @@ export function CsvImportWizard({
   }
 
   function resetWizard() {
+    resetFocusHandoff.arm()
     setStep(1)
     setFileName('')
     setRawText('')
@@ -459,7 +475,7 @@ export function CsvImportWizard({
     <article className="panel investment-panel csv-wizard">
       <div className="csv-wizard-header">
         <div>
-          <h2>Importa storico movimenti (CSV)</h2>
+          <h2 ref={headingRef} tabIndex={-1}>Importa storico movimenti (CSV)</h2>
           <p>
             Importazione guidata in 3 passaggi: rileva delimitatore e intestazioni, mappa le colonne bancarie e verifica ogni movimento prima di salvare.
           </p>
@@ -524,6 +540,7 @@ export function CsvImportWizard({
             <label>
               <span>Estratto CSV (max 5 MB)</span>
               <input
+                ref={fileInputRef}
                 type="file"
                 name="history"
                 accept=".csv,text/csv,.txt"
@@ -714,6 +731,7 @@ export function CsvImportWizard({
               Indietro
             </button>
             <button
+              ref={generatePreviewButtonRef}
               type="button"
               className="connect"
               disabled={busy || analyzing || Boolean(mappingValidationError)}
@@ -905,7 +923,7 @@ export function CsvImportWizard({
           )}
 
           <div className="csv-actions">
-            <button type="button" className="quiet-button" disabled={busy} onClick={() => setStep(2)}>
+            <button type="button" className="quiet-button" disabled={busy} onClick={() => { mappingFocusHandoff.arm(); setStep(2) }}>
               Modifica mappatura
             </button>
             <button

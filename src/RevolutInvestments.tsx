@@ -1,11 +1,12 @@
 import { nativeStorage } from './vaultStorage'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { PaginatedList } from './PaginatedList'
 import { formatItalianDate } from './formatDate'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
+import { useFocusHandoff } from './useFocusHandoff'
 
 export type RevolutSnapshot = {
   first_transaction: string
@@ -28,9 +29,16 @@ export function RevolutInvestments({ snapshot, save }: {
 }) {
   const [preview, setPreview] = useState<RevolutSnapshot>()
   const { busy, error, clearError, run } = useAsyncGuard('Operazione non riuscita.')
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const analyzeButtonRef = useRef<HTMLButtonElement>(null)
   const [positionsOpen, setPositionsOpen] = useState(false)
   const [movementsOpen, setMovementsOpen] = useState(false)
   const revolutErrors = useFieldErrors()
+  const focusHandoff = useFocusHandoff({
+    targetRef: analyzeButtonRef,
+    fallbackRef: headingRef,
+    ready: !preview && !busy,
+  })
   const visible = preview ?? snapshot
   const [hasVisible, setHasVisible] = useState(Boolean(visible))
   if (hasVisible !== Boolean(visible)) {
@@ -41,7 +49,7 @@ export function RevolutInvestments({ snapshot, save }: {
     }
   }
   return <article className="panel investment-panel">
-    <h2>Importa Revolut Investimenti</h2>{nativeStorage && <p>L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
+    <h2 ref={headingRef} tabIndex={-1}>Importa Revolut Investimenti</h2>{nativeStorage && <p>L’analisi diretta degli estratti Revolut è disponibile solo nella versione browser collegata al computer. Da qui puoi ripristinare un backup cifrato con lo storico già importato per valorizzarlo offline.</p>}
     <p>Carica l’estratto del conto Trading e il prospetto profitti e perdite dello stesso periodo. Il motore riconcilia le vendite e ricostruisce quantità e cassa assumendo un saldo iniziale a zero.</p>
     <form noValidate onSubmit={event => {
       event.preventDefault()
@@ -108,7 +116,7 @@ export function RevolutInvestments({ snapshot, save }: {
         )}
       </FormField>
       <div className="form-submit-slot">
-        <button className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
+        <button ref={analyzeButtonRef} className="connect" disabled={busy || nativeStorage}>Analizza estratti Revolut</button>
       </div>
     </form>
     {error && <p role="alert" className="operational-alert">{error}</p>}
@@ -126,8 +134,8 @@ export function RevolutInvestments({ snapshot, save }: {
       <p>Questo import salva lo storico Trading separatamente. Per aggiornare il rapporto e gli scenari usa “Valorizza le posizioni Revolut” e conferma l’anteprima delle quotazioni.</p>
     </>}
     {preview && <div className="button-group">
-      <button type="button" className="connect" disabled={busy} onClick={() => void run(async () => { await save(preview); setPreview(undefined) })}>Salva storico Revolut</button>
-      <button type="button" className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
+      <button type="button" className="connect" disabled={busy} onClick={() => void run(async () => { await save(preview); focusHandoff.arm(); setPreview(undefined) })}>Salva storico Revolut</button>
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => { focusHandoff.arm(); setPreview(undefined) }}>Scarta anteprima</button>
     </div>}
   </article>
 }

@@ -19,10 +19,13 @@ type Vault = Awaited<ReturnType<typeof unlockVault>>
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
 const MOBILE_QUERY = '(max-width: 760px)'
 
+type VaultFocusTarget = 'portfolio' | 'ledger-unlocked' | 'vault-locked' | null
+
 function App() {
   const demo = import.meta.env.MODE === 'demo'
   const [activeNav, setActiveNav] = useState(demo ? 'Spese' : 'Panoramica')
   const [vault, setVault] = useState<Vault | undefined>(() => demo ? demoVault() : undefined)
+  const [vaultFocus, setVaultFocus] = useState<VaultFocusTarget>(null)
   const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
   const [saving, setSaving] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
@@ -45,6 +48,9 @@ function App() {
 
   const handleUnlock = useCallback((unlocked: Vault) => {
     const cleared = emptyHistory()
+    if (!vaultRef.current) {
+      setVaultFocus(activeNav === 'Portafoglio' || activeNav === 'Previsioni' ? 'portfolio' : 'ledger-unlocked')
+    }
     vaultRef.current = unlocked
     historyRef.current = cleared
     setMenuOpen(false)
@@ -52,7 +58,7 @@ function App() {
     setHistory(cleared)
     setStatusNotice('')
     setStatusError('')
-  }, [])
+  }, [activeNav])
 
   const handleLock = useCallback(() => {
     const cleared = emptyHistory()
@@ -63,6 +69,7 @@ function App() {
     setHistory(cleared)
     setStatusNotice('')
     setStatusError('')
+    setVaultFocus('vault-locked')
   }, [])
 
   const commitLedger = useCallback(async (next: Ledger, label: string) => {
@@ -182,8 +189,16 @@ function App() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [isMobile, drawerOpen])
 
+  const clearVaultFocus = useCallback(() => setVaultFocus(null), [])
+
+  const navigateTo = useCallback((target: string) => {
+    setVaultFocus(null)
+    setActiveNav(target)
+  }, [])
+
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
+    setVaultFocus(null)
     setActiveNav(target)
     if (isMobile) {
       setMenuOpen(false)
@@ -278,9 +293,13 @@ function App() {
       )}
     </aside>
     <section className="workspace" ref={workspaceRef} tabIndex={-1}>{demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}{!vault
-      ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate onUnlock={handleUnlock} />
+      ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate
+          onUnlock={handleUnlock}
+          focusHeading={vaultFocus === 'vault-locked'}
+          onFocusHandled={clearVaultFocus}
+        />
       : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={setActiveNav} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
+        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} onNavigate={navigateTo} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
           {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')} />}
           {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />}
         </div>
@@ -288,8 +307,10 @@ function App() {
             page={activeNav}
             vault={vault}
             saving={saving}
+            focusHeading={vaultFocus === 'ledger-unlocked'}
+            onFocusHandled={clearVaultFocus}
             onLock={handleLock}
-            onNavigate={setActiveNav}
+            onNavigate={navigateTo}
             onCommit={commitLedger}
             canUndo={history.past.length > 0}
             canRedo={history.future.length > 0}

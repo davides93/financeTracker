@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatEur } from './formatters'
@@ -8,6 +8,7 @@ import type { SavedValuation, SnapshotSummary, Valuation } from './revolutPricin
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
+import { useFocusHandoff } from './useFocusHandoff'
 export type { SavedValuation, SnapshotSummary }
 const valuationFieldLabels: Record<string, string> = { quotes: 'Quotazioni JSON' }
 export function RevolutValuation({ snapshot, report, saved, save }: {
@@ -17,10 +18,17 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
   const [preview, setPreview] = useState<{ value: Valuation; snapshot: RevolutSnapshot; report: Report }>()
   const [checked, setChecked] = useState(false)
   const { busy, error, clearError, run } = useAsyncGuard('Salvataggio non riuscito.')
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const analyzeButtonRef = useRef<HTMLButtonElement>(null)
   const valuationErrors = useFieldErrors()
+  const focusHandoff = useFocusHandoff({
+    targetRef: analyzeButtonRef,
+    fallbackRef: headingRef,
+    ready: !preview && !busy,
+  })
   const stale = preview && (preview.snapshot !== snapshot || preview.report !== report)
   return <article className="panel investment-panel">
-    <h2>Valorizza le posizioni Revolut</h2>
+    <h2 ref={headingRef} tabIndex={-1}>Valorizza le posizioni Revolut</h2>
     <p>Carica le quotazioni JSON in EUR offline. Ogni riga richiede data, codice ISIN, ticker, codice di borsa (es. XMIL) e fonte HTTPS. Nessuna richiesta di mercato automatica; prezzi di oltre sette giorni o anomalie nello storico bloccano la conferma.</p>
     {!snapshot || !report ? <p>Salva prima lo storico Revolut e un rapporto investimenti.</p> : <form noValidate onSubmit={event => {
       event.preventDefault()
@@ -65,7 +73,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
         )}
       </FormField>
       <div className="form-submit-slot">
-        <button className="connect" disabled={busy}>Anteprima valorizzazione</button>
+        <button ref={analyzeButtonRef} className="connect" disabled={busy}>Anteprima valorizzazione</button>
       </div>
     </form>}
     {error && <p role="alert" className="operational-alert">{error}</p>}
@@ -84,10 +92,11 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
             // Compute only after explicit confirmation; persist report and evidence atomically.
             const next = applyValuation(preview.report, preview.value)
             await save(next, createSavedValuation(preview.value, preview.report, preview.snapshot))
+            focusHandoff.arm()
             setPreview(undefined); setChecked(false)
           })
         }}>Conferma valorizzazione e ricalcola scenari</button>
-        <button type="button" className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
+        <button type="button" className="quiet-button" disabled={busy} onClick={() => { focusHandoff.arm(); setPreview(undefined) }}>Scarta valorizzazione</button>
       </div>
     </>}
     {saved && <details><summary>Ultima valorizzazione confermata · {formatItalianDate(saved.value.as_of)} · {formatEur(saved.value.total_eur)}</summary>

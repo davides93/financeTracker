@@ -22,6 +22,7 @@ nav { display: grid; gap: 7px; margin-top: 52px; }
 .profile { margin-top: auto; padding: 9px; width: 100%; }
 .profile:hover, .profile.active { background: #2d3832; color: #fff; }
 .workspace:focus { outline: none; }
+[tabindex="-1"]:focus:not(:focus-visible) { outline: none; box-shadow: none; }
 .profile > .icon { margin-left: auto; }
 .profile strong, .profile small { display: block; }
 .profile strong { font-size: 12px; }

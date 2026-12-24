@@ -1,5 +1,5 @@
 import type { SubmitEvent } from 'react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   assignMovementCategory,
   buildCategoryMap,
@@ -67,6 +67,7 @@ import type { UpcomingWindowDays, UpdateScheduleInput } from './recurringSchedul
 import { RecurringFields, RecurringScheduleRow, UpcomingSchedulesPanel } from './RecurringQueue'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
+import { useFocusHandoff } from './useFocusHandoff'
 import { nativeStorage } from './vaultStorage'
 import './PrivateLedger.css'
 
@@ -256,6 +257,8 @@ export function PrivateLedger({
   page,
   vault,
   saving,
+  focusHeading,
+  onFocusHandled,
   onLock,
   onNavigate,
   onCommit,
@@ -272,6 +275,8 @@ export function PrivateLedger({
   page: string
   vault: Vault
   saving: boolean
+  focusHeading?: boolean
+  onFocusHandled?: () => void
   onLock: () => void
   onNavigate?: (page: string) => void
   onCommit: (next: Ledger, label: string) => Promise<void>
@@ -286,6 +291,7 @@ export function PrivateLedger({
   onDismissStatus: () => void
 }) {
   const { busy: localBusy, error, clearError, run: guardRun } = useAsyncGuard('Operazione non riuscita')
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const [from, setFrom] = useState('')
   const [through, setThrough] = useState('')
   const today = todayIsoDate()
@@ -329,6 +335,13 @@ export function PrivateLedger({
     movementErrors.clearErrors()
     spaceErrors.clearErrors()
   }
+  useFocusHandoff({
+    targetRef: headingRef,
+    ready: true,
+    active: focusHeading,
+    onHandled: onFocusHandled,
+  })
+
   function resetFilters() {
     setSearchQuery('')
     setAccountFilter('')
@@ -523,7 +536,7 @@ export function PrivateLedger({
   return <div className="investment private-ledger">
     <header className="topbar">
       <div>
-        <h1>{page}</h1>
+        <h1 ref={headingRef} tabIndex={-1}>{page}</h1>
         <p>{nativeStorage ? 'Archivio cifrato nel database locale del dispositivo' : 'Archivio personale cifrato su questo browser'}</p>
       </div>
       <div className="ledger-header-actions">
