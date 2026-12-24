@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { formatCents } from './formatters'
 import type { Category, CategoryColorToken, Ledger } from './ledgerVault'
 import {
@@ -19,8 +19,10 @@ import {
   upsertCategoryBudget,
 } from './categoriesBudgets'
 import type { MonthlyCategoryBreakdown } from './categoriesBudgets'
+import { countUncategorizedMovements } from './privateLedgerDerivations'
 import { FormErrorSummary, FormField } from './FormField'
 import { BudgetProgressBar } from './ProgressBars'
+import { ScrollableTableRegion } from './ScrollableTableRegion'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 
@@ -141,16 +143,16 @@ export function MonthlyBudgetPanel({
             </div>
           </div>
 
-          <div className="csv-table-scroll">
+          <ScrollableTableRegion aria-label="Tabella budget mensile per categoria">
             <table className="csv-table budget-table">
               <thead>
                 <tr>
-                  <th>Categoria</th>
-                  <th className="num">Budget</th>
-                  <th className="num">Riporto</th>
-                  <th className="num">Speso</th>
-                  <th className="num">Residuo</th>
-                  <th>Avanzamento</th>
+                  <th scope="col">Categoria</th>
+                  <th scope="col" className="num">Budget</th>
+                  <th scope="col" className="num">Riporto</th>
+                  <th scope="col" className="num">Speso</th>
+                  <th scope="col" className="num">Residuo</th>
+                  <th scope="col">Avanzamento</th>
                 </tr>
               </thead>
               <tbody>
@@ -205,7 +207,7 @@ export function MonthlyBudgetPanel({
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableRegion>
         </>
       )}
     </article>
@@ -233,11 +235,11 @@ export function CategoryManagementPanel({
   busy: boolean
   onUpdateLedger: (update: (current: Ledger) => Ledger, noticeMessage: string) => Promise<void>
 }) {
-  const categories = ledger.categories ?? []
+  const categories = useMemo(() => ledger.categories ?? [], [ledger.categories])
   const payeeRules = ledger.payeeRules ?? []
-  const budgets = ledger.budgets ?? []
-  const categoryMap = buildCategoryMap(categories)
-  const budgetByCategory = new Map(budgets.map(b => [b.categoryId, b]))
+  const budgets = useMemo(() => ledger.budgets ?? [], [ledger.budgets])
+  const categoryMap = useMemo(() => buildCategoryMap(categories), [categories])
+  const budgetByCategory = useMemo(() => new Map(budgets.map(b => [b.categoryId, b])), [budgets])
 
   const categoryErrors = useFieldErrors()
   const ruleErrors = useFieldErrors()
@@ -300,9 +302,10 @@ export function CategoryManagementPanel({
     setEditingCategoryId(null)
   }
 
-  const uncategorizedCount = ledger.movements.filter(
-    m => m.kind !== 'transfer' && (!m.categoryId || !categoryMap.has(m.categoryId)),
-  ).length
+  const uncategorizedCount = useMemo(
+    () => countUncategorizedMovements(ledger.movements, categoryMap),
+    [ledger.movements, categoryMap],
+  )
 
   return (
     <article className="panel investment-panel category-mgmt-panel">
@@ -341,7 +344,7 @@ export function CategoryManagementPanel({
               return
             }
 
-            categoryErrors.clearAll()
+            categoryErrors.clearErrors()
             void onUpdateLedger(current => {
               const created = createCategory(current, name, color)
               if (!created.ok) throw new Error(created.error)
@@ -412,14 +415,14 @@ export function CategoryManagementPanel({
         {inlineError && <p role="alert" className="csv-alert">{inlineError}</p>}
 
         {categories.length > 0 && (
-          <div className="csv-table-scroll">
+          <ScrollableTableRegion aria-label="Tabella categorie e budget mensili">
             <table className="csv-table">
               <thead>
                 <tr>
-                  <th>Categoria</th>
-                  <th className="num">Budget mensile</th>
-                  <th>Riporto</th>
-                  <th>Azioni</th>
+                  <th scope="col">Categoria</th>
+                  <th scope="col" className="num">Budget mensile</th>
+                  <th scope="col">Riporto</th>
+                  <th scope="col">Azioni</th>
                 </tr>
               </thead>
               <tbody>
@@ -515,7 +518,6 @@ export function CategoryManagementPanel({
                             className="rollback-button small-btn"
                             disabled={busy}
                             onClick={() => {
-                              if (editingCategoryId === cat.id) setEditingCategoryId(null)
                               void onUpdateLedger(
                                 current => deleteCategory(current, cat.id),
                                 `Categoria "${cat.name}" eliminata. I movimenti collegati sono ora senza categoria.`,
@@ -531,7 +533,7 @@ export function CategoryManagementPanel({
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableRegion>
         )}
       </section>
 
@@ -565,7 +567,7 @@ export function CategoryManagementPanel({
                   ruleErrors.setErrors(nextErrors)
                   return
                 }
-                ruleErrors.clearAll()
+                ruleErrors.clearErrors()
                 void onUpdateLedger(current => {
                   const created = createPayeeRule(current, keyword, categoryId)
                   if (!created.ok) throw new Error(created.error)
@@ -613,14 +615,14 @@ export function CategoryManagementPanel({
 
             {payeeRules.length > 0 && (
               <>
-                <div className="csv-table-scroll">
+                <ScrollableTableRegion aria-label="Tabella regole automatiche per parola chiave">
                   <table className="csv-table">
                     <thead>
                       <tr>
-                        <th>Priorità</th>
-                        <th>Parola chiave</th>
-                        <th>Categoria</th>
-                        <th>Azioni</th>
+                        <th scope="col">Priorità</th>
+                        <th scope="col">Parola chiave</th>
+                        <th scope="col">Categoria</th>
+                        <th scope="col">Azioni</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -683,7 +685,7 @@ export function CategoryManagementPanel({
                       })}
                     </tbody>
                   </table>
-                </div>
+                </ScrollableTableRegion>
 
                 <div className="csv-actions">
                   <button
@@ -700,7 +702,10 @@ export function CategoryManagementPanel({
                         return
                       }
                       void onUpdateLedger(
-                        current => applyPayeeRulesToLedger(current).ledger,
+                        current =>
+                          current === ledger
+                            ? previewResult.ledger
+                            : applyPayeeRulesToLedger(current).ledger,
                         `Regole applicate: ${previewResult.matchedCount} ${previewResult.matchedCount === 1 ? 'movimento categorizzato' : 'movimenti categorizzati'}.`,
                       )
                     }}
