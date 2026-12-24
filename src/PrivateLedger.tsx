@@ -272,6 +272,7 @@ export function PrivateLedger({
   onLock,
   onExitDemo,
   onNavigate,
+  onNotify,
   onCommit,
   canUndo,
   canRedo,
@@ -292,6 +293,7 @@ export function PrivateLedger({
   onLock: () => void
   onExitDemo?: () => void
   onNavigate?: (page: string) => void
+  onNotify?: (message: string) => void
   onCommit: (next: Ledger, label: string) => Promise<void>
   canUndo: boolean
   canRedo: boolean
@@ -589,14 +591,20 @@ export function PrivateLedger({
           onClick={() => void onRedo()}
           title={redoLabel ? `Ripristina: ${redoLabel} (Ctrl/Cmd+Shift+Z)` : 'Ripristina (Ctrl/Cmd+Shift+Z)'}
         >Ripristina</button>
-        <button type="button" className="quiet-button" disabled={busy} onClick={isDemo && onExitDemo ? onExitDemo : onLock}>
-          {isDemo ? 'Esci dall’esempio' : 'Blocca archivio'}
+        <button type="button" className="quiet-button lock-archive-button" disabled={busy} onClick={isDemo && onExitDemo ? onExitDemo : onLock}>
+          {isDemo ? 'Esci dall’esempio' : <>
+            <svg aria-hidden="true" className="button-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="4" y="10" width="16" height="11" rx="2" />
+              <path d="M8 10V7a4 4 0 0 1 8 0v3M12 15v2" />
+            </svg>
+            <span>Blocca archivio</span>
+          </>}
         </button>
       </div>
     </header>
 
     {isDemo && (
-      <div className="demo-banner" role="status">
+      <div className="demo-banner">
         <p><strong>Modalità esempio</strong> · Stai esplorando dati sintetici in memoria. Nessuna modifica viene salvata sul dispositivo.</p>
         {onExitDemo && (
           <button type="button" className="demo-banner-cta" disabled={busy} onClick={onExitDemo}>
@@ -812,7 +820,23 @@ export function PrivateLedger({
             </>}
           </article>
         })}
-        {ledger.accounts.length === 0 && <article className="panel investment-panel"><p>Nessun conto registrato.</p></article>}
+        {ledger.accounts.length === 0 && (
+          <article className="panel investment-panel empty-state-panel">
+            <h2>Nessun conto registrato</h2>
+            <p>
+              {page === 'Panoramica'
+                ? 'Aggiungi almeno un conto bancario o una carta per monitorare saldi e movimenti nella panoramica.'
+                : 'Compila il modulo qui sotto per aggiungere il tuo primo conto bancario o carta.'}
+            </p>
+            {page === 'Panoramica' && onNavigate && (
+              <div className="empty-state-actions">
+                <button type="button" className="connect" onClick={() => onNavigate('Conti')}>
+                  Aggiungi un conto
+                </button>
+              </div>
+            )}
+          </article>
+        )}
       </div>}
       {page === 'Conti' && <article className="panel investment-panel">
         <h2>Aggiungi conto o carta</h2>
@@ -1227,16 +1251,37 @@ export function PrivateLedger({
             <p>Per registrare spese, entrate o trasferimenti aggiungi prima almeno un conto{onNavigate ? '.' : ' nella sezione Conti.'}</p>
             {onNavigate && (
               <button type="button" className="connect" onClick={() => onNavigate('Conti')}>
-                Vai a Conti
+                Aggiungi un conto
               </button>
             )}
           </div>
         )}
 
+        <LiveStatus
+          visuallyHidden
+          message={ledger.movements.length > 0 && movementsPage.total === 0 ? 'Nessun movimento corrisponde ai filtri attivi.' : ''}
+        />
         {ledger.movements.length === 0 ? (
-          !(page === 'Spese' && ledger.accounts.length === 0) && <p>Nessun movimento registrato.</p>
+          page === 'Panoramica' && ledger.accounts.length > 0 ? (
+            <div className="empty-state-block">
+              <p>Nessun movimento registrato per i tuoi conti.</p>
+              {onNavigate && (
+                <div className="empty-state-actions">
+                  <button type="button" className="quiet-button" onClick={() => onNavigate('Spese')}>
+                    Vai a Spese
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : !(page === 'Spese' && ledger.accounts.length === 0) && (
+            <p className="empty-state-muted">
+              {page === 'Spese'
+                ? 'Nessun movimento registrato. Usa il modulo qui sopra per registrare il primo movimento.'
+                : 'Nessun movimento registrato. Aggiungi prima un conto per iniziare a tracciare le spese.'}
+            </p>
+          )
         ) : movementsPage.total === 0 ? (
-          <div className="movements-empty" role="status">
+          <div className="movements-empty">
             <p>Nessun movimento corrisponde ai filtri attivi.</p>
             <button type="button" className="quiet-button" onClick={resetFilters}>Azzera filtri</button>
           </div>
@@ -1671,6 +1716,7 @@ export function PrivateLedger({
           link.download = 'finance-tracker-cifrato.json'
           link.click()
           setTimeout(() => URL.revokeObjectURL(url), 1000)
+          onNotify?.('Copia cifrata esportata (finance-tracker-cifrato.json).')
         }}>Esporta copia cifrata</button>
       </article>}
     </>

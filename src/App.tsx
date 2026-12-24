@@ -19,6 +19,7 @@ type Vault = Awaited<ReturnType<typeof unlockVault>>
 
 const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
 const MOBILE_QUERY = '(max-width: 760px)'
+const TOAST_DURATION_MS = 6000
 
 type VaultFocusTarget = 'portfolio' | 'ledger-unlocked' | 'vault-locked' | null
 
@@ -28,6 +29,8 @@ function App() {
   const [vault, setVault] = useState<Vault | undefined>(() => demo ? demoVault() : undefined)
   const [vaultFocus, setVaultFocus] = useState<VaultFocusTarget>(null)
   const [isDemo, setIsDemo] = useState(false)
+  const [toast, setToast] = useState<{ id: number; message: string } | null>(null)
+  const toastSeqRef = useRef(0)
   const [history, setHistory] = useState<LedgerHistory>(() => emptyHistory())
   const [saving, setSaving] = useState(false)
   const [statusNotice, setStatusNotice] = useState('')
@@ -61,6 +64,7 @@ function App() {
     setHistory(cleared)
     setStatusNotice('')
     setStatusError('')
+    setToast(null)
   }, [activeNav])
 
   const handleLock = useCallback(() => {
@@ -110,6 +114,7 @@ function App() {
     setStatusError('')
     setActiveNav('Panoramica')
     setMenuOpen(false)
+    setToast(null)
   }, [])
 
   const commitLedger = useCallback(async (next: Ledger, label: string) => {
@@ -201,6 +206,17 @@ function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [vault, handleUndo, handleRedo])
+
+  useEffect(() => {
+    if (!toast) return
+    const timer = window.setTimeout(() => setToast(null), TOAST_DURATION_MS)
+    return () => window.clearTimeout(timer)
+  }, [toast])
+
+  const notify = useCallback((message: string) => {
+    toastSeqRef.current += 1
+    setToast({ id: toastSeqRef.current, message })
+  }, [])
 
   useEffect(() => {
     document.title = formatDocumentTitle(activeNav, isVaultUnlocked)
@@ -332,17 +348,37 @@ function App() {
         </>
       )}
     </aside>
-    <section className="workspace" ref={workspaceRef} tabIndex={-1}>{demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}{!vault
-      ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate
-          onUnlock={handleUnlock}
-          focusHeading={vaultFocus === 'vault-locked'}
-          onFocusHandled={clearVaultFocus}
-          onStartDemo={startDemo}
-        />
-      : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
-        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
-          {activeNav === 'Portafoglio' && <RevolutInvestments snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')} />}
-          {activeNav === 'Portafoglio' && <RevolutValuation snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />}
+    <section className="workspace" ref={workspaceRef} tabIndex={-1}>
+      {demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}
+      {vault && toast && (
+        <div className="status-toast" role="status" aria-live="polite">
+          <div className="status-toast-content">
+            <svg aria-hidden="true" className="status-toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+            </svg>
+            <span>{toast.message}</span>
+          </div>
+          <button
+            type="button"
+            className="status-toast-close"
+            aria-label="Chiudi notifica"
+            onClick={() => setToast(null)}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
+      {!vault
+        ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate
+            onUnlock={handleUnlock}
+            focusHeading={vaultFocus === 'vault-locked'}
+            onFocusHandled={clearVaultFocus}
+            onStartDemo={startDemo}
+          />
+        : (activeNav === 'Portafoglio' || activeNav === 'Previsioni')
+        ? <div className="investment"><Portfolio showForecast={activeNav === 'Previsioni'} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} save={portfolio => saveLedgerPatch({ portfolio }, 'Report portafoglio aggiornato.')} />
+          {activeNav === 'Portafoglio' && <RevolutInvestments onNotify={notify} snapshot={vault.ledger.revolutInvestments} save={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')} />}
+          {activeNav === 'Portafoglio' && <RevolutValuation onNotify={notify} snapshot={vault.ledger.revolutInvestments} report={vault.ledger.portfolio} saved={vault.ledger.revolutValuation} save={(portfolio, revolutValuation) => saveLedgerPatch({ portfolio, revolutValuation }, 'Valorizzazione Revolut salvata.')} />}
         </div>
         : <PrivateLedger
             page={activeNav}
@@ -354,6 +390,7 @@ function App() {
             onLock={handleLock}
             onExitDemo={exitDemo}
             onNavigate={navigateTo}
+            onNotify={notify}
             onCommit={commitLedger}
             canUndo={history.past.length > 0}
             canRedo={history.future.length > 0}

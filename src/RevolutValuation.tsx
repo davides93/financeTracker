@@ -67,9 +67,10 @@ function parseInlineQuote(position: MissingPosition, draft: InlineQuoteDraft): {
   return { quote: candidate }
 }
 
-export function RevolutValuation({ snapshot, report, saved, save }: {
+export function RevolutValuation({ snapshot, report, saved, save, onNotify }: {
   snapshot?: RevolutSnapshot; report?: Report; saved?: SavedValuation
   save: (report: Report, saved: SavedValuation) => Promise<void>
+  onNotify?: (message: string) => void
 }) {
   const [preview, setPreview] = useState<{ baseQuotes: QuoteFile; baseValue: Valuation; snapshot: RevolutSnapshot; report: Report }>()
   const [inlineQuotes, setInlineQuotes] = useState<Record<string, InlineQuoteDraft>>({})
@@ -279,7 +280,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
                   aria-invalid={Boolean(inlineFxErrors[currency]) || undefined}
                   onChange={e => setInlineFx(current => ({ ...current, [currency]: e.target.value }))}
                 />
-                {inlineFxErrors[currency] && <span role="alert" className="valuation-inline-error">{inlineFxErrors[currency]}</span>}
+                <LiveStatus politeness="assertive" className="valuation-inline-error" message={inlineFxErrors[currency] ?? ''} />
               </label>
             ))}
           </div>
@@ -354,7 +355,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
                     />
                   </label>
                 </div>
-                {inlineQuoteErrors[key] && <p role="alert" className="valuation-inline-error">{inlineQuoteErrors[key]}</p>}
+                <LiveStatus politeness="assertive" className="valuation-inline-error" message={inlineQuoteErrors[key] ?? ''} />
               </fieldset>
             )
           })}
@@ -407,7 +408,8 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
             setPreview(undefined)
             resetOverrides()
             showBlockers('')
-            showStatus(`Ultima valorizzazione confermata · ${confirmedValue.as_of} · ${formatEur(confirmedValue.total_eur)}.`)
+            const message = `Valorizzazione Revolut confermata e scenari aggiornati · ${confirmedValue.as_of} · ${formatEur(confirmedValue.total_eur)}.`
+            if (onNotify) { showStatus(''); onNotify(message) } else showStatus(message)
           })
         }}>Conferma valorizzazione e ricalcola scenari</button>
         <button type="button" className="quiet-button" disabled={busy} onClick={() => { focusHandoff.arm(); setPreview(undefined); resetOverrides(); showStatus(''); showBlockers('') }}>Scarta valorizzazione</button>

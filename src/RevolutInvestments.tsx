@@ -54,8 +54,8 @@ const revolutFieldLabels: Record<string, string> = {
   pnl: 'Profitti e perdite CSV',
 }
 
-export function RevolutInvestments({ snapshot, save }: {
-  snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>
+export function RevolutInvestments({ snapshot, save, onNotify }: {
+  snapshot?: RevolutSnapshot; save: (snapshot: RevolutSnapshot) => Promise<void>; onNotify?: (message: string) => void
 }) {
   const [preview, setPreview] = useState<RevolutSnapshot>()
   const { busy, error, errorSeq, clearError, run } = useAsyncGuard('Operazione non riuscita.')
@@ -202,9 +202,8 @@ export function RevolutInvestments({ snapshot, save }: {
         setPreview(undefined)
         showWarning('')
         const openCount = savedPreview.positions.filter(p => p.open).length
-        showStatus(
-          `Storico salvato · ${savedPreview.transaction_count} movimenti · ${openCount} posizioni aperte · ${savedPreview.realized_pnl_lots} lotti venduti riconciliati.`,
-        )
+        const message = `Storico Revolut salvato nell’archivio privato · ${savedPreview.transaction_count} movimenti · ${openCount} posizioni aperte · ${savedPreview.realized_pnl_lots} lotti venduti riconciliati.`
+        if (onNotify) { showStatus(''); onNotify(message) } else showStatus(message)
       })}>Salva storico Revolut</button>
       <button type="button" className="quiet-button" disabled={busy} onClick={() => { focusHandoff.arm(); setPreview(undefined); showStatus(''); showWarning('') }}>Scarta anteprima</button>
     </div>}
