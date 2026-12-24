@@ -35,6 +35,7 @@ function App() {
       : false
   )
   const [menuOpen, setMenuOpen] = useState(false)
+  const drawerOpen = !locked && menuOpen
 
   const vaultRef = useRef<Vault | undefined>(vault)
   const historyRef = useRef<LedgerHistory>(history)
@@ -46,6 +47,7 @@ function App() {
     const cleared = emptyHistory()
     vaultRef.current = unlocked
     historyRef.current = cleared
+    setMenuOpen(false)
     setVault(unlocked)
     setHistory(cleared)
     setStatusNotice('')
@@ -56,6 +58,7 @@ function App() {
     const cleared = emptyHistory()
     vaultRef.current = undefined
     historyRef.current = cleared
+    setMenuOpen(false)
     setVault(undefined)
     setHistory(cleared)
     setStatusNotice('')
@@ -168,7 +171,7 @@ function App() {
   }, [])
 
   useEffect(() => {
-    if (!isMobile || !menuOpen) return
+    if (!isMobile || !drawerOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
@@ -177,7 +180,7 @@ function App() {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [isMobile, menuOpen])
+  }, [isMobile, drawerOpen])
 
   function selectNav(target: string, moveFocusToWorkspace = false) {
     if (locked) return
@@ -210,7 +213,7 @@ function App() {
   )
 
   const navDrawer = (
-    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !menuOpen}>
+    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !drawerOpen}>
       {navItems.map(([label, icon]) => (
         <button
           key={label}
@@ -234,22 +237,29 @@ function App() {
         <>
           <div className="sidebar-bar">
             {brandButton}
-            <div className="sidebar-actions">
-              {profileButton}
-              <button
-                ref={menuButtonRef}
-                type="button"
-                className="menu-toggle"
-                aria-expanded={menuOpen}
-                aria-controls="primary-nav"
-                onClick={() => setMenuOpen(open => !open)}
-              >
-                <Icon name={menuOpen ? 'close' : 'menu'} size={16} />
-                <span>Menu</span>
-              </button>
-            </div>
+            {locked ? (
+              <span className="sidebar-lock-badge">
+                <Icon name="lock" size={14} />
+                <span>Archivio bloccato</span>
+              </span>
+            ) : (
+              <div className="sidebar-actions">
+                {profileButton}
+                <button
+                  ref={menuButtonRef}
+                  type="button"
+                  className="menu-toggle"
+                  aria-expanded={drawerOpen}
+                  aria-controls="primary-nav"
+                  onClick={() => setMenuOpen(open => !open)}
+                >
+                  <Icon name={drawerOpen ? 'close' : 'menu'} size={16} />
+                  <span>Menu</span>
+                </button>
+              </div>
+            )}
           </div>
-          {navDrawer}
+          {!locked && navDrawer}
         </>
       ) : (
         <>
