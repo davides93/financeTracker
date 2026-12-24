@@ -1,12 +1,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { performance } from 'node:perf_hooks'
-import type { Ledger, Movement } from '../src/ledgerVault.ts'
+import type { Category, Ledger, Movement } from '../src/ledgerVault.ts'
+import { buildCategoryMap } from '../src/categoriesBudgets.ts'
 import { computeNetWorth } from '../src/netWorth.ts'
 import {
+  buildAccountMovementStats,
   buildAccountMovementTotals,
   buildAccountNames,
   buildPrivateLedgerCopilotContext,
+  countUncategorizedMovements,
   derivePeriodMovements,
 } from '../src/privateLedgerDerivations.ts'
 
@@ -308,4 +311,97 @@ test('derivePeriodMovements filters by query (label, date, resolved account name
   assert.deepEqual(empty.sortedPeriod, [])
   assert.equal(empty.period.length, 0)
   assert.equal(empty.periodExpenses, 0)
+})
+
+test('buildAccountMovementStats matches buildAccountMovementTotals and per-account filter counts', () => {
+  const accounts = [
+    { id: 'a1', name: 'ING Principale', provider: 'ING', opening: 100_000 },
+    { id: 'a2', name: 'Revolut', provider: 'Revolut', opening: 0 },
+    { id: 'a3', name: 'Conto Vuoto', provider: 'Altro', opening: 5_000 },
+  ]
+  const movements: Movement[] = [
+    { id: 'm1', account: 'a1', date: '2026-03-10', label: 'Affitto', cents: -80_000, kind: 'expense' },
+    { id: 'm2', account: 'a1', date: '2026-03-11', label: 'Spesa', cents: -4_525, kind: 'expense' },
+    { id: 'm3', account: 'a2', date: '2026-03-12', label: 'Stipendio', cents: 210_000, kind: 'income' },
+    { id: 'm4', account: 'a2', date: '2026-03-13', label: 'Giroconto', cents: -10_000, kind: 'transfer' },
+    { id: 'm5', account: 'orphaned-account', date: '2026-02-01', label: 'Vecchio', cents: -1_200, kind: 'expense' },
+  ]
+
+  const stats = buildAccountMovementStats(movements)
+  const expectedTotals = buildAccountMovementTotals(movements)
+  assert.deepEqual(stats.totals, expectedTotals)
+
+  for (const id of [...accounts.map(a => a.id), 'orphaned-account', 'non-existent']) {
+    const baselineCount = movements.filter(m => m.account === id).length
+    assert.equal(stats.counts.get(id) ?? 0, baselineCount)
+  }
+  assert.equal(stats.counts.get('a3'), undefined)
+  assert.equal(stats.counts.get('a3') ?? 0, 0)
+  assert.equal(stats.counts.get('orphaned-account'), 1)
+  assert.equal(stats.totals.get('orphaned-account'), -1_200)
+
+  const emptyStats = buildAccountMovementStats([])
+  assert.equal(emptyStats.totals.size, 0)
+  assert.equal(emptyStats.counts.size, 0)
+})
+
+test('countUncategorizedMovements excludes transfers and counts missing, empty, or orphaned categoryId values', () => {
+  const categories: Category[] = [
+    { id: 'cat-food', name: 'Alimentari', color: 'forest' },
+    { id: 'cat-home', name: 'Casa', color: 'slate' },
+  ]
+  const categoryMap = buildCategoryMap(categories)
+  const movements: Movement[] = [
+    { id: 'm1', account: 'a1', date: '2026-03-01', label: 'Supermercato', cents: -4_200, kind: 'expense', categoryId: 'cat-food' },
+    { id: 'm2', account: 'a1', date: '2026-03-02', label: 'Bar', cents: -350, kind: 'expense' },
+    { id: 'm3', account: 'a1', date: '2026-03-03', label: 'Vuota', cents: -900, kind: 'expense', categoryId: '' },
+    { id: 'm4', account: 'a1', date: '2026-03-04', label: 'Categoria eliminata', cents: -1_500, kind: 'expense', categoryId: 'cat-deleted' },
+    { id: 'm5', account: 'a1', date: '2026-03-05', label: 'Rimborso senza categoria', cents: 2_500, kind: 'income' },
+    { id: 'm6', account: 'a1', date: '2026-03-06', label: 'Rimborso categorizzato', cents: 3_000, kind: 'income', categoryId: 'cat-home' },
+    { id: 'm7', account: 'a1', date: '2026-03-07', label: 'Giroconto senza categoria', cents: -10_000, kind: 'transfer' },
+    { id: 'm8', account: 'a2', date: '2026-03-07', label: 'Giroconto orfano', cents: 10_000, kind: 'transfer', categoryId: 'cat-deleted' },
+  ]
+
+  const baselineCount = movements.filter(
+    m => m.kind !== 'transfer' && (!m.categoryId || !categoryMap.has(m.categoryId)),
+  ).length
+
+  assert.equal(countUncategorizedMovements(movements, categoryMap), 4)
+  assert.equal(countUncategorizedMovements(movements, categoryMap), baselineCount)
+  assert.equal(countUncategorizedMovements(movements, new Map()), 6)
+  assert.equal(countUncategorizedMovements([], categoryMap), 0)
+})
+
+test('buildAccountMovementStats lookup outperforms per-account movements.filter loops at 5,000 movements', () => {
+  const ledger = makeSyntheticLedger(5_000, 6)
+  const precomputedStats = buildAccountMovementStats(ledger.movements)
+
+  // Warm up JIT for fair comparison.
+  for (let i = 0; i < 20; i++) {
+    const baselineCounts = ledger.accounts.map(a => ledger.movements.filter(m => m.account === a.id).length)
+    const precomputedCounts = ledger.accounts.map(a => precomputedStats.counts.get(a.id) ?? 0)
+    assert.deepEqual(precomputedCounts, baselineCounts)
+  }
+
+  const iterations = 100
+  let baselineMs = 0
+  let precomputedMs = 0
+  let baselineCounts: number[] = []
+  let precomputedCounts: number[] = []
+
+  for (let i = 0; i < iterations; i++) {
+    const tBase = performance.now()
+    baselineCounts = ledger.accounts.map(a => ledger.movements.filter(m => m.account === a.id).length)
+    baselineMs += performance.now() - tBase
+
+    const tOpt = performance.now()
+    precomputedCounts = ledger.accounts.map(a => precomputedStats.counts.get(a.id) ?? 0)
+    precomputedMs += performance.now() - tOpt
+  }
+
+  assert.deepEqual(precomputedCounts, baselineCounts)
+  assert.ok(
+    precomputedMs < baselineMs * 0.2,
+    `Expected precomputed accountMovementCounts lookup (${precomputedMs.toFixed(3)} ms over ${iterations} runs) to be at least 80% faster than per-account movements.filter (${baselineMs.toFixed(3)} ms)`,
+  )
 })

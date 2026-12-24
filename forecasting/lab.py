@@ -14,18 +14,10 @@ from .core import (
     log_returns,
     metrics,
     read_series,
+    save_json,
     seasonal,
     windows,
 )
-
-
-def save_json(path, value):
-    destination = Path(path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    # Never overwrite an existing experiment report.
-    with destination.open("x", encoding="utf-8") as stream:
-        json.dump(value, stream, indent=2, allow_nan=False)
-        stream.write("\n")
 
 
 def load_pipeline(args):
