@@ -527,7 +527,6 @@ export function CategoryManagementPanel({
                             className="rollback-button small-btn"
                             disabled={busy}
                             onClick={() => {
-                              if (editingCategoryId === cat.id) setEditingCategoryId(null)
                               void onUpdateLedger(
                                 current => deleteCategory(current, cat.id),
                                 `Categoria "${cat.name}" eliminata. I movimenti collegati sono ora senza categoria.`,
