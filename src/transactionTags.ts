@@ -67,7 +67,10 @@ export function collectLedgerTags(movements: readonly Movement[] = []): string[]
     .map(([tag]) => tag)
 }
 
-export function buildTagSuggestions(currentValue: string, existingTags: readonly string[]): string[] {
+export function buildTagSuggestions(
+  currentValue: string,
+  existingTags: readonly string[],
+): string[] {
   if (existingTags.length === 0) return []
   const match = /(^|[\s(,;:.])#([\p{L}\p{N}_-]*)$/u.exec(currentValue)
   if (!match) {
@@ -75,15 +78,11 @@ export function buildTagSuggestions(currentValue: string, existingTags: readonly
     if (!trimmed) return [...existingTags]
     const prefix = currentValue.endsWith(' ') ? currentValue : `${currentValue} `
     const alreadyPresent = new Set(extractTags(currentValue))
-    return existingTags
-      .filter(tag => !alreadyPresent.has(tag))
-      .map(tag => `${prefix}${tag}`)
+    return existingTags.filter((tag) => !alreadyPresent.has(tag)).map((tag) => `${prefix}${tag}`)
   }
   const partial = `#${match[2].toLowerCase()}`
   const prefix = currentValue.slice(0, match.index + match[1].length)
-  return existingTags
-    .filter(tag => tag.startsWith(partial))
-    .map(tag => `${prefix}${tag}`)
+  return existingTags.filter((tag) => tag.startsWith(partial)).map((tag) => `${prefix}${tag}`)
 }
 
 export function getTagColorVariant(tag: string): TagColorVariant {

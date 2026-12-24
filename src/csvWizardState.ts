@@ -123,9 +123,7 @@ export function resolveRowSettings(params: {
         ? current.defaultCurrency
         : expectedCurrency
     nextSkipInvalidRows =
-      preserveManual && current && overrides?.skipInvalidRows
-        ? current.skipInvalidRows
-        : true
+      preserveManual && current && overrides?.skipInvalidRows ? current.skipInvalidRows : true
   }
 
   return {

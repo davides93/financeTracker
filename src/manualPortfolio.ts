@@ -1,6 +1,11 @@
 import { isValidIsoDate } from './formatters.ts'
 import type { Account, Report } from './portfolioReport.ts'
-import { applyValuation, computeCostBasisMetrics, recalculateScenarios, roundCents } from './revolutPricing.ts'
+import {
+  applyValuation,
+  computeCostBasisMetrics,
+  recalculateScenarios,
+  roundCents,
+} from './revolutPricing.ts'
 import type { Valuation, ValuationAcknowledgments } from './revolutPricing.ts'
 
 export type PacFrequency = 'none' | 'monthly' | 'weekly'
@@ -79,7 +84,11 @@ export function validateManualAccountInput(input: ManualAccountInput): Record<st
   if (!Number.isFinite(input.cash_eur) || input.cash_eur < 0) {
     errors.cash_eur = 'La liquidità deve essere un numero finito non negativo.'
   }
-  if (input.pac_frequency !== 'none' && input.pac_frequency !== 'monthly' && input.pac_frequency !== 'weekly') {
+  if (
+    input.pac_frequency !== 'none' &&
+    input.pac_frequency !== 'monthly' &&
+    input.pac_frequency !== 'weekly'
+  ) {
     errors.pac_frequency = 'Seleziona una frequenza PAC valida.'
   }
   if (input.pac_frequency !== 'none') {
@@ -122,10 +131,15 @@ export function newManualAccountId(): string {
   return MANUAL_ID_PREFIX + crypto.randomUUID().replaceAll('-', '')
 }
 
-export function computeHoldingMetrics(holding: Pick<ManualHolding, 'quantity' | 'average_cost_eur' | 'current_price_eur'>): HoldingMetrics {
+export function computeHoldingMetrics(
+  holding: Pick<ManualHolding, 'quantity' | 'average_cost_eur' | 'current_price_eur'>,
+): HoldingMetrics {
   const market_value_eur = roundCents(holding.quantity * holding.current_price_eur)
   const cost_basis_eur = roundCents(holding.quantity * holding.average_cost_eur)
-  const { unrealized_gain_eur, return_pct } = computeCostBasisMetrics(market_value_eur, cost_basis_eur)
+  const { unrealized_gain_eur, return_pct } = computeCostBasisMetrics(
+    market_value_eur,
+    cost_basis_eur,
+  )
   return { market_value_eur, cost_basis_eur, unrealized_gain_eur, return_pct }
 }
 
@@ -208,7 +222,9 @@ export function syncManualPortfolioToReport(
     allAccounts[0].as_of,
   )
 
-  const results = recalculateScenarios(accounts, startDate, existingReport?.results, { fillMissingRates: true })
+  const results = recalculateScenarios(accounts, startDate, existingReport?.results, {
+    fillMissingRates: true,
+  })
 
   return {
     ...(existingReport ? existingReport : { audit: { snapshot_cash_difference_eur: null } }),
@@ -219,11 +235,18 @@ export function syncManualPortfolioToReport(
 
 // Manual accounts saved before the prefix used their name as key. Such a key may now
 // hold an imported or valued account, which must not be read as the manual one.
-export function ownsReportEntry(report: Report | undefined, manual: ManualPortfolioAccount): boolean {
+export function ownsReportEntry(
+  report: Report | undefined,
+  manual: ManualPortfolioAccount,
+): boolean {
   const entry = report?.config.accounts[manual.id]
   if (!entry || manual.id.startsWith(MANUAL_ID_PREFIX)) return true
   const projected = toReportAccount(manual)
-  return entry.label === projected.label && entry.initial_eur === projected.initial_eur && entry.as_of === projected.as_of
+  return (
+    entry.label === projected.label &&
+    entry.initial_eur === projected.initial_eur &&
+    entry.as_of === projected.as_of
+  )
 }
 
 // Moves to a new identity the old manual keys that belong, or are about to belong, to another account.
@@ -232,7 +255,7 @@ function separateManualAccounts(
   report: Report | undefined,
   incomingKeys: string[] = [],
 ): ManualPortfolioAccount[] {
-  return manualAccounts.map(manual => {
+  return manualAccounts.map((manual) => {
     if (manual.id.startsWith(MANUAL_ID_PREFIX)) return manual
     const taken = incomingKeys.includes(manual.id) || !ownsReportEntry(report, manual)
     return taken ? { ...manual, id: newManualAccountId() } : manual
@@ -247,8 +270,13 @@ export function updateManualAccounts(
 ): { manualAccounts: ManualPortfolioAccount[]; report: Report | undefined } {
   const separated = separateManualAccounts(previous, report)
   const renamed = new Map(previous.map((manual, i) => [manual.id, separated[i].id]))
-  const manualAccounts = next.map(manual => ({ ...manual, id: renamed.get(manual.id) ?? manual.id }))
-  const ownedIds = previous.filter(manual => renamed.get(manual.id) === manual.id).map(manual => manual.id)
+  const manualAccounts = next.map((manual) => ({
+    ...manual,
+    id: renamed.get(manual.id) ?? manual.id,
+  }))
+  const ownedIds = previous
+    .filter((manual) => renamed.get(manual.id) === manual.id)
+    .map((manual) => manual.id)
   return { manualAccounts, report: syncManualPortfolioToReport(manualAccounts, ownedIds, report) }
 }
 
@@ -261,15 +289,24 @@ export function removeImportedAccount(
   const { directa_history, ...rest } = report
   const base: Report = {
     ...rest,
-    config: { accounts: Object.fromEntries(Object.entries(report.config.accounts).filter(([id]) => id !== key)) },
+    config: {
+      accounts: Object.fromEntries(
+        Object.entries(report.config.accounts).filter(([id]) => id !== key),
+      ),
+    },
     ...(key === 'directa'
       ? { audit: { snapshot_cash_difference_eur: null } }
       : directa_history && { directa_history }),
   }
   // Separate the manual keys against the report that still holds the removed account.
   const separated = separateManualAccounts(manualAccounts, report)
-  const ownedIds = manualAccounts.filter((manual, i) => separated[i].id === manual.id).map(manual => manual.id)
-  return { manualAccounts: separated, report: syncManualPortfolioToReport(separated, ownedIds, base) }
+  const ownedIds = manualAccounts
+    .filter((manual, i) => separated[i].id === manual.id)
+    .map((manual) => manual.id)
+  return {
+    manualAccounts: separated,
+    report: syncManualPortfolioToReport(separated, ownedIds, base),
+  }
 }
 
 // An imported report replaces the accounts it contains and leaves every other one in place.
@@ -280,16 +317,27 @@ export function mergeImportedReport(
 ): { manualAccounts: ManualPortfolioAccount[]; report: Report } {
   const incoming = Object.keys(imported.config.accounts)
   const separated = separateManualAccounts(manualAccounts, current, incoming)
-  const ownedIds = new Set(manualAccounts.filter((manual, i) => separated[i].id === manual.id).map(manual => manual.id))
-  const kept = Object.fromEntries(Object.entries(current?.config.accounts ?? {})
-    .filter(([key]) => !incoming.includes(key) && !ownedIds.has(key)))
-  if (!separated.length && !Object.keys(kept).length) return { manualAccounts: separated, report: imported }
+  const ownedIds = new Set(
+    manualAccounts.filter((manual, i) => separated[i].id === manual.id).map((manual) => manual.id),
+  )
+  const kept = Object.fromEntries(
+    Object.entries(current?.config.accounts ?? {}).filter(
+      ([key]) => !incoming.includes(key) && !ownedIds.has(key),
+    ),
+  )
+  if (!separated.length && !Object.keys(kept).length)
+    return { manualAccounts: separated, report: imported }
 
-  const results = Object.fromEntries(Object.entries(imported.results).map(([name, scenario]) => {
-    const keptRates = Object.fromEntries(Object.entries(current?.results[name]?.rates ?? {})
-      .filter(([key]) => Object.hasOwn(kept, key)))
-    return [name, { ...scenario, rates: { ...keptRates, ...scenario.rates } }]
-  }))
+  const results = Object.fromEntries(
+    Object.entries(imported.results).map(([name, scenario]) => {
+      const keptRates = Object.fromEntries(
+        Object.entries(current?.results[name]?.rates ?? {}).filter(([key]) =>
+          Object.hasOwn(kept, key),
+        ),
+      )
+      return [name, { ...scenario, rates: { ...keptRates, ...scenario.rates } }]
+    }),
+  )
   const keepsDirecta = Object.hasOwn(kept, 'directa')
   const base: Report = {
     config: { accounts: { ...kept, ...imported.config.accounts } },
@@ -307,14 +355,25 @@ export function applyRevolutValuation(
   manualAccounts: ManualPortfolioAccount[],
   value: Valuation,
   acknowledgments: ValuationAcknowledgments = {},
-): { manualAccounts: ManualPortfolioAccount[]; report: Report; previousReport: Report | undefined } {
-  const holder = manualAccounts.find(manual => manual.id === 'revolut')
-  if (!holder) return { manualAccounts, report: applyValuation(report, value, acknowledgments), previousReport: report }
+): {
+  manualAccounts: ManualPortfolioAccount[]
+  report: Report
+  previousReport: Report | undefined
+} {
+  const holder = manualAccounts.find((manual) => manual.id === 'revolut')
+  if (!holder)
+    return {
+      manualAccounts,
+      report: applyValuation(report, value, acknowledgments),
+      previousReport: report,
+    }
   const separated = separateManualAccounts(manualAccounts, report, ['revolut'])
   let previousReport = report
   if (report && ownsReportEntry(report, holder)) {
     const { revolut: _manual, ...others } = report.config.accounts
-    previousReport = Object.keys(others).length ? { ...report, config: { accounts: others } } : undefined
+    previousReport = Object.keys(others).length
+      ? { ...report, config: { accounts: others } }
+      : undefined
   }
   const valued = applyValuation(previousReport, value, acknowledgments)
   return {

@@ -20,7 +20,7 @@ function parseHexColor(hex: string): [number, number, number] {
 }
 
 function relativeLuminance(hex: string): number {
-  const [r, g, b] = parseHexColor(hex).map(channel => {
+  const [r, g, b] = parseHexColor(hex).map((channel) => {
     const srgb = channel / 255
     return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4
   })
@@ -98,7 +98,11 @@ test('WCAG 2.2 contrast: .csv-row-preamble td meets AA and uses italic styling',
 
   assert.equal(fg, '#5a605d')
   assert.equal(bg, '#faf9f5')
-  assert.match(ruleBlock, /font-style\s*:\s*italic\b/, 'Expected .csv-row-preamble td to apply font-style: italic')
+  assert.match(
+    ruleBlock,
+    /font-style\s*:\s*italic\b/,
+    'Expected .csv-row-preamble td to apply font-style: italic',
+  )
   assert.ok(
     ratio >= WCAG_AA_NORMAL_TEXT,
     `Expected .csv-row-preamble td (${fg} on ${bg}) to be >= ${WCAG_AA_NORMAL_TEXT}:1, got ${ratio.toFixed(2)}:1`,
@@ -123,7 +127,7 @@ test('WCAG 2.2 contrast: all eight CATEGORY_COLORS entries meet AA for badges an
     )
   }
 
-  const sage = CATEGORY_COLORS.find(entry => entry.token === 'sage')
+  const sage = CATEGORY_COLORS.find((entry) => entry.token === 'sage')
   assert.ok(sage, 'Expected sage entry in CATEGORY_COLORS')
   assert.equal(sage.accent.toLowerCase(), '#446a52')
   assert.equal(sage.softBg.toLowerCase(), '#edf4ef')

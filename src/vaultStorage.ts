@@ -29,9 +29,17 @@ export class StorageError extends Error {
 function classifyNativeError(err: unknown): StorageError {
   const message = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
   if (message.includes('modificato')) {
-    return new StorageError('concurrent-modification', 'Archivio modificato in un’altra sessione. Chiudi e riapri l’app.', { cause: err })
+    return new StorageError(
+      'concurrent-modification',
+      'Archivio modificato in un’altra sessione. Chiudi e riapri l’app.',
+      { cause: err },
+    )
   }
-  return new StorageError('storage-failure', message || 'Impossibile aggiornare l’archivio nel database locale.', { cause: err })
+  return new StorageError(
+    'storage-failure',
+    message || 'Impossibile aggiornare l’archivio nel database locale.',
+    { cause: err },
+  )
 }
 
 export async function initializeStorage() {
@@ -52,10 +60,16 @@ export function readRevision(): StorageRevision {
 }
 function assertExpectedBrowserValue(expected: StorageRevision) {
   if (localStorage.getItem(key) !== expected) {
-    throw new StorageError('concurrent-modification', 'Archivio modificato in un’altra scheda. Blocca e riapri.')
+    throw new StorageError(
+      'concurrent-modification',
+      'Archivio modificato in un’altra scheda. Blocca e riapri.',
+    )
   }
 }
-export async function writeStorage(expected: StorageRevision, value: string): Promise<StorageRevision> {
+export async function writeStorage(
+  expected: StorageRevision,
+  value: string,
+): Promise<StorageRevision> {
   if (nativeStorage) {
     try {
       const revision = await invoke<number>('vault_write', { expectedRevision: expected, value })
@@ -71,7 +85,11 @@ export async function writeStorage(expected: StorageRevision, value: string): Pr
       localStorage.setItem(key, value)
       return value
     } catch (cause) {
-      throw new StorageError('storage-failure', 'Impossibile salvare l’archivio: spazio del browser esaurito o archiviazione bloccata.', { cause })
+      throw new StorageError(
+        'storage-failure',
+        'Impossibile salvare l’archivio: spazio del browser esaurito o archiviazione bloccata.',
+        { cause },
+      )
     }
   }
 }
@@ -89,7 +107,11 @@ export async function clearStorage(expected: StorageRevision) {
     try {
       localStorage.removeItem(key)
     } catch (cause) {
-      throw new StorageError('storage-failure', 'Impossibile eliminare l’archivio locale dal browser.', { cause })
+      throw new StorageError(
+        'storage-failure',
+        'Impossibile eliminare l’archivio locale dal browser.',
+        { cause },
+      )
     }
   }
 }

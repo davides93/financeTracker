@@ -1,5 +1,11 @@
 :root {
-  font-family: 'DM Sans', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  font-family:
+    'DM Sans',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Arial,
+    sans-serif;
   color: #1f2421;
   background: #fcfbf7;
   font-synthesis: none;
@@ -10,10 +16,20 @@
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
 }
-* { box-sizing: border-box; }
-body { margin: 0; min-width: 320px; min-height: 100vh; }
-button { font: inherit; }
-summary { border-radius: 6px; }
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+}
+button {
+  font: inherit;
+}
+summary {
+  border-radius: 6px;
+}
 :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
@@ -30,4 +46,3 @@ summary { border-radius: 6px; }
   white-space: nowrap;
   border: 0;
 }
-

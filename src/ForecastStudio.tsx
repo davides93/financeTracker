@@ -4,7 +4,13 @@ import { LocalCopilotDrawer, LocalCopilotTrigger } from './LocalCopilot'
 import { FormErrorSummary, FormField } from './FormField'
 import { Icon } from './Icon'
 import { useFieldErrors } from './useFieldErrors'
-import { formatCents, formatEur, formatIsoDateIt, isValidIsoDate, parseEurCents } from './formatters'
+import {
+  formatCents,
+  formatEur,
+  formatIsoDateIt,
+  isValidIsoDate,
+  parseEurCents,
+} from './formatters'
 import { saveGoal } from './ledgerOperations'
 import { computeNetWorth } from './netWorth'
 import { todayIsoDate } from './recurringSchedules'
@@ -56,13 +62,18 @@ function roundToHalf(value: number): number {
   return Math.round(value * 10) / 10
 }
 
-function niceAxisTicks(minValue: number, maxValue: number, tickCount = 4): { min: number; max: number; ticks: number[] } {
+function niceAxisTicks(
+  minValue: number,
+  maxValue: number,
+  tickCount = 4,
+): { min: number; max: number; ticks: number[] } {
   const safeMin = Math.min(0, minValue)
   const safeMax = Math.max(maxValue, safeMin + 1000)
   const rawStep = (safeMax - safeMin) / Math.max(1, tickCount - 1)
   const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)))
   const residual = rawStep / magnitude
-  const niceFactor = residual <= 1 ? 1 : residual <= 2 ? 2 : residual <= 2.5 ? 2.5 : residual <= 5 ? 5 : 10
+  const niceFactor =
+    residual <= 1 ? 1 : residual <= 2 ? 2 : residual <= 2.5 ? 2.5 : residual <= 5 ? 5 : 10
   const step = niceFactor * magnitude
   const axisMin = Math.floor(safeMin / step) * step
   const axisMax = Math.ceil(safeMax / step) * step
@@ -110,7 +121,11 @@ export function ForecastStudio({
   const [todayIso] = useState(() => todayIsoDate())
   const netWorth = useMemo(() => computeNetWorth(ledger), [ledger])
   const derivedSavings = useMemo(
-    () => deriveMonthlySavings(ledger.movements, 6, { accounts: ledger.accounts, fxRatesToEur: ledger.fxRatesToEur }),
+    () =>
+      deriveMonthlySavings(ledger.movements, 6, {
+        accounts: ledger.accounts,
+        fxRatesToEur: ledger.fxRatesToEur,
+      }),
     [ledger.movements, ledger.accounts, ledger.fxRatesToEur],
   )
 
@@ -120,14 +135,21 @@ export function ForecastStudio({
   )
 
   const [capitalBase, setCapitalBase] = useState<ForecastCapitalBase>(initialSettings.capitalBase)
-  const [monthlyOverrideCents, setMonthlyOverrideCents] = useState<number | undefined>(initialSettings.monthlySavingsCents)
+  const [monthlyOverrideCents, setMonthlyOverrideCents] = useState<number | undefined>(
+    initialSettings.monthlySavingsCents,
+  )
   const [annualReturnPct, setAnnualReturnPct] = useState<number>(initialSettings.annualReturnPct)
   const [horizonYears, setHorizonYears] = useState<number>(initialSettings.horizonYears)
   const [inflationPct, setInflationPct] = useState<number>(initialSettings.inflationPct)
-  const [showPurchasingPower, setShowPurchasingPower] = useState<boolean>(Boolean(initialSettings.showPurchasingPower))
+  const [showPurchasingPower, setShowPurchasingPower] = useState<boolean>(
+    Boolean(initialSettings.showPurchasingPower),
+  )
 
   const [compareImported, setCompareImported] = useState(false)
-  const portfolioScenarioKeys = useMemo(() => Object.keys(ledger.portfolio?.results ?? {}), [ledger.portfolio])
+  const portfolioScenarioKeys = useMemo(
+    () => Object.keys(ledger.portfolio?.results ?? {}),
+    [ledger.portfolio],
+  )
   const [selectedScenarioKey, setSelectedScenarioKey] = useState<string>(() =>
     portfolioScenarioKeys.includes('esempio') ? 'esempio' : (portfolioScenarioKeys[0] ?? ''),
   )
@@ -149,24 +171,34 @@ export function ForecastStudio({
   const activeScenarioKey = portfolioScenarioKeys.includes(selectedScenarioKey)
     ? selectedScenarioKey
     : (portfolioScenarioKeys[0] ?? '')
-  const importedScenario = compareImported && activeScenarioKey
-    ? ledger.portfolio?.results[activeScenarioKey]
-    : undefined
+  const importedScenario =
+    compareImported && activeScenarioKey ? ledger.portfolio?.results[activeScenarioKey] : undefined
 
   const effectiveMonthlyCents = monthlyOverrideCents ?? derivedSavings.suggestedMonthlyCents
   const effectiveMonthlyEur = effectiveMonthlyCents / 100
-  const startingCapitalCents = capitalBase === 'cash' ? netWorth.bankCashCents : netWorth.totalNetWorthCents
+  const startingCapitalCents =
+    capitalBase === 'cash' ? netWorth.bankCashCents : netWorth.totalNetWorthCents
   const startingCapitalEur = startingCapitalCents / 100
 
   // Persist forecast settings with a short debounce so sliders update in 1 frame without spamming encryption writes.
-  const currentSettings: ForecastSettings = useMemo(() => ({
-    capitalBase,
-    ...(monthlyOverrideCents !== undefined ? { monthlySavingsCents: monthlyOverrideCents } : {}),
-    annualReturnPct,
-    horizonYears,
-    inflationPct,
-    showPurchasingPower,
-  }), [capitalBase, monthlyOverrideCents, annualReturnPct, horizonYears, inflationPct, showPurchasingPower])
+  const currentSettings: ForecastSettings = useMemo(
+    () => ({
+      capitalBase,
+      ...(monthlyOverrideCents !== undefined ? { monthlySavingsCents: monthlyOverrideCents } : {}),
+      annualReturnPct,
+      horizonYears,
+      inflationPct,
+      showPurchasingPower,
+    }),
+    [
+      capitalBase,
+      monthlyOverrideCents,
+      annualReturnPct,
+      horizonYears,
+      inflationPct,
+      showPurchasingPower,
+    ],
+  )
 
   const lastSavedSettingsJson = useRef(JSON.stringify(initialSettings))
   useEffect(() => {
@@ -174,31 +206,62 @@ export function ForecastStudio({
     if (serialized === lastSavedSettingsJson.current) return
     const timer = setTimeout(() => {
       lastSavedSettingsJson.current = serialized
-      void save(latest => ({ ...latest, forecastSettings: currentSettings }))
+      void save((latest) => ({ ...latest, forecastSettings: currentSettings }))
         .then(() => setSaveError(''))
-        .catch(err => setSaveError(err instanceof Error ? err.message : 'Impossibile salvare le impostazioni di previsione.'))
+        .catch((err) =>
+          setSaveError(
+            err instanceof Error
+              ? err.message
+              : 'Impossibile salvare le impostazioni di previsione.',
+          ),
+        )
     }, 450)
     return () => clearTimeout(timer)
   }, [currentSettings, save])
 
-  const projection = useMemo(() => projectSavings({
-    startDate: todayIso,
-    years: clamp(Math.round(horizonYears), MIN_HORIZON_YEARS, MAX_HORIZON_YEARS),
-    initialEur: startingCapitalEur,
-    monthlyContributionEur: Math.max(0, effectiveMonthlyEur),
-    annualReturnRate: clamp(annualReturnPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
-    inflationRate: clamp(inflationPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
-  }), [todayIso, horizonYears, startingCapitalEur, effectiveMonthlyEur, annualReturnPct, inflationPct])
+  const projection = useMemo(
+    () =>
+      projectSavings({
+        startDate: todayIso,
+        years: clamp(Math.round(horizonYears), MIN_HORIZON_YEARS, MAX_HORIZON_YEARS),
+        initialEur: startingCapitalEur,
+        monthlyContributionEur: Math.max(0, effectiveMonthlyEur),
+        annualReturnRate: clamp(annualReturnPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
+        inflationRate: clamp(inflationPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
+      }),
+    [
+      todayIso,
+      horizonYears,
+      startingCapitalEur,
+      effectiveMonthlyEur,
+      annualReturnPct,
+      inflationPct,
+    ],
+  )
 
   const goals = useMemo(() => ledger.goals ?? [], [ledger.goals])
-  const evaluatedGoals = useMemo(() => goals.map(goal => evaluateGoal(goal, {
-    currentCents: netWorth.bankCashCents,
-    projection,
-    annualReturnRate: clamp(annualReturnPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
-    inflationRate: clamp(inflationPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
-    monthlyContributionEur: Math.max(0, effectiveMonthlyEur),
-    initialEur: startingCapitalEur,
-  })), [goals, netWorth.bankCashCents, projection, annualReturnPct, inflationPct, effectiveMonthlyEur, startingCapitalEur])
+  const evaluatedGoals = useMemo(
+    () =>
+      goals.map((goal) =>
+        evaluateGoal(goal, {
+          currentCents: netWorth.bankCashCents,
+          projection,
+          annualReturnRate: clamp(annualReturnPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
+          inflationRate: clamp(inflationPct, MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT) / 100,
+          monthlyContributionEur: Math.max(0, effectiveMonthlyEur),
+          initialEur: startingCapitalEur,
+        }),
+      ),
+    [
+      goals,
+      netWorth.bankCashCents,
+      projection,
+      annualReturnPct,
+      inflationPct,
+      effectiveMonthlyEur,
+      startingCapitalEur,
+    ],
+  )
 
   // Chart scaling
   const chartData = useMemo(() => {
@@ -219,20 +282,36 @@ export function ForecastStudio({
     const count = Math.max(1, projection.path.length - 1)
 
     const xForIndex = (index: number) => PAD_LEFT + (index / count) * PLOT_WIDTH
-    const yForValue = (value: number) => PAD_TOP + PLOT_HEIGHT - ((value - yAxis.min) / spanY) * PLOT_HEIGHT
+    const yForValue = (value: number) =>
+      PAD_TOP + PLOT_HEIGHT - ((value - yAxis.min) / spanY) * PLOT_HEIGHT
 
-    const nominalPoints = projection.path.map((pt, i) => `${xForIndex(i).toFixed(1)},${yForValue(pt.totalEur).toFixed(1)}`).join(' ')
-    const baselinePoints = projection.path.map((pt, i) => `${xForIndex(i).toFixed(1)},${yForValue(pt.capitalWithoutReturnsEur).toFixed(1)}`).join(' ')
+    const nominalPoints = projection.path
+      .map((pt, i) => `${xForIndex(i).toFixed(1)},${yForValue(pt.totalEur).toFixed(1)}`)
+      .join(' ')
+    const baselinePoints = projection.path
+      .map(
+        (pt, i) =>
+          `${xForIndex(i).toFixed(1)},${yForValue(pt.capitalWithoutReturnsEur).toFixed(1)}`,
+      )
+      .join(' ')
     const realPoints = showPurchasingPower
-      ? projection.path.map((pt, i) => `${xForIndex(i).toFixed(1)},${yForValue(pt.purchasingPowerEur).toFixed(1)}`).join(' ')
+      ? projection.path
+          .map(
+            (pt, i) => `${xForIndex(i).toFixed(1)},${yForValue(pt.purchasingPowerEur).toFixed(1)}`,
+          )
+          .join(' ')
       : ''
 
     const baseLineY = yForValue(Math.max(yAxis.min, 0))
-    const areaPath = projection.path.length > 0
-      ? `M ${xForIndex(0).toFixed(1)} ${yForValue(projection.path[0].totalEur).toFixed(1)} `
-        + projection.path.slice(1).map((pt, i) => `L ${xForIndex(i + 1).toFixed(1)} ${yForValue(pt.totalEur).toFixed(1)}`).join(' ')
-        + ` L ${xForIndex(projection.path.length - 1).toFixed(1)} ${baseLineY.toFixed(1)} L ${xForIndex(0).toFixed(1)} ${baseLineY.toFixed(1)} Z`
-      : ''
+    const areaPath =
+      projection.path.length > 0
+        ? `M ${xForIndex(0).toFixed(1)} ${yForValue(projection.path[0].totalEur).toFixed(1)} ` +
+          projection.path
+            .slice(1)
+            .map((pt, i) => `L ${xForIndex(i + 1).toFixed(1)} ${yForValue(pt.totalEur).toFixed(1)}`)
+            .join(' ') +
+          ` L ${xForIndex(projection.path.length - 1).toFixed(1)} ${baseLineY.toFixed(1)} L ${xForIndex(0).toFixed(1)} ${baseLineY.toFixed(1)} Z`
+        : ''
 
     let importedPoints = ''
     if (importedScenario && importedScenario.path.length > 1) {
@@ -240,7 +319,7 @@ export function ForecastStudio({
       const endMs = Math.max(startMs + 1, Date.parse(projection.endDate))
       const importedStartMs = Date.parse(importedScenario.path[0].date)
       importedPoints = importedScenario.path
-        .map(pt => {
+        .map((pt) => {
           const offsetMs = Math.max(0, Date.parse(pt.date) - importedStartMs)
           const ratio = Math.min(1, offsetMs / (endMs - startMs))
           const x = PAD_LEFT + ratio * PLOT_WIDTH
@@ -257,9 +336,11 @@ export function ForecastStudio({
     }
 
     const goalMarkers = evaluatedGoals
-      .filter(item => !item.reached && item.estimatedDate && item.estimatedDate <= projection.endDate)
-      .map(item => {
-        const idx = projection.path.findIndex(pt => pt.date >= item.estimatedDate!)
+      .filter(
+        (item) => !item.reached && item.estimatedDate && item.estimatedDate <= projection.endDate,
+      )
+      .map((item) => {
+        const idx = projection.path.findIndex((pt) => pt.date >= item.estimatedDate!)
         if (idx < 0) return null
         return {
           id: item.goal.id,
@@ -285,18 +366,21 @@ export function ForecastStudio({
     }
   }, [projection, showPurchasingPower, importedScenario, horizonYears, evaluatedGoals])
 
-  const clampedActiveIndex = activeIndex !== null
-    ? clamp(activeIndex, 0, projection.path.length - 1)
-    : null
+  const clampedActiveIndex =
+    activeIndex !== null ? clamp(activeIndex, 0, projection.path.length - 1) : null
   const activePoint = clampedActiveIndex !== null ? projection.path[clampedActiveIndex] : null
   const activeX = clampedActiveIndex !== null ? chartData.xForIndex(clampedActiveIndex) : 0
   const activeY = activePoint ? chartData.yForValue(activePoint.totalEur) : 0
   const activeBaseY = activePoint ? chartData.yForValue(activePoint.capitalWithoutReturnsEur) : 0
   const activeRealY = activePoint ? chartData.yForValue(activePoint.purchasingPowerEur) : 0
   const activeRatio = clampedActiveIndex !== null ? activeX / CHART_WIDTH : 0.5
-  const tooltipStyle: React.CSSProperties = activeRatio > 0.52
-    ? { left: `${clamp(activeRatio * 100, 12, 96)}%`, transform: 'translateX(calc(-100% - 14px))' }
-    : { left: `${clamp(activeRatio * 100, 4, 88)}%`, transform: 'translateX(14px)' }
+  const tooltipStyle: React.CSSProperties =
+    activeRatio > 0.52
+      ? {
+          left: `${clamp(activeRatio * 100, 12, 96)}%`,
+          transform: 'translateX(calc(-100% - 14px))',
+        }
+      : { left: `${clamp(activeRatio * 100, 4, 88)}%`, transform: 'translateX(14px)' }
 
   function updateIndexFromPointer(event: React.PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect()
@@ -341,7 +425,11 @@ export function ForecastStudio({
     setGoalTitle(goal.title)
     setGoalTargetInput((goal.targetCents / 100).toFixed(2).replace(/\.00$/, ''))
     setGoalDateInput(goal.targetDate)
-    setGoalMonthlyInput(goal.monthlyTargetCents !== undefined ? (goal.monthlyTargetCents / 100).toFixed(2).replace(/\.00$/, '') : '')
+    setGoalMonthlyInput(
+      goal.monthlyTargetCents !== undefined
+        ? (goal.monthlyTargetCents / 100).toFixed(2).replace(/\.00$/, '')
+        : '',
+    )
     goalErrors.clearAll()
     setGoalFormOpen(true)
   }
@@ -393,12 +481,14 @@ export function ForecastStudio({
         ...(parsedMonthlyCents !== undefined ? { monthlyTargetCents: parsedMonthlyCents } : {}),
       }
       const label = editingGoalId ? 'Obiettivo aggiornato.' : 'Obiettivo aggiunto.'
-      await save(latest => saveGoal(latest, nextGoal), label)
+      await save((latest) => saveGoal(latest, nextGoal), label)
       onNotify?.(label)
       setGoalFormOpen(false)
       setEditingGoalId(null)
     } catch (err) {
-      goalErrors.setOperationalError(err instanceof Error ? err.message : 'Impossibile salvare l’obiettivo.')
+      goalErrors.setOperationalError(
+        err instanceof Error ? err.message : 'Impossibile salvare l’obiettivo.',
+      )
     } finally {
       setGoalBusy(false)
     }
@@ -409,10 +499,13 @@ export function ForecastStudio({
     setGoalBusy(true)
     setSaveError('')
     try {
-      await save(latest => ({
-        ...latest,
-        goals: (latest.goals ?? []).filter(item => item.id !== goalId),
-      }), 'Obiettivo eliminato.')
+      await save(
+        (latest) => ({
+          ...latest,
+          goals: (latest.goals ?? []).filter((item) => item.id !== goalId),
+        }),
+        'Obiettivo eliminato.',
+      )
       onNotify?.('Obiettivo eliminato.')
       if (editingGoalId === goalId) {
         setGoalFormOpen(false)
@@ -426,79 +519,110 @@ export function ForecastStudio({
   }
 
   const endYear = projection.endDate.slice(0, 4)
-  const monthlyHint = monthlyOverrideCents !== undefined
-    ? 'Valore personalizzato'
-    : derivedSavings.monthsCount > 0
-      ? `Media ultimi ${derivedSavings.monthsCount} ${derivedSavings.monthsCount === 1 ? 'mese' : 'mesi'}`
-      : 'Nessun movimento recente'
+  const monthlyHint =
+    monthlyOverrideCents !== undefined
+      ? 'Valore personalizzato'
+      : derivedSavings.monthsCount > 0
+        ? `Media ultimi ${derivedSavings.monthsCount} ${derivedSavings.monthsCount === 1 ? 'mese' : 'mesi'}`
+        : 'Nessun movimento recente'
 
-  const copilotContext = useMemo(() => JSON.stringify({
-    baseCapitale: capitalBase === 'cash' ? 'solo_liquidita' : 'patrimonio_netto',
-    capitaleInizialeEur: startingCapitalEur,
-    risparmioMensileEur: effectiveMonthlyEur,
-    rendimentoAnnuoPct: annualReturnPct,
-    orizzonteAnni: horizonYears,
-    inflazionePct: inflationPct,
-    risultatoFinale: {
-      data: projection.final.date,
-      valoreStimatoEur: Math.round(projection.final.totalEur * 100) / 100,
-      capitaleSenzaRendimentoEur: Math.round(projection.final.capitalWithoutReturnsEur * 100) / 100,
-      potereAcquistoEur: Math.round(projection.final.purchasingPowerEur * 100) / 100,
-      rendimentoStimatoEur: Math.round(projection.final.growthEur * 100) / 100,
-    },
-    ...(importedScenario ? {
-      confrontoRapportoImportato: {
-        scenario: activeScenarioKey,
-        valoreFinaleEur: importedScenario.final.total_eur,
-        dataFinale: importedScenario.final.date,
-      },
-    } : {}),
-    obiettivi: evaluatedGoals.map(item => ({
-      titolo: item.goal.title,
-      obiettivoEur: item.goal.targetCents / 100,
-      dataObiettivo: item.goal.targetDate,
-      progressoPct: item.progressPct,
-      dataStimata: item.estimatedDate,
-      inLinea: item.onTrack,
-    })),
-  }), [
-    capitalBase,
-    startingCapitalEur,
-    effectiveMonthlyEur,
-    annualReturnPct,
-    horizonYears,
-    inflationPct,
-    projection.final,
-    importedScenario,
-    activeScenarioKey,
-    evaluatedGoals,
-  ])
+  const copilotContext = useMemo(
+    () =>
+      JSON.stringify({
+        baseCapitale: capitalBase === 'cash' ? 'solo_liquidita' : 'patrimonio_netto',
+        capitaleInizialeEur: startingCapitalEur,
+        risparmioMensileEur: effectiveMonthlyEur,
+        rendimentoAnnuoPct: annualReturnPct,
+        orizzonteAnni: horizonYears,
+        inflazionePct: inflationPct,
+        risultatoFinale: {
+          data: projection.final.date,
+          valoreStimatoEur: Math.round(projection.final.totalEur * 100) / 100,
+          capitaleSenzaRendimentoEur:
+            Math.round(projection.final.capitalWithoutReturnsEur * 100) / 100,
+          potereAcquistoEur: Math.round(projection.final.purchasingPowerEur * 100) / 100,
+          rendimentoStimatoEur: Math.round(projection.final.growthEur * 100) / 100,
+        },
+        ...(importedScenario
+          ? {
+              confrontoRapportoImportato: {
+                scenario: activeScenarioKey,
+                valoreFinaleEur: importedScenario.final.total_eur,
+                dataFinale: importedScenario.final.date,
+              },
+            }
+          : {}),
+        obiettivi: evaluatedGoals.map((item) => ({
+          titolo: item.goal.title,
+          obiettivoEur: item.goal.targetCents / 100,
+          dataObiettivo: item.goal.targetDate,
+          progressoPct: item.progressPct,
+          dataStimata: item.estimatedDate,
+          inLinea: item.onTrack,
+        })),
+      }),
+    [
+      capitalBase,
+      startingCapitalEur,
+      effectiveMonthlyEur,
+      annualReturnPct,
+      horizonYears,
+      inflationPct,
+      projection.final,
+      importedScenario,
+      activeScenarioKey,
+      evaluatedGoals,
+    ],
+  )
 
   return (
     <div className="forecast-studio">
       <header className="topbar">
         <div>
-          <h1 ref={headingRef} tabIndex={-1}>Previsioni</h1>
-          <p>{isDemo ? 'Modalità esempio · dati in memoria non salvati' : 'Proiezione interattiva e obiettivi salvati nell’archivio privato'}</p>
+          <h1 ref={headingRef} tabIndex={-1}>
+            Previsioni
+          </h1>
+          <p>
+            {isDemo
+              ? 'Modalità esempio · dati in memoria non salvati'
+              : 'Proiezione interattiva e obiettivi salvati nell’archivio privato'}
+          </p>
         </div>
         {onLock && (
-          <button type="button" className="quiet-button lock-archive-button" disabled={saving || goalBusy} onClick={isDemo && onExitDemo ? onExitDemo : onLock}>
+          <button
+            type="button"
+            className="quiet-button lock-archive-button"
+            disabled={saving || goalBusy}
+            onClick={isDemo && onExitDemo ? onExitDemo : onLock}
+          >
             <Icon name="lock" size={14} />
             <span>{isDemo ? 'Esci dall’esempio' : 'Blocca archivio'}</span>
           </button>
         )}
         {copilotAvailable && onToggleCopilot && (
           <div className="topbar-actions">
-            <LocalCopilotTrigger open={copilotOpen} onToggle={onToggleCopilot} buttonRef={copilotTriggerRef} />
+            <LocalCopilotTrigger
+              open={copilotOpen}
+              onToggle={onToggleCopilot}
+              buttonRef={copilotTriggerRef}
+            />
           </div>
         )}
       </header>
 
       {isDemo && (
         <div className="demo-banner">
-          <p><strong>Modalità esempio</strong> · Stai esplorando dati sintetici in memoria. Nessuna modifica viene salvata sul dispositivo.</p>
+          <p>
+            <strong>Modalità esempio</strong> · Stai esplorando dati sintetici in memoria. Nessuna
+            modifica viene salvata sul dispositivo.
+          </p>
           {onExitDemo && (
-            <button type="button" className="demo-banner-cta" disabled={saving || goalBusy} onClick={onExitDemo}>
+            <button
+              type="button"
+              className="demo-banner-cta"
+              disabled={saving || goalBusy}
+              onClick={onExitDemo}
+            >
               Crea il tuo archivio
             </button>
           )}
@@ -509,19 +633,24 @@ export function ForecastStudio({
       <section aria-labelledby="projection-heading" className="forecast-card">
         <div className="forecast-card-header">
           <div>
-            <h2 id="projection-heading" className="forecast-eyebrow">Proiezione dal tuo archivio</h2>
+            <h2 id="projection-heading" className="forecast-eyebrow">
+              Proiezione dal tuo archivio
+            </h2>
             <strong className="forecast-total" data-testid="projected-total">
               {formatCompactEur(projection.final.totalEur)}
             </strong>
             <p className="forecast-subtitle" data-testid="projected-subtitle">
-              {endYear} · {formatCompactEur(projection.final.purchasingPowerEur)} potere d’acquisto · Base {formatCompactEur(startingCapitalEur)}
+              {endYear} · {formatCompactEur(projection.final.purchasingPowerEur)} potere d’acquisto
+              · Base {formatCompactEur(startingCapitalEur)}
             </p>
           </div>
 
           <div className="forecast-segmented" role="group" aria-label="Base di calcolo">
             <button
               type="button"
-              className={capitalBase === 'cash' ? 'forecast-segmented-btn active' : 'forecast-segmented-btn'}
+              className={
+                capitalBase === 'cash' ? 'forecast-segmented-btn active' : 'forecast-segmented-btn'
+              }
               aria-pressed={capitalBase === 'cash'}
               onClick={() => setCapitalBase('cash')}
             >
@@ -529,7 +658,11 @@ export function ForecastStudio({
             </button>
             <button
               type="button"
-              className={capitalBase === 'net-worth' ? 'forecast-segmented-btn active' : 'forecast-segmented-btn'}
+              className={
+                capitalBase === 'net-worth'
+                  ? 'forecast-segmented-btn active'
+                  : 'forecast-segmented-btn'
+              }
               aria-pressed={capitalBase === 'net-worth'}
               onClick={() => setCapitalBase('net-worth')}
             >
@@ -545,7 +678,7 @@ export function ForecastStudio({
                 <input
                   type="checkbox"
                   checked={compareImported}
-                  onChange={event => setCompareImported(event.target.checked)}
+                  onChange={(event) => setCompareImported(event.target.checked)}
                 />
                 <span>Confronta rapporto importato</span>
               </label>
@@ -554,10 +687,12 @@ export function ForecastStudio({
                   aria-label="Scenario del rapporto importato"
                   className="forecast-compare-select"
                   value={activeScenarioKey}
-                  onChange={event => setSelectedScenarioKey(event.target.value)}
+                  onChange={(event) => setSelectedScenarioKey(event.target.value)}
                 >
-                  {portfolioScenarioKeys.map(key => (
-                    <option key={key} value={key}>{SCENARIO_LABELS[key] ?? key}</option>
+                  {portfolioScenarioKeys.map((key) => (
+                    <option key={key} value={key}>
+                      {SCENARIO_LABELS[key] ?? key}
+                    </option>
                   ))}
                 </select>
               )}
@@ -583,7 +718,7 @@ export function ForecastStudio({
               type="button"
               className="forecast-chip-toggle"
               aria-pressed={showPurchasingPower}
-              onClick={() => setShowPurchasingPower(current => !current)}
+              onClick={() => setShowPurchasingPower((current) => !current)}
             >
               <span className="forecast-legend-line real" aria-hidden="true" />
               <span>Potere d’acquisto</span>
@@ -602,7 +737,8 @@ export function ForecastStudio({
             onPointerDown={updateIndexFromPointer}
             onPointerLeave={() => setActiveIndex(null)}
             onFocus={() => {
-              if (activeIndex === null) setActiveIndex(Math.round((projection.path.length - 1) * 0.65))
+              if (activeIndex === null)
+                setActiveIndex(Math.round((projection.path.length - 1) * 0.65))
             }}
             onBlur={() => setActiveIndex(null)}
             onKeyDown={handleChartKeyDown}
@@ -615,12 +751,24 @@ export function ForecastStudio({
             </defs>
 
             <g>
-              {chartData.yAxis.ticks.map(tick => {
+              {chartData.yAxis.ticks.map((tick) => {
                 const y = chartData.yForValue(tick)
                 return (
                   <g key={tick}>
-                    <line x1={PAD_LEFT} x2={CHART_WIDTH - PAD_RIGHT} y1={y} y2={y} stroke="#e5e0d5" strokeWidth="1" />
-                    <text x={PAD_LEFT - 10} y={y + 4} textAnchor="end" className="forecast-axis-text">
+                    <line
+                      x1={PAD_LEFT}
+                      x2={CHART_WIDTH - PAD_RIGHT}
+                      y1={y}
+                      y2={y}
+                      stroke="#e5e0d5"
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={PAD_LEFT - 10}
+                      y={y + 4}
+                      textAnchor="end"
+                      className="forecast-axis-text"
+                    >
                       {formatCompactEur(tick)}
                     </text>
                   </g>
@@ -629,11 +777,17 @@ export function ForecastStudio({
             </g>
 
             <g>
-              {chartData.xTickIndices.map(idx => {
+              {chartData.xTickIndices.map((idx) => {
                 const pt = projection.path[idx]
                 if (!pt) return null
                 return (
-                  <text key={idx} x={chartData.xForIndex(idx)} y={CHART_HEIGHT - 12} textAnchor="middle" className="forecast-axis-text">
+                  <text
+                    key={idx}
+                    x={chartData.xForIndex(idx)}
+                    y={CHART_HEIGHT - 12}
+                    textAnchor="middle"
+                    className="forecast-axis-text"
+                  >
                     {pt.date.slice(0, 4)}
                   </text>
                 )
@@ -689,7 +843,7 @@ export function ForecastStudio({
               />
             )}
 
-            {chartData.goalMarkers.map(marker => (
+            {chartData.goalMarkers.map((marker) => (
               <g key={marker.id}>
                 <line
                   x1={marker.x}
@@ -700,8 +854,20 @@ export function ForecastStudio({
                   strokeOpacity="0.2"
                   strokeDasharray="2 3"
                 />
-                <circle cx={marker.x} cy={marker.y} r="4.5" fill="#fcfbf7" stroke="#2d4a3e" strokeWidth="2" />
-                <text x={marker.x} y={Math.max(PAD_TOP + 10, marker.y - 10)} textAnchor="middle" className="forecast-goal-label">
+                <circle
+                  cx={marker.x}
+                  cy={marker.y}
+                  r="4.5"
+                  fill="#fcfbf7"
+                  stroke="#2d4a3e"
+                  strokeWidth="2"
+                />
+                <text
+                  x={marker.x}
+                  y={Math.max(PAD_TOP + 10, marker.y - 10)}
+                  textAnchor="middle"
+                  className="forecast-goal-label"
+                >
                   {marker.title.slice(0, 18)}
                 </text>
               </g>
@@ -718,22 +884,38 @@ export function ForecastStudio({
                   strokeOpacity="0.25"
                   strokeDasharray="3 3"
                 />
-                <circle cx={activeX} cy={activeBaseY} r="4" fill="#ffffff" stroke="#8c9690" strokeWidth="2" />
+                <circle
+                  cx={activeX}
+                  cy={activeBaseY}
+                  r="4"
+                  fill="#ffffff"
+                  stroke="#8c9690"
+                  strokeWidth="2"
+                />
                 {showPurchasingPower && (
-                  <circle cx={activeX} cy={activeRealY} r="4" fill="#ffffff" stroke="#9b7a3d" strokeWidth="2" />
+                  <circle
+                    cx={activeX}
+                    cy={activeRealY}
+                    r="4"
+                    fill="#ffffff"
+                    stroke="#9b7a3d"
+                    strokeWidth="2"
+                  />
                 )}
-                <circle cx={activeX} cy={activeY} r="5" fill="#2d4a3e" stroke="#ffffff" strokeWidth="2" />
+                <circle
+                  cx={activeX}
+                  cy={activeY}
+                  r="5"
+                  fill="#2d4a3e"
+                  stroke="#ffffff"
+                  strokeWidth="2"
+                />
               </g>
             )}
           </svg>
 
           {activePoint && (
-            <div
-              className="forecast-tooltip"
-              style={tooltipStyle}
-              role="status"
-              aria-live="polite"
-            >
+            <div className="forecast-tooltip" style={tooltipStyle} role="status" aria-live="polite">
               <div className="forecast-tooltip-date">
                 {formatMonthYearIt(activePoint.date)} ({formatIsoDateIt(activePoint.date)})
               </div>
@@ -766,7 +948,7 @@ export function ForecastStudio({
                   min={0}
                   step={50}
                   value={Math.round(effectiveMonthlyEur)}
-                  onChange={event => {
+                  onChange={(event) => {
                     const parsed = Number(event.target.value)
                     if (Number.isFinite(parsed) && parsed >= 0) {
                       setMonthlyOverrideCents(Math.round(parsed * 100))
@@ -822,10 +1004,12 @@ export function ForecastStudio({
                   max={MAX_ANNUAL_RATE_PCT}
                   step={0.5}
                   value={annualReturnPct}
-                  onChange={event => {
+                  onChange={(event) => {
                     const parsed = Number(event.target.value)
                     if (Number.isFinite(parsed)) {
-                      setAnnualReturnPct(clamp(roundToHalf(parsed), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT))
+                      setAnnualReturnPct(
+                        clamp(roundToHalf(parsed), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT),
+                      )
                     }
                   }}
                 />
@@ -837,7 +1021,11 @@ export function ForecastStudio({
                   className="forecast-stepper-btn"
                   aria-label="Diminuisci rendimento annuo"
                   disabled={annualReturnPct <= MIN_ANNUAL_RATE_PCT}
-                  onClick={() => setAnnualReturnPct(current => clamp(roundToHalf(current - 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT))}
+                  onClick={() =>
+                    setAnnualReturnPct((current) =>
+                      clamp(roundToHalf(current - 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT),
+                    )
+                  }
                 >
                   −
                 </button>
@@ -846,7 +1034,11 @@ export function ForecastStudio({
                   className="forecast-stepper-btn"
                   aria-label="Aumenta rendimento annuo"
                   disabled={annualReturnPct >= MAX_ANNUAL_RATE_PCT}
-                  onClick={() => setAnnualReturnPct(current => clamp(roundToHalf(current + 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT))}
+                  onClick={() =>
+                    setAnnualReturnPct((current) =>
+                      clamp(roundToHalf(current + 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT),
+                    )
+                  }
                 >
                   +
                 </button>
@@ -869,10 +1061,12 @@ export function ForecastStudio({
                   max={MAX_HORIZON_YEARS}
                   step={1}
                   value={horizonYears}
-                  onChange={event => {
+                  onChange={(event) => {
                     const parsed = Number(event.target.value)
                     if (Number.isFinite(parsed)) {
-                      setHorizonYears(clamp(Math.round(parsed), MIN_HORIZON_YEARS, MAX_HORIZON_YEARS))
+                      setHorizonYears(
+                        clamp(Math.round(parsed), MIN_HORIZON_YEARS, MAX_HORIZON_YEARS),
+                      )
                     }
                   }}
                 />
@@ -884,7 +1078,11 @@ export function ForecastStudio({
                   className="forecast-stepper-btn"
                   aria-label="Diminuisci orizzonte"
                   disabled={horizonYears <= MIN_HORIZON_YEARS}
-                  onClick={() => setHorizonYears(current => clamp(current - 1, MIN_HORIZON_YEARS, MAX_HORIZON_YEARS))}
+                  onClick={() =>
+                    setHorizonYears((current) =>
+                      clamp(current - 1, MIN_HORIZON_YEARS, MAX_HORIZON_YEARS),
+                    )
+                  }
                 >
                   −
                 </button>
@@ -893,7 +1091,11 @@ export function ForecastStudio({
                   className="forecast-stepper-btn"
                   aria-label="Aumenta orizzonte"
                   disabled={horizonYears >= MAX_HORIZON_YEARS}
-                  onClick={() => setHorizonYears(current => clamp(current + 1, MIN_HORIZON_YEARS, MAX_HORIZON_YEARS))}
+                  onClick={() =>
+                    setHorizonYears((current) =>
+                      clamp(current + 1, MIN_HORIZON_YEARS, MAX_HORIZON_YEARS),
+                    )
+                  }
                 >
                   +
                 </button>
@@ -916,10 +1118,12 @@ export function ForecastStudio({
                   max={MAX_ANNUAL_RATE_PCT}
                   step={0.5}
                   value={inflationPct}
-                  onChange={event => {
+                  onChange={(event) => {
                     const parsed = Number(event.target.value)
                     if (Number.isFinite(parsed)) {
-                      setInflationPct(clamp(roundToHalf(parsed), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT))
+                      setInflationPct(
+                        clamp(roundToHalf(parsed), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT),
+                      )
                     }
                   }}
                 />
@@ -931,7 +1135,11 @@ export function ForecastStudio({
                   className="forecast-stepper-btn"
                   aria-label="Diminuisci inflazione"
                   disabled={inflationPct <= MIN_ANNUAL_RATE_PCT}
-                  onClick={() => setInflationPct(current => clamp(roundToHalf(current - 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT))}
+                  onClick={() =>
+                    setInflationPct((current) =>
+                      clamp(roundToHalf(current - 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT),
+                    )
+                  }
                 >
                   −
                 </button>
@@ -940,7 +1148,11 @@ export function ForecastStudio({
                   className="forecast-stepper-btn"
                   aria-label="Aumenta inflazione"
                   disabled={inflationPct >= MAX_ANNUAL_RATE_PCT}
-                  onClick={() => setInflationPct(current => clamp(roundToHalf(current + 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT))}
+                  onClick={() =>
+                    setInflationPct((current) =>
+                      clamp(roundToHalf(current + 0.5), MIN_ANNUAL_RATE_PCT, MAX_ANNUAL_RATE_PCT),
+                    )
+                  }
                 >
                   +
                 </button>
@@ -953,8 +1165,10 @@ export function ForecastStudio({
         </div>
 
         <p className="forecast-footnote">
-          Calcolo locale deterministico (ACT/365,25, prima delle imposte personali). Nessun dato lascia il dispositivo.
-          {netWorth.unpricedCurrencies.length > 0 && ` Conti esclusi perché senza cambio in euro: ${netWorth.unpricedCurrencies.join(', ')}.`}
+          Calcolo locale deterministico (ACT/365,25, prima delle imposte personali). Nessun dato
+          lascia il dispositivo.
+          {netWorth.unpricedCurrencies.length > 0 &&
+            ` Conti esclusi perché senza cambio in euro: ${netWorth.unpricedCurrencies.join(', ')}.`}
         </p>
       </section>
 
@@ -964,24 +1178,34 @@ export function ForecastStudio({
           <button
             type="button"
             className="forecast-primary-btn"
-            onClick={() => (goalFormOpen && !editingGoalId ? setGoalFormOpen(false) : openNewGoalForm())}
+            onClick={() =>
+              goalFormOpen && !editingGoalId ? setGoalFormOpen(false) : openNewGoalForm()
+            }
           >
             {goalFormOpen && !editingGoalId ? 'Chiudi modulo' : 'Nuovo obiettivo'}
           </button>
         </div>
 
         {goalFormOpen && (
-          <form className="goal-form" noValidate onSubmit={event => void handleGoalSubmit(event)}>
+          <form className="goal-form" noValidate onSubmit={(event) => void handleGoalSubmit(event)}>
             <FormErrorSummary
               errors={goalErrors.errors}
               fieldLabels={GOAL_FIELD_LABELS}
               fieldId={goalErrors.fieldId}
               submitCount={goalErrors.submitCount}
             />
-            <LiveStatus politeness="assertive" message={goalErrors.operationalError} className="operational-alert" />
+            <LiveStatus
+              politeness="assertive"
+              message={goalErrors.operationalError}
+              className="operational-alert"
+            />
             <div className="goal-form-grid">
-              <FormField label="Nome obiettivo" id={goalErrors.fieldId('title')} error={goalErrors.errors.title}>
-                {props => (
+              <FormField
+                label="Nome obiettivo"
+                id={goalErrors.fieldId('title')}
+                error={goalErrors.errors.title}
+              >
+                {(props) => (
                   <input
                     {...props}
                     type="text"
@@ -989,7 +1213,7 @@ export function ForecastStudio({
                     placeholder="Es. Fondo emergenza"
                     maxLength={120}
                     required
-                    onChange={event => {
+                    onChange={(event) => {
                       setGoalTitle(event.target.value)
                       goalErrors.clearField('title')
                     }}
@@ -997,8 +1221,12 @@ export function ForecastStudio({
                 )}
               </FormField>
 
-              <FormField label="Importo obiettivo (€)" id={goalErrors.fieldId('target')} error={goalErrors.errors.target}>
-                {props => (
+              <FormField
+                label="Importo obiettivo (€)"
+                id={goalErrors.fieldId('target')}
+                error={goalErrors.errors.target}
+              >
+                {(props) => (
                   <input
                     {...props}
                     type="text"
@@ -1006,7 +1234,7 @@ export function ForecastStudio({
                     value={goalTargetInput}
                     placeholder="15000"
                     required
-                    onChange={event => {
+                    onChange={(event) => {
                       setGoalTargetInput(event.target.value)
                       goalErrors.clearField('target')
                     }}
@@ -1014,14 +1242,18 @@ export function ForecastStudio({
                 )}
               </FormField>
 
-              <FormField label="Data obiettivo" id={goalErrors.fieldId('targetDate')} error={goalErrors.errors.targetDate}>
-                {props => (
+              <FormField
+                label="Data obiettivo"
+                id={goalErrors.fieldId('targetDate')}
+                error={goalErrors.errors.targetDate}
+              >
+                {(props) => (
                   <input
                     {...props}
                     type="date"
                     value={goalDateInput}
                     required
-                    onChange={event => {
+                    onChange={(event) => {
                       setGoalDateInput(event.target.value)
                       goalErrors.clearField('targetDate')
                     }}
@@ -1034,14 +1266,14 @@ export function ForecastStudio({
                 id={goalErrors.fieldId('monthlyTarget')}
                 error={goalErrors.errors.monthlyTarget}
               >
-                {props => (
+                {(props) => (
                   <input
                     {...props}
                     type="text"
                     inputMode="decimal"
                     value={goalMonthlyInput}
                     placeholder="400"
-                    onChange={event => {
+                    onChange={(event) => {
                       setGoalMonthlyInput(event.target.value)
                       goalErrors.clearField('monthlyTarget')
                     }}
@@ -1052,7 +1284,11 @@ export function ForecastStudio({
 
             <div className="goal-form-actions">
               <button type="submit" className="forecast-primary-btn" disabled={goalBusy}>
-                {goalBusy ? 'Salvataggio…' : editingGoalId ? 'Aggiorna obiettivo' : 'Salva obiettivo'}
+                {goalBusy
+                  ? 'Salvataggio…'
+                  : editingGoalId
+                    ? 'Aggiorna obiettivo'
+                    : 'Salva obiettivo'}
               </button>
               <button
                 type="button"
@@ -1071,11 +1307,13 @@ export function ForecastStudio({
 
         {evaluatedGoals.length === 0 ? (
           <p className="goals-empty">
-            Nessun obiettivo salvato. Crea un obiettivo di risparmio (come un fondo emergenza o un anticipo casa) per monitorare il progresso rispetto alla tua liquidità e stimare la data di completamento.
+            Nessun obiettivo salvato. Crea un obiettivo di risparmio (come un fondo emergenza o un
+            anticipo casa) per monitorare il progresso rispetto alla tua liquidità e stimare la data
+            di completamento.
           </p>
         ) : (
           <div className="goals-list">
-            {evaluatedGoals.map(item => {
+            {evaluatedGoals.map((item) => {
               const estimateText = item.reached
                 ? 'Raggiunto'
                 : item.estimatedDate
@@ -1087,7 +1325,8 @@ export function ForecastStudio({
                     <div className="goal-row-title-group">
                       <span className="goal-title">{item.goal.title}</span>
                       <span className="goal-amounts">
-                        {formatCompactEur(Math.max(0, item.currentCents) / 100)} su {formatCompactEur(item.goal.targetCents / 100)}
+                        {formatCompactEur(Math.max(0, item.currentCents) / 100)} su{' '}
+                        {formatCompactEur(item.goal.targetCents / 100)}
                       </span>
                     </div>
                     <div className="goal-meta-right">
@@ -1128,7 +1367,9 @@ export function ForecastStudio({
                   <div className="goal-submeta">
                     <span>Scadenza target: {formatIsoDateIt(item.goal.targetDate)}</span>
                     {item.goal.monthlyTargetCents !== undefined && (
-                      <span>Contributo pianificato: {formatCents(item.goal.monthlyTargetCents)}/mese</span>
+                      <span>
+                        Contributo pianificato: {formatCents(item.goal.monthlyTargetCents)}/mese
+                      </span>
                     )}
                     <span>{item.progressPct}% completato</span>
                   </div>

@@ -11,7 +11,12 @@ import {
   submitRestoreWorkflow,
   vaultGateReducer,
 } from '../src/vaultGateState.ts'
-import type { BackupFileLike, VaultGateAction, VaultGateRunContext, VaultGateState } from '../src/vaultGateState.ts'
+import type {
+  BackupFileLike,
+  VaultGateAction,
+  VaultGateRunContext,
+  VaultGateState,
+} from '../src/vaultGateState.ts'
 
 type FakeVault = { id: string }
 
@@ -25,7 +30,11 @@ function deferred<T>() {
   return { promise, resolve, reject }
 }
 
-function makeBackupFile(content: string, name = 'archivio-2026-12.json', size = content.length): BackupFileLike {
+function makeBackupFile(
+  content: string,
+  name = 'archivio-2026-12.json',
+  size = content.length,
+): BackupFileLike {
   return {
     name,
     size,
@@ -76,11 +85,19 @@ describe('VaultGate modes, forms, guards, and busy feedback', async () => {
   function createHarness(vaultExists: boolean) {
     let state = createInitialVaultGateState(vaultExists)
     let locked = false
-    const unlockCalls: Array<{ password: string; backup?: string; options?: { replace?: boolean } }> = []
+    const unlockCalls: Array<{
+      password: string
+      backup?: string
+      options?: { replace?: boolean }
+    }> = []
     let resetCalls = 0
     const unlockedVaults: FakeVault[] = []
 
-    let unlockImpl: VaultGateRunContext<FakeVault>['unlockVault'] = async (password, backup, options) => {
+    let unlockImpl: VaultGateRunContext<FakeVault>['unlockVault'] = async (
+      password,
+      backup,
+      options,
+    ) => {
       unlockCalls.push({ password, backup, options })
       return { id: backup ? 'restored' : 'local' }
     }
@@ -96,12 +113,12 @@ describe('VaultGate modes, forms, guards, and busy feedback', async () => {
       getState: () => state,
       dispatch,
       isLocked: () => locked,
-      setLocked: value => {
+      setLocked: (value) => {
         locked = value
       },
       unlockVault: (password, backup, options) => unlockImpl(password, backup, options),
       resetVault: () => resetImpl(),
-      onUnlock: vault => unlockedVaults.push(vault),
+      onUnlock: (vault) => unlockedVaults.push(vault),
     }
 
     return {
@@ -167,7 +184,11 @@ describe('VaultGate modes, forms, guards, and busy feedback', async () => {
 
     // Button is enabled even though confirmPassphrase is empty and no checkbox is needed when !vaultExists.
     const htmlBefore = harness.render()
-    assert.ok(htmlBefore.includes('<button class="connect vault-submit vault-submit-full" type="submit">Ripristina da copia cifrata</button>'))
+    assert.ok(
+      htmlBefore.includes(
+        '<button class="connect vault-submit vault-submit-full" type="submit">Ripristina da copia cifrata</button>',
+      ),
+    )
 
     await submitRestoreWorkflow(harness.ctx)
 
@@ -189,12 +210,20 @@ describe('VaultGate modes, forms, guards, and busy feedback', async () => {
 
     // Before checking confirmReplace, restore submit is disabled while Azzera archivio locale only opens step 2.
     const htmlUnchecked = harness.render()
-    assert.ok(htmlUnchecked.includes('<button class="connect vault-submit vault-submit-full" type="submit" disabled="">Sostituisci da copia cifrata</button>'))
+    assert.ok(
+      htmlUnchecked.includes(
+        '<button class="connect vault-submit vault-submit-full" type="submit" disabled="">Sostituisci da copia cifrata</button>',
+      ),
+    )
 
     // Checking confirmReplace enables Sostituisci da copia cifrata and does not trigger resetVault.
     harness.dispatch({ type: 'setConfirmReplace', checked: true })
     const htmlChecked = harness.render()
-    assert.ok(htmlChecked.includes('<button class="connect vault-submit vault-submit-full" type="submit">Sostituisci da copia cifrata</button>'))
+    assert.ok(
+      htmlChecked.includes(
+        '<button class="connect vault-submit vault-submit-full" type="submit">Sostituisci da copia cifrata</button>',
+      ),
+    )
     assert.equal(harness.resetCalls, 0)
     assert.equal(harness.state.confirmResetOpen, false)
 
@@ -265,7 +294,10 @@ describe('VaultGate modes, forms, guards, and busy feedback', async () => {
   function assertInputDisabled(html: string, id: string) {
     const match = html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`))
     assert.ok(match, `Expected input #${id} to be rendered`)
-    assert.ok(match[0].includes('disabled=""'), `Expected input #${id} to be disabled, got: ${match[0]}`)
+    assert.ok(
+      match[0].includes('disabled=""'),
+      `Expected input #${id} to be disabled, got: ${match[0]}`,
+    )
   }
 
   test('displays operation-specific Italian busy labels while inputs remain disabled', async () => {
@@ -380,7 +412,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 function relativeLuminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map(channel => {
+  const [r, g, b] = hexToRgb(hex).map((channel) => {
     const s = channel / 255
     return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
   })
@@ -398,7 +430,9 @@ test('VaultGate associates passphrase input with visible 12-character hint via F
   const source = readFileSync(new URL('../src/VaultGate.tsx', import.meta.url), 'utf8')
   const formFieldSource = readFileSync(new URL('../src/FormField.tsx', import.meta.url), 'utf8')
 
-  const passphraseFieldMatch = source.match(/<FormField[\s\S]*?label="Passphrase"[\s\S]*?<\/FormField>/)
+  const passphraseFieldMatch = source.match(
+    /<FormField[\s\S]*?label="Passphrase"[\s\S]*?<\/FormField>/,
+  )
   assert.ok(passphraseFieldMatch, 'Expected Passphrase FormField block')
   const passphraseField = passphraseFieldMatch[0]
 
@@ -435,6 +469,9 @@ test('VaultGate passphrase hint color meets WCAG 2.2 SC 1.4.3 (>= 4.5:1) on card
   const onCardWhite = contrastRatio(hintColor, '#ffffff')
   const onPaper = contrastRatio(hintColor, '#fcfbf7')
 
-  assert.ok(onCardWhite >= 4.5, `Expected contrast on #ffffff >= 4.5:1, got ${onCardWhite.toFixed(2)}:1`)
+  assert.ok(
+    onCardWhite >= 4.5,
+    `Expected contrast on #ffffff >= 4.5:1, got ${onCardWhite.toFixed(2)}:1`,
+  )
   assert.ok(onPaper >= 4.5, `Expected contrast on #fcfbf7 >= 4.5:1, got ${onPaper.toFixed(2)}:1`)
 })

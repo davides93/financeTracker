@@ -13,7 +13,7 @@ type MockElement = {
 
 function withMockDocument(elements: MockElement[], fn: () => void) {
   const previous = (globalThis as { document?: unknown }).document
-  const byId = new Map(elements.map(el => [el.id, el]))
+  const byId = new Map(elements.map((el) => [el.id, el]))
   Object.defineProperty(globalThis, 'document', {
     value: {
       getElementById(id: string) {
@@ -64,7 +64,7 @@ test('focusFirstInvalid focuses the first invalid control in DOM order regardles
         amount: 'Importo non valido.',
         label: 'Inserisci una descrizione.',
       },
-      field => `f-${field}`,
+      (field) => `f-${field}`,
     )
     assert.equal(focused, labelEl as unknown as HTMLElement)
     assert.equal(labelEl.focused, true)
@@ -76,8 +76,14 @@ test('focusFirstInvalid focuses the first invalid control in DOM order regardles
 test('focusFirstInvalid returns null when errors are empty or no matching DOM elements exist', () => {
   const nameEl = makeMockElement('f-name', 1)
   withMockDocument([nameEl], () => {
-    assert.equal(focusFirstInvalid({}, field => `f-${field}`), null)
-    assert.equal(focusFirstInvalid({ missing: 'Errore' }, field => `f-${field}`), null)
+    assert.equal(
+      focusFirstInvalid({}, (field) => `f-${field}`),
+      null,
+    )
+    assert.equal(
+      focusFirstInvalid({ missing: 'Errore' }, (field) => `f-${field}`),
+      null,
+    )
     assert.equal(nameEl.focused, false)
   })
 })
@@ -100,10 +106,18 @@ test('FormField supports compact layout, visually hidden labels, aria-invalid, a
 test('PrivateLedger account and movement inline edit forms use noValidate, compact FormField, focusFirstInvalid, and do not route validation to status-error', () => {
   const source = readFileSync(new URL('../src/PrivateLedger.tsx', import.meta.url), 'utf8')
 
-  assert.doesNotMatch(source, /function submitInline\(/, 'submitInline should be removed so inline validation errors never throw into status-error')
+  assert.doesNotMatch(
+    source,
+    /function submitInline\(/,
+    'submitInline should be removed so inline validation errors never throw into status-error',
+  )
 
-  const inlineForms = source.match(/<form noValidate className="inline-edit-form"/g) ?? []
-  assert.equal(inlineForms.length, 2, 'Expected both inline edit forms in PrivateLedger.tsx to have noValidate')
+  const inlineForms = source.match(/<form\s+noValidate\s+className="inline-edit-form"/g) ?? []
+  assert.equal(
+    inlineForms.length,
+    2,
+    'Expected both inline edit forms in PrivateLedger.tsx to have noValidate',
+  )
 
   for (const hookName of ['editAccountErrors', 'editMovementErrors']) {
     assert.match(source, new RegExp(`const ${hookName} = useFieldErrors\\(\\)`))
@@ -114,24 +128,44 @@ test('PrivateLedger account and movement inline edit forms use noValidate, compa
 })
 
 test('CategoriesBudgetsSection inline edit row uses compact FormField with hideLabel and removes table-top inlineError alert', () => {
-  const source = readFileSync(new URL('../src/CategoriesBudgetsSection.tsx', import.meta.url), 'utf8')
+  const source = readFileSync(
+    new URL('../src/CategoriesBudgetsSection.tsx', import.meta.url),
+    'utf8',
+  )
 
-  assert.doesNotMatch(source, /const \[inlineError, setInlineError\]/, 'Unlinked inlineError state should be removed')
+  assert.doesNotMatch(
+    source,
+    /const \[inlineError, setInlineError\]/,
+    'Unlinked inlineError state should be removed',
+  )
   assert.doesNotMatch(source, /className="csv-alert"\{inlineError\}/)
   assert.match(source, /const editCategoryErrors = useFieldErrors\(\)/)
   assert.match(source, /editCategoryErrors\.focusFirstInvalid\(/)
   assert.match(source, /editCategoryErrors\.clearField\('name'\)/)
   assert.match(source, /editCategoryErrors\.clearField\('budget'\)/)
-  assert.match(source, /<FormField[\s\S]*?compact[\s\S]*?hideLabel[\s\S]*?id=\{editCategoryErrors\.fieldId\('name'\)\}/)
-  assert.match(source, /<FormField[\s\S]*?compact[\s\S]*?hideLabel[\s\S]*?id=\{editCategoryErrors\.fieldId\('budget'\)\}/)
+  assert.match(
+    source,
+    /<FormField[\s\S]*?compact[\s\S]*?hideLabel[\s\S]*?id=\{editCategoryErrors\.fieldId\('name'\)\}/,
+  )
+  assert.match(
+    source,
+    /<FormField[\s\S]*?compact[\s\S]*?hideLabel[\s\S]*?id=\{editCategoryErrors\.fieldId\('budget'\)\}/,
+  )
 })
 
 test('RecurringQueue amount override input uses compact FormField with hideLabel and focusFirstInvalid', () => {
   const source = readFileSync(new URL('../src/RecurringQueue.tsx', import.meta.url), 'utf8')
 
-  assert.doesNotMatch(source, /className="recurring-row-error"/, 'Unlinked recurring-row-error paragraph should be removed')
+  assert.doesNotMatch(
+    source,
+    /className="recurring-row-error"/,
+    'Unlinked recurring-row-error paragraph should be removed',
+  )
   assert.match(source, /const amountErrors = useFieldErrors\(\)/)
   assert.match(source, /amountErrors\.focusFirstInvalid\(/)
   assert.match(source, /amountErrors\.clearField\('amount'\)/)
-  assert.match(source, /<FormField[\s\S]*?compact[\s\S]*?hideLabel[\s\S]*?id=\{amountErrors\.fieldId\('amount'\)\}/)
+  assert.match(
+    source,
+    /<FormField[\s\S]*?compact[\s\S]*?hideLabel[\s\S]*?id=\{amountErrors\.fieldId\('amount'\)\}/,
+  )
 })

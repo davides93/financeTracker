@@ -37,19 +37,38 @@ import {
 const empty: Ledger = { accounts: [], movements: [], spaces: [] }
 
 test('account CRUD and protected deletion (empty, reassign, cascade)', () => {
-  let ledger = addAccount(empty, { name: 'Conto Principale', provider: 'ING', opening: 100_00 }, 'acc-1')
+  let ledger = addAccount(
+    empty,
+    { name: 'Conto Principale', provider: 'ING', opening: 100_00 },
+    'acc-1',
+  )
   ledger = addAccount(ledger, { name: 'Carta', provider: 'Revolut', opening: 50_00 }, 'acc-2')
   assert.equal(accountBalanceCents(ledger, 'acc-1'), 100_00)
 
-  ledger = updateAccount(ledger, 'acc-1', { name: 'Conto Corrente', provider: 'ING', opening: 250_00 })
+  ledger = updateAccount(ledger, 'acc-1', {
+    name: 'Conto Corrente',
+    provider: 'ING',
+    opening: 250_00,
+  })
   assert.equal(ledger.accounts[0].name, 'Conto Corrente')
   assert.equal(accountBalanceCents(ledger, 'acc-1'), 250_00)
 
   // Add a movement and a linked transfer touching acc-1
-  ledger = addMovement(ledger, { account: 'acc-1', date: '2026-11-01', label: 'Spesa', amount: 25_00, kind: 'expense' }, { primary: 'm-1' })
   ledger = addMovement(
     ledger,
-    { account: 'acc-1', date: '2026-11-02', label: 'Ricarica', amount: 40_00, kind: 'transfer', targetAccount: 'acc-2' },
+    { account: 'acc-1', date: '2026-11-01', label: 'Spesa', amount: 25_00, kind: 'expense' },
+    { primary: 'm-1' },
+  )
+  ledger = addMovement(
+    ledger,
+    {
+      account: 'acc-1',
+      date: '2026-11-02',
+      label: 'Ricarica',
+      amount: 40_00,
+      kind: 'transfer',
+      targetAccount: 'acc-2',
+    },
     { primary: 't-out', paired: 't-in', transferGroup: 'grp-1' },
   )
   assert.equal(accountBalanceCents(ledger, 'acc-1'), 185_00)
@@ -62,8 +81,8 @@ test('account CRUD and protected deletion (empty, reassign, cascade)', () => {
   const reassigned = deleteAccount(ledger, 'acc-1', { mode: 'reassign', targetAccountId: 'acc-2' })
   assert.equal(reassigned.accounts.length, 1)
   assert.equal(reassigned.movements.length, 3)
-  assert.ok(reassigned.movements.every(m => m.account === 'acc-2'))
-  assert.ok(reassigned.movements.every(m => m.transferGroup === undefined))
+  assert.ok(reassigned.movements.every((m) => m.account === 'acc-2'))
+  assert.ok(reassigned.movements.every((m) => m.transferGroup === undefined))
   // Opening of acc-2 (50) - 25 - 40 + 40 = 25
   assert.equal(accountBalanceCents(reassigned, 'acc-2'), 25_00)
 
@@ -89,7 +108,14 @@ test('linked transfers: create, atomic edit, atomic delete, link existing, unlin
   // Create linked transfer
   ledger = addMovement(
     ledger,
-    { account: 'a1', date: '2026-11-10', label: 'Giroconto', amount: 120_00, kind: 'transfer', targetAccount: 'a2' },
+    {
+      account: 'a1',
+      date: '2026-11-10',
+      label: 'Giroconto',
+      amount: 120_00,
+      kind: 'transfer',
+      targetAccount: 'a2',
+    },
     { primary: 'm1', paired: 'm2', transferGroup: 'tg-1' },
   )
   assert.equal(ledger.movements.length, 2)
@@ -123,8 +149,16 @@ test('linked transfers: create, atomic edit, atomic delete, link existing, unlin
   assert.equal(accountBalanceCents(deleted, 'a2'), 100_00)
 
   // Linking two existing opposite-signed movements on different accounts
-  let manual = addMovement(deleted, { account: 'a1', date: '2026-11-12', label: 'Uscita banca', amount: 75_00, kind: 'expense' }, { primary: 'e1' })
-  manual = addMovement(manual, { account: 'a2', date: '2026-11-12', label: 'Entrata carta', amount: 75_00, kind: 'income' }, { primary: 'e2' })
+  let manual = addMovement(
+    deleted,
+    { account: 'a1', date: '2026-11-12', label: 'Uscita banca', amount: 75_00, kind: 'expense' },
+    { primary: 'e1' },
+  )
+  manual = addMovement(
+    manual,
+    { account: 'a2', date: '2026-11-12', label: 'Entrata carta', amount: 75_00, kind: 'income' },
+    { primary: 'e2' },
+  )
   assert.equal(canLinkAsTransfer(manual.movements, ['e1', 'e2']), true)
   const linked = linkMovementsAsTransfer(manual, 'e1', 'e2', 'tg-linked')
   assert.equal(linked.movements[0].kind, 'transfer')
@@ -134,7 +168,11 @@ test('linked transfers: create, atomic edit, atomic delete, link existing, unlin
 
   // Rejects invalid links (already linked, same account, same sign)
   assert.throws(() => linkMovementsAsTransfer(linked, 'e1', 'e2'))
-  const sameAcc = addMovement(manual, { account: 'a1', date: '2026-11-12', label: 'Rimborso', amount: 75_00, kind: 'income' }, { primary: 'e3' })
+  const sameAcc = addMovement(
+    manual,
+    { account: 'a1', date: '2026-11-12', label: 'Rimborso', amount: 75_00, kind: 'income' },
+    { primary: 'e3' },
+  )
   assert.equal(canLinkAsTransfer(sameAcc.movements, ['e1', 'e3']), false)
   assert.throws(() => linkMovementsAsTransfer(sameAcc, 'e1', 'e3'))
 
@@ -154,38 +192,72 @@ test('bulk actions on movements and linked transfers', () => {
     ...ledger,
     movements: [
       ...ledger.movements,
-      { id: 'csv-1', account: 'a1', date: '2026-11-01', label: 'Supermercato', cents: -30_00, kind: 'expense' },
-      { id: 'csv-2', account: 'a1', date: '2026-11-03', label: 'Stipendio', cents: 1500_00, kind: 'income' },
+      {
+        id: 'csv-1',
+        account: 'a1',
+        date: '2026-11-01',
+        label: 'Supermercato',
+        cents: -30_00,
+        kind: 'expense',
+      },
+      {
+        id: 'csv-2',
+        account: 'a1',
+        date: '2026-11-03',
+        label: 'Stipendio',
+        cents: 1500_00,
+        kind: 'income',
+      },
     ],
   }
   ledger = addMovement(
     ledger,
-    { account: 'a1', date: '2026-11-04', label: 'Trasferimento', amount: 100_00, kind: 'transfer', targetAccount: 'a2' },
+    {
+      account: 'a1',
+      date: '2026-11-04',
+      label: 'Trasferimento',
+      amount: 100_00,
+      kind: 'transfer',
+      targetAccount: 'a2',
+    },
     { primary: 't1', paired: 't2', transferGroup: 'tg-bulk' },
   )
 
   // Bulk update date syncs paired transfer leg too
   const dateUpdated = bulkUpdateMovements(ledger, ['csv-1', 't1'], { date: '2026-11-05' })
-  assert.equal(dateUpdated.movements.find(m => m.id === 'csv-1')?.date, '2026-11-05')
-  assert.equal(dateUpdated.movements.find(m => m.id === 't1')?.date, '2026-11-05')
-  assert.equal(dateUpdated.movements.find(m => m.id === 't2')?.date, '2026-11-05')
+  assert.equal(dateUpdated.movements.find((m) => m.id === 'csv-1')?.date, '2026-11-05')
+  assert.equal(dateUpdated.movements.find((m) => m.id === 't1')?.date, '2026-11-05')
+  assert.equal(dateUpdated.movements.find((m) => m.id === 't2')?.date, '2026-11-05')
 
   // Bulk account move rejects moving one transfer leg onto its pair's account
   assert.throws(() => bulkUpdateMovements(ledger, ['t1'], { account: 'a2' }))
 
   // Bulk account move succeeds for regular movements
   const moved = bulkUpdateMovements(ledger, ['csv-1'], { account: 'a2' })
-  assert.equal(moved.movements.find(m => m.id === 'csv-1')?.account, 'a2')
+  assert.equal(moved.movements.find((m) => m.id === 'csv-1')?.account, 'a2')
 
   // Bulk delete removes paired transfer leg atomically
   const bulkDeleted = bulkDeleteMovements(ledger, ['csv-1', 't1'])
-  assert.deepEqual(bulkDeleted.movements.map(m => m.id), ['csv-2'])
+  assert.deepEqual(
+    bulkDeleted.movements.map((m) => m.id),
+    ['csv-2'],
+  )
 })
 
 test('shared spaces and shared expenses CRUD with immediate net balance recalculation', () => {
   let ledger = addSpace(empty, { name: 'Casa', member: 'Alex' }, 'sp-1')
-  ledger = addSharedExpense(ledger, 'sp-1', { label: 'Bolletta', cents: 100_00, payer: 'me' }, 'ex-1')
-  ledger = addSharedExpense(ledger, 'sp-1', { label: 'Spesa', cents: 40_00, payer: 'other' }, 'ex-2')
+  ledger = addSharedExpense(
+    ledger,
+    'sp-1',
+    { label: 'Bolletta', cents: 100_00, payer: 'me' },
+    'ex-1',
+  )
+  ledger = addSharedExpense(
+    ledger,
+    'sp-1',
+    { label: 'Spesa', cents: 40_00, payer: 'other' },
+    'ex-2',
+  )
   // Alex owes 50 - 20 = 30
   assert.equal(spaceNetBalanceCents(ledger.spaces[0]), 30_00)
 
@@ -193,7 +265,11 @@ test('shared spaces and shared expenses CRUD with immediate net balance recalcul
   assert.equal(ledger.spaces[0].name, 'Appartamento')
   assert.equal(ledger.spaces[0].member, 'Sam')
 
-  ledger = updateSharedExpense(ledger, 'sp-1', 'ex-2', { label: 'Spesa grande', cents: 120_00, payer: 'other' })
+  ledger = updateSharedExpense(ledger, 'sp-1', 'ex-2', {
+    label: 'Spesa grande',
+    cents: 120_00,
+    payer: 'other',
+  })
   // Alex/Sam owes 50 - 60 = -10 (I owe 10)
   assert.equal(spaceNetBalanceCents(ledger.spaces[0]), -10_00)
 
@@ -209,7 +285,11 @@ test('undo/redo history stack caps at 30 snapshots and clears on new edit or loc
   let current: Ledger = empty
 
   for (let i = 1; i <= MAX_HISTORY + 5; i++) {
-    const next = addAccount(current, { name: `Conto ${i}`, provider: 'Altro', opening: i * 100 }, `a-${i}`)
+    const next = addAccount(
+      current,
+      { name: `Conto ${i}`, provider: 'Altro', opening: i * 100 },
+      `a-${i}`,
+    )
     history = pushHistory(history, current, `Add ${i}`)
     current = next
   }
@@ -250,7 +330,14 @@ test('backward compatibility with legacy vaults lacking optional metadata fields
   const legacy: Ledger = {
     accounts: [{ id: 'old-a', name: 'Vecchio Conto', provider: 'ING', opening: 1000 }],
     movements: [
-      { id: 'old-m1', account: 'old-a', date: '2026-01-10', label: 'Legacy transfer', cents: -500, kind: 'transfer' },
+      {
+        id: 'old-m1',
+        account: 'old-a',
+        date: '2026-01-10',
+        label: 'Legacy transfer',
+        cents: -500,
+        kind: 'transfer',
+      },
     ],
     spaces: [],
   }
@@ -273,8 +360,22 @@ test('backward compatibility with legacy vaults lacking optional metadata fields
 test('updateMovement rejects converting non-transfer movements to transfer without a valid destination', () => {
   let ledger = addAccount(empty, { name: 'ING', provider: 'ING', opening: 500_00 }, 'a1')
   ledger = addAccount(ledger, { name: 'Revolut', provider: 'Revolut', opening: 100_00 }, 'a2')
-  ledger = addMovement(ledger, { account: 'a1', date: '2026-12-15', label: 'Spesa supermercato', amount: 125_00, kind: 'expense' }, { primary: 'exp-1' })
-  ledger = addMovement(ledger, { account: 'a1', date: '2026-12-16', label: 'Rimborso', amount: 50_00, kind: 'income' }, { primary: 'inc-1' })
+  ledger = addMovement(
+    ledger,
+    {
+      account: 'a1',
+      date: '2026-12-15',
+      label: 'Spesa supermercato',
+      amount: 125_00,
+      kind: 'expense',
+    },
+    { primary: 'exp-1' },
+  )
+  ledger = addMovement(
+    ledger,
+    { account: 'a1', date: '2026-12-16', label: 'Rimborso', amount: 50_00, kind: 'income' },
+    { primary: 'inc-1' },
+  )
 
   const baselineExpenses = derivePeriodMovements(ledger.movements, '', '').periodExpenses
   assert.equal(baselineExpenses, 125_00)
@@ -282,27 +383,29 @@ test('updateMovement rejects converting non-transfer movements to transfer witho
   // Expense -> transfer with empty, whitespace, same-account, or unknown destination
   for (const badTarget of [undefined, '', '   ', 'a1', 'missing-account']) {
     assert.throws(
-      () => updateMovement(ledger, 'exp-1', {
-        account: 'a1',
-        date: '2026-12-15',
-        label: 'Spesa supermercato',
-        amount: 125_00,
-        kind: 'transfer',
-        targetAccount: badTarget,
-      }),
+      () =>
+        updateMovement(ledger, 'exp-1', {
+          account: 'a1',
+          date: '2026-12-15',
+          label: 'Spesa supermercato',
+          amount: 125_00,
+          kind: 'transfer',
+          targetAccount: badTarget,
+        }),
       { message: 'Scegli un conto di destinazione diverso.' },
     )
   }
 
   // Income -> transfer without destination is also rejected
   assert.throws(
-    () => updateMovement(ledger, 'inc-1', {
-      account: 'a1',
-      date: '2026-12-16',
-      label: 'Rimborso',
-      amount: 50_00,
-      kind: 'transfer',
-    }),
+    () =>
+      updateMovement(ledger, 'inc-1', {
+        account: 'a1',
+        date: '2026-12-16',
+        label: 'Rimborso',
+        amount: 50_00,
+        kind: 'transfer',
+      }),
     { message: 'Scegli un conto di destinazione diverso.' },
   )
 
@@ -324,8 +427,8 @@ test('updateMovement rejects converting non-transfer movements to transfer witho
     { paired: 'exp-1-in', transferGroup: 'tg-conv' },
   )
   assert.equal(converted.movements.length, 3)
-  const outLeg = converted.movements.find(m => m.id === 'exp-1')
-  const inLeg = converted.movements.find(m => m.id === 'exp-1-in')
+  const outLeg = converted.movements.find((m) => m.id === 'exp-1')
+  const inLeg = converted.movements.find((m) => m.id === 'exp-1-in')
   assert.equal(outLeg?.kind, 'transfer')
   assert.equal(outLeg?.transferGroup, 'tg-conv')
   assert.equal(outLeg?.cents, -125_00)
@@ -342,8 +445,22 @@ test('updateMovement preserves legacy unlinked transfer edits for both signs and
       { id: 'a2', name: 'Conto B', provider: 'Revolut', opening: 200_00 },
     ],
     movements: [
-      { id: 'leg-out', account: 'a1', date: '2026-01-10', label: 'Legacy out', cents: -50_00, kind: 'transfer' },
-      { id: 'leg-in', account: 'a1', date: '2026-01-11', label: 'Legacy in', cents: 80_00, kind: 'transfer' },
+      {
+        id: 'leg-out',
+        account: 'a1',
+        date: '2026-01-10',
+        label: 'Legacy out',
+        cents: -50_00,
+        kind: 'transfer',
+      },
+      {
+        id: 'leg-in',
+        account: 'a1',
+        date: '2026-01-11',
+        label: 'Legacy in',
+        cents: 80_00,
+        kind: 'transfer',
+      },
     ],
     spaces: [],
   }
@@ -356,8 +473,8 @@ test('updateMovement preserves legacy unlinked transfer edits for both signs and
     kind: 'transfer',
     targetAccount: '',
   })
-  assert.equal(editedOut.movements.find(m => m.id === 'leg-out')?.cents, -65_00)
-  assert.equal(editedOut.movements.find(m => m.id === 'leg-out')?.transferGroup, undefined)
+  assert.equal(editedOut.movements.find((m) => m.id === 'leg-out')?.cents, -65_00)
+  assert.equal(editedOut.movements.find((m) => m.id === 'leg-out')?.transferGroup, undefined)
 
   const editedIn = updateMovement(legacy, 'leg-in', {
     account: 'a1',
@@ -366,19 +483,20 @@ test('updateMovement preserves legacy unlinked transfer edits for both signs and
     amount: 95_00,
     kind: 'transfer',
   })
-  assert.equal(editedIn.movements.find(m => m.id === 'leg-in')?.cents, 95_00)
-  assert.equal(editedIn.movements.find(m => m.id === 'leg-in')?.transferGroup, undefined)
+  assert.equal(editedIn.movements.find((m) => m.id === 'leg-in')?.cents, 95_00)
+  assert.equal(editedIn.movements.find((m) => m.id === 'leg-in')?.transferGroup, undefined)
 
   // Invalid non-empty target is still rejected
   assert.throws(
-    () => updateMovement(legacy, 'leg-out', {
-      account: 'a1',
-      date: '2026-01-12',
-      label: 'Legacy out',
-      amount: 65_00,
-      kind: 'transfer',
-      targetAccount: 'a1',
-    }),
+    () =>
+      updateMovement(legacy, 'leg-out', {
+        account: 'a1',
+        date: '2026-01-12',
+        label: 'Legacy out',
+        amount: 65_00,
+        kind: 'transfer',
+        targetAccount: 'a1',
+      }),
     { message: 'Scegli un conto di destinazione diverso.' },
   )
 })
@@ -388,7 +506,14 @@ test('updateMovement converts a linked transfer directly to expense or income at
   ledger = addAccount(ledger, { name: 'Revolut', provider: 'Revolut', opening: 100_00 }, 'a2')
   ledger = addMovement(
     ledger,
-    { account: 'a1', date: '2026-12-10', label: 'Giroconto', amount: 120_00, kind: 'transfer', targetAccount: 'a2' },
+    {
+      account: 'a1',
+      date: '2026-12-10',
+      label: 'Giroconto',
+      amount: 120_00,
+      kind: 'transfer',
+      targetAccount: 'a2',
+    },
     { primary: 't-out', paired: 't-in', transferGroup: 'tg-1' },
   )
 
@@ -403,8 +528,8 @@ test('updateMovement converts a linked transfer directly to expense or income at
   })
   history = pushHistory(history, ledger, 'Trasferimento scollegato e movimento aggiornato.')
 
-  const editedOut = asExpense.movements.find(m => m.id === 't-out')
-  const counterpartIn = asExpense.movements.find(m => m.id === 't-in')
+  const editedOut = asExpense.movements.find((m) => m.id === 't-out')
+  const counterpartIn = asExpense.movements.find((m) => m.id === 't-in')
   assert.equal(editedOut?.kind, 'expense')
   assert.equal(editedOut?.cents, -90_00)
   assert.equal(editedOut?.label, 'Spesa riclassificata')
@@ -421,8 +546,8 @@ test('updateMovement converts a linked transfer directly to expense or income at
   // Single-step undo restores linked transfer pair atomically
   const undone = popUndo(history, asExpense)
   assert.ok(undone)
-  assert.equal(undone.target.ledger.movements.find(m => m.id === 't-out')?.transferGroup, 'tg-1')
-  assert.equal(undone.target.ledger.movements.find(m => m.id === 't-in')?.transferGroup, 'tg-1')
+  assert.equal(undone.target.ledger.movements.find((m) => m.id === 't-out')?.transferGroup, 'tg-1')
+  assert.equal(undone.target.ledger.movements.find((m) => m.id === 't-in')?.transferGroup, 'tg-1')
   assert.equal(derivePeriodMovements(undone.target.ledger.movements, '', '').periodExpenses, 0)
 
   // Convert incoming leg directly to income
@@ -433,8 +558,8 @@ test('updateMovement converts a linked transfer directly to expense or income at
     amount: 150_00,
     kind: 'income',
   })
-  const editedIn = asIncome.movements.find(m => m.id === 't-in')
-  const counterpartOut = asIncome.movements.find(m => m.id === 't-out')
+  const editedIn = asIncome.movements.find((m) => m.id === 't-in')
+  const counterpartOut = asIncome.movements.find((m) => m.id === 't-out')
   assert.equal(editedIn?.kind, 'income')
   assert.equal(editedIn?.cents, 150_00)
   assert.equal(editedIn?.account, 'a2')
@@ -453,7 +578,14 @@ test('addMovement and updateMovement trim notes, enforce 500-char limit, omit em
   // Empty/whitespace notes are omitted from stored object
   const withoutNotes = addMovement(
     ledger,
-    { account: 'a1', date: '2026-12-01', label: 'Caffè', amount: 2_50, kind: 'expense', notes: '   ' },
+    {
+      account: 'a1',
+      date: '2026-12-01',
+      label: 'Caffè',
+      amount: 2_50,
+      kind: 'expense',
+      notes: '   ',
+    },
     { primary: 'm-empty' },
   )
   assert.equal('notes' in withoutNotes.movements[0], false)
@@ -462,7 +594,14 @@ test('addMovement and updateMovement trim notes, enforce 500-char limit, omit em
   let history = emptyHistory()
   const withNotes = addMovement(
     withoutNotes,
-    { account: 'a1', date: '2026-12-02', label: 'Treno', amount: 48_50, kind: 'expense', notes: '  Biglietto treno #viaggio-roma #rimborso  ' },
+    {
+      account: 'a1',
+      date: '2026-12-02',
+      label: 'Treno',
+      amount: 48_50,
+      kind: 'expense',
+      notes: '  Biglietto treno #viaggio-roma #rimborso  ',
+    },
     { primary: 'm-notes' },
   )
   history = pushHistory(history, withoutNotes, 'Movimento registrato.')
@@ -470,7 +609,15 @@ test('addMovement and updateMovement trim notes, enforce 500-char limit, omit em
 
   // Over 500-char notes are rejected
   assert.throws(
-    () => addMovement(withNotes, { account: 'a1', date: '2026-12-02', label: 'Troppo lungo', amount: 10_00, kind: 'expense', notes: 'x'.repeat(501) }),
+    () =>
+      addMovement(withNotes, {
+        account: 'a1',
+        date: '2026-12-02',
+        label: 'Troppo lungo',
+        amount: 10_00,
+        kind: 'expense',
+        notes: 'x'.repeat(501),
+      }),
     /500/,
   )
 
@@ -506,7 +653,15 @@ test('addMovement and updateMovement trim notes, enforce 500-char limit, omit em
   // Linked transfer syncs notes across both legs
   const withTransfer = addMovement(
     ledger,
-    { account: 'a1', date: '2026-12-03', label: 'Giroconto', amount: 100_00, kind: 'transfer', targetAccount: 'a2', notes: 'Fondo #viaggio-roma' },
+    {
+      account: 'a1',
+      date: '2026-12-03',
+      label: 'Giroconto',
+      amount: 100_00,
+      kind: 'transfer',
+      targetAccount: 'a2',
+      notes: 'Fondo #viaggio-roma',
+    },
     { primary: 't1', paired: 't2', transferGroup: 'tg-notes' },
   )
   assert.equal(withTransfer.movements[0].notes, 'Fondo #viaggio-roma')
@@ -514,12 +669,24 @@ test('addMovement and updateMovement trim notes, enforce 500-char limit, omit em
 })
 
 test('per-account currencies, manual FX rates, and cross-currency transfer guards', () => {
-  let ledger = addAccount(empty, { name: 'Revolut EUR', provider: 'Revolut', opening: 100_000, currency: 'EUR' }, 'a-eur')
-  ledger = addAccount(ledger, { name: 'Revolut USD', provider: 'Revolut', opening: 50_000, currency: 'usd' }, 'a-usd')
-  ledger = addAccount(ledger, { name: 'Wise USD', provider: 'Altro', opening: 25_000, currency: 'USD' }, 'a-usd-2')
+  let ledger = addAccount(
+    empty,
+    { name: 'Revolut EUR', provider: 'Revolut', opening: 100_000, currency: 'EUR' },
+    'a-eur',
+  )
+  ledger = addAccount(
+    ledger,
+    { name: 'Revolut USD', provider: 'Revolut', opening: 50_000, currency: 'usd' },
+    'a-usd',
+  )
+  ledger = addAccount(
+    ledger,
+    { name: 'Wise USD', provider: 'Altro', opening: 25_000, currency: 'USD' },
+    'a-usd-2',
+  )
 
-  assert.equal(ledger.accounts.find(a => a.id === 'a-eur')?.currency, 'EUR')
-  assert.equal(ledger.accounts.find(a => a.id === 'a-usd')?.currency, 'USD')
+  assert.equal(ledger.accounts.find((a) => a.id === 'a-eur')?.currency, 'EUR')
+  assert.equal(ledger.accounts.find((a) => a.id === 'a-usd')?.currency, 'USD')
 
   // Updating FX rates stores positive rates and rejects non-positive rates
   ledger = setFxRatesToEur(ledger, { USD: 0.92 }, '2026-12-21T10:00:00.000Z')
@@ -530,7 +697,14 @@ test('per-account currencies, manual FX rates, and cross-currency transfer guard
   // Same-currency USD transfer succeeds
   ledger = addMovement(
     ledger,
-    { account: 'a-usd', date: '2026-12-01', label: 'Transfer USD', amount: 10_000, kind: 'transfer', targetAccount: 'a-usd-2' },
+    {
+      account: 'a-usd',
+      date: '2026-12-01',
+      label: 'Transfer USD',
+      amount: 10_000,
+      kind: 'transfer',
+      targetAccount: 'a-usd-2',
+    },
     { primary: 't-usd-1', paired: 't-usd-2', transferGroup: 'tg-usd' },
   )
   assert.equal(accountBalanceCents(ledger, 'a-usd'), 40_000)
@@ -538,29 +712,62 @@ test('per-account currencies, manual FX rates, and cross-currency transfer guard
 
   // Cross-currency transfer via addMovement is rejected
   assert.throws(
-    () => addMovement(ledger, { account: 'a-eur', date: '2026-12-02', label: 'Bad FX transfer', amount: 5_000, kind: 'transfer', targetAccount: 'a-usd' }),
+    () =>
+      addMovement(ledger, {
+        account: 'a-eur',
+        date: '2026-12-02',
+        label: 'Bad FX transfer',
+        amount: 5_000,
+        kind: 'transfer',
+        targetAccount: 'a-usd',
+      }),
     /valute diverse/i,
   )
 
   // Editing an existing linked transfer to cross currencies is rejected
   assert.throws(
-    () => updateMovement(ledger, 't-usd-1', { account: 'a-eur', targetAccount: 'a-usd-2', date: '2026-12-01', label: 'Bad edit', amount: 10_000, kind: 'transfer' }),
+    () =>
+      updateMovement(ledger, 't-usd-1', {
+        account: 'a-eur',
+        targetAccount: 'a-usd-2',
+        date: '2026-12-01',
+        label: 'Bad edit',
+        amount: 10_000,
+        kind: 'transfer',
+      }),
     /valute diverse/i,
   )
 
   // Changing currency of an account with linked transfers is rejected
   assert.throws(
-    () => updateAccount(ledger, 'a-usd', { name: 'Revolut GBP', provider: 'Revolut', opening: 50_000, currency: 'GBP' }),
+    () =>
+      updateAccount(ledger, 'a-usd', {
+        name: 'Revolut GBP',
+        provider: 'Revolut',
+        opening: 50_000,
+        currency: 'GBP',
+      }),
     /trasferimenti collegati/i,
   )
 
   // Linking two movements on accounts with different currencies is rejected
-  let unlinked = addMovement(ledger, { account: 'a-eur', date: '2026-12-03', label: 'Out EUR', amount: 10_000, kind: 'expense' }, { primary: 'm-eur' })
-  unlinked = addMovement(unlinked, { account: 'a-usd', date: '2026-12-03', label: 'In USD', amount: 10_000, kind: 'income' }, { primary: 'm-usd' })
+  let unlinked = addMovement(
+    ledger,
+    { account: 'a-eur', date: '2026-12-03', label: 'Out EUR', amount: 10_000, kind: 'expense' },
+    { primary: 'm-eur' },
+  )
+  unlinked = addMovement(
+    unlinked,
+    { account: 'a-usd', date: '2026-12-03', label: 'In USD', amount: 10_000, kind: 'income' },
+    { primary: 'm-usd' },
+  )
   assert.throws(() => linkMovementsAsTransfer(unlinked, 'm-eur', 'm-usd'), /valute diverse/i)
 
   // Bulk-moving one leg of a linked transfer onto an account with a different currency is rejected
-  assert.throws(() => bulkUpdateMovements(ledger, ['t-usd-1'], { account: 'a-eur' }), /valute diverse/i)
+  assert.throws(
+    () => bulkUpdateMovements(ledger, ['t-usd-1'], { account: 'a-eur' }),
+    /valute diverse/i,
+  )
 })
 
 test('deleteAccount handles linked recurring schedules in empty, reassign, and cascade modes', () => {
@@ -633,19 +840,19 @@ test('deleteAccount handles linked recurring schedules in empty, reassign, and c
   // Reassign mode repoints schedules to acc-b and removes self-transfers (A->B becomes B->B)
   const reassigned = deleteAccount(ledger, 'acc-a', { mode: 'reassign', targetAccountId: 'acc-b' })
   assert.deepEqual(
-    reassigned.recurringSchedules?.map(s => s.id),
+    reassigned.recurringSchedules?.map((s) => s.id),
     ['sched-exp', 'sched-tr-keep', 'sched-other'],
   )
-  const repointedExp = reassigned.recurringSchedules?.find(s => s.id === 'sched-exp')
+  const repointedExp = reassigned.recurringSchedules?.find((s) => s.id === 'sched-exp')
   assert.equal(repointedExp?.scope === 'personal' ? repointedExp.account : null, 'acc-b')
-  const repointedTr = reassigned.recurringSchedules?.find(s => s.id === 'sched-tr-keep')
+  const repointedTr = reassigned.recurringSchedules?.find((s) => s.id === 'sched-tr-keep')
   assert.equal(repointedTr?.scope === 'personal' ? repointedTr.account : null, 'acc-c')
   assert.equal(repointedTr?.scope === 'personal' ? repointedTr.targetAccount : null, 'acc-b')
 
   // Cascade mode removes all personal schedules referencing acc-a (source or target)
   const cascaded = deleteAccount(ledger, 'acc-a', { mode: 'cascade' })
   assert.deepEqual(
-    cascaded.recurringSchedules?.map(s => s.id),
+    cascaded.recurringSchedules?.map((s) => s.id),
     ['sched-other'],
   )
 })
@@ -687,12 +894,20 @@ test('deleteSpace removes shared recurring schedules targeting the deleted space
 
   const afterDelete = deleteSpace(ledger, 'sp-1')
   assert.equal(afterDelete.spaces.length, 1)
-  assert.deepEqual(afterDelete.recurringSchedules?.map(s => s.id), ['sh-2'])
+  assert.deepEqual(
+    afterDelete.recurringSchedules?.map((s) => s.id),
+    ['sh-2'],
+  )
 })
 
 test('undoing an earlier edit keeps savings goals, and undo/redo keep forecast preferences', () => {
   const goal = { id: 'g-1', title: 'Fondo', targetCents: 1_000_00, targetDate: '2028-01-01' }
-  const settings = { capitalBase: 'cash' as const, annualReturnPct: 3, horizonYears: 10, inflationPct: 2 }
+  const settings = {
+    capitalBase: 'cash' as const,
+    annualReturnPct: 3,
+    horizonYears: 10,
+    inflationPct: 2,
+  }
 
   const withAccount = addAccount(empty, { name: 'Conto', provider: 'ING', opening: 100 }, 'a-1')
   let history = pushHistory(emptyHistory(), empty, 'Conto aggiunto')
@@ -717,7 +932,10 @@ test('undoing an earlier edit keeps savings goals, and undo/redo keep forecast p
   assert.equal(second.target.ledger.accounts.length, 0)
   assert.deepEqual(second.target.ledger.forecastSettings, settings)
 
-  const changed = updateHistorySnapshots(second.history, ledger => ({ ...ledger, forecastSettings: { ...settings, horizonYears: 20 } }))
+  const changed = updateHistorySnapshots(second.history, (ledger) => ({
+    ...ledger,
+    forecastSettings: { ...settings, horizonYears: 20 },
+  }))
   const redo = popRedo(changed, second.target.ledger)!
   assert.equal(redo.target.ledger.accounts.length, 1)
   assert.equal(redo.target.ledger.forecastSettings?.horizonYears, 20)
@@ -730,7 +948,8 @@ test('saving a goal that an undo removed puts it back, with its undo step', () =
   assert.deepEqual(added.goals, [goal])
 
   // The form stays open on g-1 while the undo removes it.
-  const undone = popUndo(pushHistory(emptyHistory(), empty, 'Obiettivo aggiunto.'), added)!.target.ledger
+  const undone = popUndo(pushHistory(emptyHistory(), empty, 'Obiettivo aggiunto.'), added)!.target
+    .ledger
   assert.equal(undone.goals, undefined)
   const edited = { ...goal, title: 'Fondo nuovo' }
   assert.deepEqual(saveGoal(undone, edited).goals, [edited])

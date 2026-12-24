@@ -69,6 +69,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci
+      - run: npm run format:check
       - run: npm run lint
       - run: npm test
       - run: npm run build

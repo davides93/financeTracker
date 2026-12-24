@@ -38,7 +38,7 @@ export function useIncrementalPagination(
     setState({ resetKey, visibleCount: pageSize })
   }
   function showMore(total: number) {
-    setState(current => {
+    setState((current) => {
       const base = Object.is(current.resetKey, resetKey) ? current.visibleCount : pageSize
       return { resetKey, visibleCount: nextVisibleCount(base, total, step) }
     })

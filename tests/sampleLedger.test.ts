@@ -62,12 +62,24 @@ test('createSampleLedger does not write to browser storage', () => {
   const original = globalThis.localStorage
   let writes = 0
   const mockStorage = {
-    get length() { return 0 },
-    clear() { writes++ },
-    getItem() { return null },
-    key() { return null },
-    removeItem() { writes++ },
-    setItem() { writes++ },
+    get length() {
+      return 0
+    },
+    clear() {
+      writes++
+    },
+    getItem() {
+      return null
+    },
+    key() {
+      return null
+    },
+    removeItem() {
+      writes++
+    },
+    setItem() {
+      writes++
+    },
   } as Storage
 
   Object.defineProperty(globalThis, 'localStorage', { value: mockStorage, configurable: true })

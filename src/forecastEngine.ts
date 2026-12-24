@@ -18,7 +18,20 @@ export const DEFAULT_FORECAST_SETTINGS: ForecastSettings = {
 const MS_PER_DAY = 86_400_000
 const DAYS_PER_YEAR = 365.25
 
-const IT_MONTHS_SHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic']
+const IT_MONTHS_SHORT = [
+  'Gen',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mag',
+  'Giu',
+  'Lug',
+  'Ago',
+  'Set',
+  'Ott',
+  'Nov',
+  'Dic',
+]
 const compactEurFormatter = new Intl.NumberFormat('it-IT', {
   style: 'currency',
   currency: 'EUR',
@@ -102,8 +115,14 @@ export function validateForecastInput(input: ForecastInput): void {
   if (!isValidIsoDate(input.startDate)) {
     throw new Error('La data di partenza della proiezione non è valida.')
   }
-  if (!Number.isInteger(input.years) || input.years < MIN_HORIZON_YEARS || input.years > MAX_HORIZON_YEARS) {
-    throw new Error(`L’orizzonte deve essere un numero intero tra ${MIN_HORIZON_YEARS} e ${MAX_HORIZON_YEARS} anni.`)
+  if (
+    !Number.isInteger(input.years) ||
+    input.years < MIN_HORIZON_YEARS ||
+    input.years > MAX_HORIZON_YEARS
+  ) {
+    throw new Error(
+      `L’orizzonte deve essere un numero intero tra ${MIN_HORIZON_YEARS} e ${MAX_HORIZON_YEARS} anni.`,
+    )
   }
   if (!Number.isFinite(input.initialEur)) {
     throw new Error('Il capitale iniziale deve essere un valore numerico finito.')
@@ -130,7 +149,8 @@ export function validateForecastInput(input: ForecastInput): void {
 export function projectSavings(input: ForecastInput): ForecastProjection {
   validateForecastInput(input)
 
-  const { startDate, years, initialEur, monthlyContributionEur, annualReturnRate, inflationRate } = input
+  const { startDate, years, initialEur, monthlyContributionEur, annualReturnRate, inflationRate } =
+    input
   const weeklyContributionEur = input.weeklyContributionEur ?? 0
   const endDate = addMonthsIso(startDate, years * 12)
 
@@ -193,7 +213,8 @@ export function projectSavings(input: ForecastInput): ForecastProjection {
   return {
     startDate,
     endDate,
-    method: 'Constant effective annual net-cost rates; before personal taxes; ACT/365.25; contributions at end of day.',
+    method:
+      'Constant effective annual net-cost rates; before personal taxes; ACT/365.25; contributions at end of day.',
     final: path[path.length - 1],
     path,
   }
@@ -203,7 +224,11 @@ export function projectSavings(input: ForecastInput): ForecastProjection {
  * Derives a default monthly savings amount from recent `income` and `expense` movements,
  * strictly excluding `transfer` rows.
  */
-export function deriveMonthlySavings(movements: Movement[], windowMonths = 6, rates?: EurRates): DerivedMonthlySavings {
+export function deriveMonthlySavings(
+  movements: Movement[],
+  windowMonths = 6,
+  rates?: EurRates,
+): DerivedMonthlySavings {
   const toEur = rates ? createEurConverter(rates) : null
   const safeWindow = Math.max(1, Math.floor(windowMonths))
   const byMonth = new Map<string, number>()
@@ -215,9 +240,10 @@ export function deriveMonthlySavings(movements: Movement[], windowMonths = 6, ra
     const eurCents = toEur ? toEur(movement).eurCents : movement.cents
     if (eurCents === null) continue // No rate for this currency: the raw amount is not in EUR.
     // Shared expenses count for the personal share only, as in the monthly totals.
-    const savedCents = movement.kind === 'expense' && movement.personalExpenseCents !== undefined
-      ? -movement.personalExpenseCents
-      : eurCents
+    const savedCents =
+      movement.kind === 'expense' && movement.personalExpenseCents !== undefined
+        ? -movement.personalExpenseCents
+        : eurCents
     byMonth.set(monthKey, (byMonth.get(monthKey) ?? 0) + savedCents)
   }
 
@@ -251,12 +277,20 @@ export function evaluateGoal(
     initialEur: number
   },
 ): GoalEvaluation {
-  const { currentCents, projection, annualReturnRate, inflationRate, monthlyContributionEur, initialEur } = options
+  const {
+    currentCents,
+    projection,
+    annualReturnRate,
+    inflationRate,
+    monthlyContributionEur,
+    initialEur,
+  } = options
   const targetCents = Math.max(0, goal.targetCents)
   const reached = currentCents >= targetCents
-  const progressPct = targetCents === 0
-    ? 100
-    : Math.max(0, Math.min(100, Math.round((Math.max(0, currentCents) / targetCents) * 100)))
+  const progressPct =
+    targetCents === 0
+      ? 100
+      : Math.max(0, Math.min(100, Math.round((Math.max(0, currentCents) / targetCents) * 100)))
 
   if (reached) {
     return {
@@ -270,10 +304,13 @@ export function evaluateGoal(
   }
 
   const targetEur = targetCents / 100
-  const hitInPath = projection.path.find(point => point.totalEur >= targetEur)
+  const hitInPath = projection.path.find((point) => point.totalEur >= targetEur)
   let estimatedDate: string | null = hitInPath ? hitInPath.date : null
 
-  if (!estimatedDate && projection.endDate < addMonthsIso(projection.startDate, MAX_HORIZON_YEARS * 12)) {
+  if (
+    !estimatedDate &&
+    projection.endDate < addMonthsIso(projection.startDate, MAX_HORIZON_YEARS * 12)
+  ) {
     const extended = projectSavings({
       startDate: projection.startDate,
       years: MAX_HORIZON_YEARS,
@@ -282,7 +319,7 @@ export function evaluateGoal(
       annualReturnRate,
       inflationRate,
     })
-    const hitExtended = extended.path.find(point => point.totalEur >= targetEur)
+    const hitExtended = extended.path.find((point) => point.totalEur >= targetEur)
     estimatedDate = hitExtended ? hitExtended.date : null
   }
 
@@ -301,25 +338,31 @@ export function sanitizeForecastSettings(
   fallback: ForecastSettings = DEFAULT_FORECAST_SETTINGS,
 ): ForecastSettings {
   if (!saved) return { ...fallback }
-  const capitalBase = saved.capitalBase === 'cash' || saved.capitalBase === 'net-worth'
-    ? saved.capitalBase
-    : fallback.capitalBase
+  const capitalBase =
+    saved.capitalBase === 'cash' || saved.capitalBase === 'net-worth'
+      ? saved.capitalBase
+      : fallback.capitalBase
   const horizonYears = Number.isInteger(saved.horizonYears)
     ? Math.max(MIN_HORIZON_YEARS, Math.min(MAX_HORIZON_YEARS, saved.horizonYears))
     : fallback.horizonYears
-  const annualReturnPct = Number.isFinite(saved.annualReturnPct) && saved.annualReturnPct > -100
-    ? Math.max(MIN_ANNUAL_RATE_PCT, Math.min(MAX_ANNUAL_RATE_PCT, saved.annualReturnPct))
-    : fallback.annualReturnPct
-  const inflationPct = Number.isFinite(saved.inflationPct) && saved.inflationPct > -100
-    ? Math.max(MIN_ANNUAL_RATE_PCT, Math.min(MAX_ANNUAL_RATE_PCT, saved.inflationPct))
-    : fallback.inflationPct
+  const annualReturnPct =
+    Number.isFinite(saved.annualReturnPct) && saved.annualReturnPct > -100
+      ? Math.max(MIN_ANNUAL_RATE_PCT, Math.min(MAX_ANNUAL_RATE_PCT, saved.annualReturnPct))
+      : fallback.annualReturnPct
+  const inflationPct =
+    Number.isFinite(saved.inflationPct) && saved.inflationPct > -100
+      ? Math.max(MIN_ANNUAL_RATE_PCT, Math.min(MAX_ANNUAL_RATE_PCT, saved.inflationPct))
+      : fallback.inflationPct
   const monthlySavingsCents =
-    saved.monthlySavingsCents !== undefined && Number.isFinite(saved.monthlySavingsCents) && saved.monthlySavingsCents >= 0
+    saved.monthlySavingsCents !== undefined &&
+    Number.isFinite(saved.monthlySavingsCents) &&
+    saved.monthlySavingsCents >= 0
       ? Math.round(saved.monthlySavingsCents)
       : undefined
-  const showPurchasingPower = typeof saved.showPurchasingPower === 'boolean'
-    ? saved.showPurchasingPower
-    : fallback.showPurchasingPower
+  const showPurchasingPower =
+    typeof saved.showPurchasingPower === 'boolean'
+      ? saved.showPurchasingPower
+      : fallback.showPurchasingPower
 
   return {
     capitalBase,

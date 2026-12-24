@@ -29,7 +29,9 @@
 
 .forecast-studio .forecast-eyebrow {
   margin: 0;
-  font: 600 11px/1.3 'DM Sans', sans-serif;
+  font:
+    600 11px/1.3 'DM Sans',
+    sans-serif;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -38,7 +40,10 @@
 .forecast-studio .forecast-total {
   display: block;
   margin-top: 6px;
-  font: 500 clamp(30px, 4vw, 42px)/1.08 'DM Serif Display', Georgia, serif;
+  font:
+    500 clamp(30px, 4vw, 42px)/1.08 'DM Serif Display',
+    Georgia,
+    serif;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
@@ -70,7 +75,9 @@
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
   white-space: nowrap;
 }
 
@@ -181,7 +188,10 @@
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
 }
 
 .forecast-studio .forecast-chip-toggle:hover {
@@ -328,7 +338,9 @@
   padding: 2px 0;
   background: transparent;
   color: var(--ink);
-  font: 600 16px/1.2 'DM Sans', sans-serif;
+  font:
+    600 16px/1.2 'DM Sans',
+    sans-serif;
   font-variant-numeric: tabular-nums;
   -moz-appearance: textfield;
 }
@@ -362,7 +374,9 @@
   display: grid;
   place-items: center;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease;
 }
 
 .forecast-studio .forecast-stepper-btn:hover:not(:disabled) {
@@ -413,7 +427,10 @@
 
 .forecast-studio .goals-header h2 {
   margin: 0;
-  font: 500 22px/1.2 'DM Serif Display', Georgia, serif;
+  font:
+    500 22px/1.2 'DM Serif Display',
+    Georgia,
+    serif;
   color: var(--ink);
 }
 

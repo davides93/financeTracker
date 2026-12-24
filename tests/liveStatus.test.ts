@@ -115,7 +115,8 @@ describe('LiveStatus component and persistent live regions across core views', a
     )
     assert.match(ledgerSpeseHtml, /role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/)
     assert.ok(
-      (ledgerSpeseHtml.match(/role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/g) ?? []).length >= 2,
+      (ledgerSpeseHtml.match(/role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/g) ?? [])
+        .length >= 2,
       'PrivateLedger (Spese) should pre-mount notice and debounced date-filter polite live regions',
     )
 
@@ -126,7 +127,10 @@ describe('LiveStatus component and persistent live regions across core views', a
       }),
     )
     assert.ok(
-      (ledgerContiHtml.match(/role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/g) ?? []).length >= 2,
+      (
+        ledgerContiHtml.match(/role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/g) ??
+        []
+      ).length >= 2,
       'PrivateLedger (Conti) should pre-mount ledger and CsvImportWizard assertive live regions',
     )
 
@@ -138,7 +142,8 @@ describe('LiveStatus component and persistent live regions across core views', a
     )
     assert.match(portfolioHtml, /role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/)
     assert.ok(
-      (portfolioHtml.match(/role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/g) ?? []).length >= 2,
+      (portfolioHtml.match(/role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/g) ?? [])
+        .length >= 2,
       'Portfolio should pre-mount notice and preview polite live regions',
     )
 
@@ -148,7 +153,8 @@ describe('LiveStatus component and persistent live regions across core views', a
       }),
     )
     assert.ok(
-      (revolutInvHtml.match(/role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/g) ?? []).length >= 2,
+      (revolutInvHtml.match(/role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/g) ?? [])
+        .length >= 2,
       'RevolutInvestments should pre-mount error and anomaly-warning assertive live regions',
     )
     assert.match(revolutInvHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/)
@@ -159,13 +165,18 @@ describe('LiveStatus component and persistent live regions across core views', a
       }),
     )
     assert.ok(
-      (revolutValHtml.match(/role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/g) ?? []).length >= 3,
+      (revolutValHtml.match(/role="alert"[^>]*aria-live="assertive"[^>]*aria-atomic="true"/g) ?? [])
+        .length >= 3,
       'RevolutValuation should pre-mount error, blockers, and stale-warning assertive live regions',
     )
     assert.match(revolutValHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/)
 
     const copilotHtml = renderToStaticMarkup(
-      React.createElement(LocalCopilotDrawer, { context: '{}', scopeLabel: 'Contesto: prova', onClose: () => {} }),
+      React.createElement(LocalCopilotDrawer, {
+        context: '{}',
+        scopeLabel: 'Contesto: prova',
+        onClose: () => {},
+      }),
     )
     assert.match(copilotHtml, /role="status"[^>]*aria-live="polite"[^>]*aria-atomic="true"/)
     assert.match(copilotHtml, /role="log"[^>]*aria-live="polite"/)

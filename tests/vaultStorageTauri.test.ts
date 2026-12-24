@@ -45,15 +45,10 @@ async function mockInvoke(cmd: string, args: Record<string, unknown> = {}) {
   },
 }
 
-const {
-  clearStorage,
-  initializeStorage,
-  nativeStorage,
-  readRevision,
-  readStorage,
-  writeStorage,
-} = await import('../src/vaultStorage.ts')
-const { emptyLedger, encryptedBackup, hasVault, resetVault, unlockVault, VaultError } = await import('../src/ledgerVault.ts')
+const { clearStorage, initializeStorage, nativeStorage, readRevision, readStorage, writeStorage } =
+  await import('../src/vaultStorage.ts')
+const { emptyLedger, encryptedBackup, hasVault, resetVault, unlockVault, VaultError } =
+  await import('../src/ledgerVault.ts')
 
 const PASSPHRASE = 'passphrase-tauri-test-123'
 
@@ -146,7 +141,10 @@ test('a stale desktop session cannot overwrite an archive created after a reset'
   const stale = await unlockVault(PASSPHRASE)
   await resetVault()
   const fresh = await unlockVault('passphrase-nuova-dopo-reset')
-  await fresh.save({ ...emptyLedger, accounts: [{ id: 'new', name: 'Nuovo', provider: 'ING', opening: 1 }] })
+  await fresh.save({
+    ...emptyLedger,
+    accounts: [{ id: 'new', name: 'Nuovo', provider: 'ING', opening: 1 }],
+  })
   const current = dbRow?.envelope
 
   await assert.rejects(
@@ -160,8 +158,14 @@ test('the desktop passphrase change checks and advances the revision', async () 
   const vault = await unlockVault(PASSPHRASE)
   invocations = []
   await vault.changePassphrase(PASSPHRASE, 'passphrase-tauri-nuova-456')
-  assert.deepEqual(invocations.map(call => [call.cmd, call.args.expectedRevision]), [['vault_write', 1]])
-  await vault.save({ ...emptyLedger, accounts: [{ id: 'a1', name: 'Conto', provider: 'ING', opening: 1 }] })
+  assert.deepEqual(
+    invocations.map((call) => [call.cmd, call.args.expectedRevision]),
+    [['vault_write', 1]],
+  )
+  await vault.save({
+    ...emptyLedger,
+    accounts: [{ id: 'a1', name: 'Conto', provider: 'ING', opening: 1 }],
+  })
   assert.equal(readRevision(), 3)
   const reopened = await unlockVault('passphrase-tauri-nuova-456')
   assert.equal(reopened.ledger.accounts.length, 1)

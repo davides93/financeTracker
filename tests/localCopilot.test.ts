@@ -38,7 +38,10 @@ test('probeLocalCopilotAvailability returns true only on HTTP 200 JSON { status:
     })
   }) as unknown as typeof fetch
 
-  assert.equal(await probeLocalCopilotAvailability({ nativeStorage: false, fetchImpl: okFetch }), true)
+  assert.equal(
+    await probeLocalCopilotAvailability({ nativeStorage: false, fetchImpl: okFetch }),
+    true,
+  )
 
   const failingResponses = [
     new Response(JSON.stringify({ status: 'unavailable' }), {
@@ -61,13 +64,19 @@ test('probeLocalCopilotAvailability returns true only on HTTP 200 JSON { status:
 
   for (const response of failingResponses) {
     const fetchStub = (async () => response) as unknown as typeof fetch
-    assert.equal(await probeLocalCopilotAvailability({ nativeStorage: false, fetchImpl: fetchStub }), false)
+    assert.equal(
+      await probeLocalCopilotAvailability({ nativeStorage: false, fetchImpl: fetchStub }),
+      false,
+    )
   }
 
   const networkErrorFetch = (async () => {
     throw new Error('ECONNREFUSED')
   }) as unknown as typeof fetch
-  assert.equal(await probeLocalCopilotAvailability({ nativeStorage: false, fetchImpl: networkErrorFetch }), false)
+  assert.equal(
+    await probeLocalCopilotAvailability({ nativeStorage: false, fetchImpl: networkErrorFetch }),
+    false,
+  )
 })
 
 test('probeLocalCopilotAvailability fails closed when request exceeds timeout', async () => {
@@ -99,7 +108,12 @@ test('scope formatters and prepareCopilotContext report included item counts and
     'Contesto: 5 movimenti (fino a 12)',
   )
   assert.equal(
-    formatLedgerCopilotScope({ page: 'Panoramica', totalMovements: 42, accountCount: 2, spaceCount: 1 }),
+    formatLedgerCopilotScope({
+      page: 'Panoramica',
+      totalMovements: 42,
+      accountCount: 2,
+      spaceCount: 1,
+    }),
     'Contesto: ultimi 12 movimenti (su 42)',
   )
   assert.equal(
@@ -107,15 +121,30 @@ test('scope formatters and prepareCopilotContext report included item counts and
     'Contesto: 1 conto',
   )
   assert.equal(
-    formatLedgerCopilotScope({ page: 'Condivisi', totalMovements: 0, accountCount: 0, spaceCount: 2 }),
+    formatLedgerCopilotScope({
+      page: 'Condivisi',
+      totalMovements: 0,
+      accountCount: 0,
+      spaceCount: 2,
+    }),
     'Contesto: 2 spazi condivisi',
   )
   assert.equal(
-    formatPortfolioCopilotScope({ showForecast: false, accountCount: 2, scenarioLabel: 'Esempio', hasReport: true }),
+    formatPortfolioCopilotScope({
+      showForecast: false,
+      accountCount: 2,
+      scenarioLabel: 'Esempio',
+      hasReport: true,
+    }),
     'Contesto: 2 conti investimento e scenario Esempio',
   )
   assert.equal(
-    formatPortfolioCopilotScope({ showForecast: true, accountCount: 2, scenarioLabel: 'Avverso', hasReport: true }),
+    formatPortfolioCopilotScope({
+      showForecast: true,
+      accountCount: 2,
+      scenarioLabel: 'Avverso',
+      hasReport: true,
+    }),
     'Contesto: scenario Avverso',
   )
   assert.equal(
@@ -132,5 +161,8 @@ test('scope formatters and prepareCopilotContext report included item counts and
   const longPrepared = prepareCopilotContext(oversized, 'Contesto: ultimi 12 movimenti (su 42)')
   assert.equal(longPrepared.truncated, true)
   assert.equal(longPrepared.context.length, MAX_COPILOT_CONTEXT_CHARS)
-  assert.equal(longPrepared.scopeNotice, 'Contesto: ultimi 12 movimenti (su 42) · testo ridotto a 5.000 caratteri')
+  assert.equal(
+    longPrepared.scopeNotice,
+    'Contesto: ultimi 12 movimenti (su 42) · testo ridotto a 5.000 caratteri',
+  )
 })

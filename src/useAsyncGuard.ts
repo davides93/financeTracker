@@ -19,7 +19,7 @@ export function useAsyncGuard(
   const onStart = options?.onStart
 
   const clearError = useCallback(() => {
-    setErrorState(prev => ({ text: '', seq: prev.seq }))
+    setErrorState((prev) => ({ text: '', seq: prev.seq }))
   }, [])
 
   const run = useCallback(
@@ -27,7 +27,7 @@ export function useAsyncGuard(
       if (locked.current) return false
       locked.current = true
       setBusy(true)
-      setErrorState(prev => ({ text: '', seq: prev.seq }))
+      setErrorState((prev) => ({ text: '', seq: prev.seq }))
       try {
         onStart?.()
         runOptions?.onStart?.()
@@ -36,7 +36,7 @@ export function useAsyncGuard(
       } catch (err) {
         const fallback = runOptions?.fallbackError ?? defaultFallbackError
         const nextMessage = err instanceof Error ? err.message : fallback
-        setErrorState(prev => ({ text: nextMessage, seq: nextMessage ? prev.seq + 1 : prev.seq }))
+        setErrorState((prev) => ({ text: nextMessage, seq: nextMessage ? prev.seq + 1 : prev.seq }))
         return false
       } finally {
         locked.current = false

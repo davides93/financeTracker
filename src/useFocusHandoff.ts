@@ -13,14 +13,20 @@ export function isFocusableTarget(element: HTMLElement | null): element is HTMLE
   if (!element) return false
   if ('isConnected' in element && element.isConnected === false) return false
   if (element.hidden) return false
-  if ('disabled' in element && Boolean((element as HTMLButtonElement | HTMLInputElement).disabled)) return false
+  if ('disabled' in element && Boolean((element as HTMLButtonElement | HTMLInputElement).disabled))
+    return false
   if (typeof element.hasAttribute === 'function' && element.hasAttribute('disabled')) return false
-  if (typeof element.getAttribute === 'function' && element.getAttribute('aria-disabled') === 'true') return false
+  if (
+    typeof element.getAttribute === 'function' &&
+    element.getAttribute('aria-disabled') === 'true'
+  )
+    return false
   return true
 }
 
 export function isElementInViewport(element: HTMLElement): boolean {
-  if (typeof window === 'undefined' || typeof element.getBoundingClientRect !== 'function') return false
+  if (typeof window === 'undefined' || typeof element.getBoundingClientRect !== 'function')
+    return false
   const rect = element.getBoundingClientRect()
   const viewHeight = window.innerHeight || document.documentElement?.clientHeight || 0
   const viewWidth = window.innerWidth || document.documentElement?.clientWidth || 0
@@ -63,7 +69,7 @@ export function useFocusHandoff({
 
   const arm = useCallback(() => {
     armedRef.current = true
-    setArmCount(count => count + 1)
+    setArmCount((count) => count + 1)
   }, [])
 
   const disarm = useCallback(() => {

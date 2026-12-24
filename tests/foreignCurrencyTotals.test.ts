@@ -1,19 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { computeMonthlyCategoryBreakdown, computePeriodCategorySpending } from '../src/categoriesBudgets.ts'
+import {
+  computeMonthlyCategoryBreakdown,
+  computePeriodCategorySpending,
+} from '../src/categoriesBudgets.ts'
 import { formatCents, formatFxRate, parseFxRate } from '../src/formatters.ts'
 import { prepareHistoryWithOptions } from '../src/historyImport.ts'
 import type { Ledger, Movement } from '../src/ledgerVault.ts'
 import { computeNetWorth } from '../src/netWorth.ts'
-import { buildPrivateLedgerCopilotContext, derivePeriodMovements } from '../src/privateLedgerDerivations.ts'
+import {
+  buildPrivateLedgerCopilotContext,
+  derivePeriodMovements,
+} from '../src/privateLedgerDerivations.ts'
 
 const accounts = [
   { id: 'eur', name: 'Euro', provider: 'x', opening: 100000 },
   { id: 'jpy', name: 'Yen', provider: 'x', opening: 500000, currency: 'JPY' },
 ]
 const categories = [{ id: 'c', name: 'Cibo', color: 'teal' as const }]
-const movement = (id: string, account: string, date: string, cents: number): Movement =>
-  ({ id, account, date, label: `spesa ${id}`, cents, kind: 'expense', categoryId: 'c' })
+const movement = (id: string, account: string, date: string, cents: number): Movement => ({
+  id,
+  account,
+  date,
+  label: `spesa ${id}`,
+  cents,
+  kind: 'expense',
+  categoryId: 'c',
+})
 
 function ledger(rates: Record<string, number> = { JPY: 0.005678 }, rollover = false): Ledger {
   return {
@@ -21,8 +34,16 @@ function ledger(rates: Record<string, number> = { JPY: 0.005678 }, rollover = fa
     spaces: [],
     categories,
     budgets: [{ categoryId: 'c', monthlyLimitCents: 20000, rollover }],
-    fxRatesToEur: Object.fromEntries(Object.entries(rates).map(([code, rate]) => [code, { rate, updatedAt: '2026-12-01T00:00:00.000Z' }])),
-    movements: [movement('1', 'eur', '2026-12-01', -1000), movement('2', 'jpy', '2026-12-02', -150000)],
+    fxRatesToEur: Object.fromEntries(
+      Object.entries(rates).map(([code, rate]) => [
+        code,
+        { rate, updatedAt: '2026-12-01T00:00:00.000Z' },
+      ]),
+    ),
+    movements: [
+      movement('1', 'eur', '2026-12-01', -1000),
+      movement('2', 'jpy', '2026-12-02', -150000),
+    ],
   }
 }
 
@@ -49,8 +70,14 @@ test('expenses without an exchange rate are declared and left out of EUR totals'
 })
 
 test('a missing rate in an earlier month is declared only when it feeds a rollover', () => {
-  assert.deepEqual(computeMonthlyCategoryBreakdown(ledger({}, true), '2027-01').unpricedCurrencies, ['JPY'])
-  assert.deepEqual(computeMonthlyCategoryBreakdown(ledger({}, false), '2027-01').unpricedCurrencies, [])
+  assert.deepEqual(
+    computeMonthlyCategoryBreakdown(ledger({}, true), '2027-01').unpricedCurrencies,
+    ['JPY'],
+  )
+  assert.deepEqual(
+    computeMonthlyCategoryBreakdown(ledger({}, false), '2027-01').unpricedCurrencies,
+    [],
+  )
 })
 
 test('a single foreign account keeps its own currency in the period total', () => {
@@ -76,7 +103,14 @@ test('CSV amounts marked with another currency are rejected', async () => {
 })
 
 test('CSV amounts marked with the account currency are accepted', async () => {
-  const cases = [['EUR', '-€100.00'], ['USD', '-$100.00'], ['CAD', '-$100.00'], ['GBP', '-£100.00'], ['JPY', '-¥100'], ['CNY', '-¥100']]
+  const cases = [
+    ['EUR', '-€100.00'],
+    ['USD', '-$100.00'],
+    ['CAD', '-$100.00'],
+    ['GBP', '-£100.00'],
+    ['JPY', '-¥100'],
+    ['CNY', '-¥100'],
+  ]
   for (const [expectedCurrency, amount] of cases) {
     const csv = `data,descrizione,importo\n2026-12-01,Spesa finta,${amount}\n`
     const result = await prepareHistoryWithOptions(csv, 'a', [], { expectedCurrency })
@@ -93,25 +127,38 @@ test('the exchange rate field gives back exactly the stored rate', () => {
 test('Copilot context labels foreign amounts with their currency and declares missing rates', () => {
   const l = ledger({})
   const derived = derivePeriodMovements(l.movements, '', '', { eur: l })
-  const context = JSON.parse(buildPrivateLedgerCopilotContext({
-    page: 'Panoramica',
-    ledger: l,
-    from: '',
-    through: '',
-    periodCount: 2,
-    periodExpenses: derived.periodExpenses,
-    unpricedCurrencies: derived.unpricedCurrencies,
-    sortedPeriod: derived.sortedPeriod,
-    accountName: id => id,
-    balance: (_id, opening) => opening,
-    money: formatCents,
-    netWorth: computeNetWorth(l),
-    budgetMonth: '2026-12',
-    dueSchedules: [{
-      status: 'today',
-      schedule: { id: 's', label: 'affitto finto', scope: 'personal', account: 'jpy', kind: 'expense', cents: 7000, frequency: 'monthly', nextDueDate: '2026-12-23' },
-    }] as never,
-  }))
+  const context = JSON.parse(
+    buildPrivateLedgerCopilotContext({
+      page: 'Panoramica',
+      ledger: l,
+      from: '',
+      through: '',
+      periodCount: 2,
+      periodExpenses: derived.periodExpenses,
+      unpricedCurrencies: derived.unpricedCurrencies,
+      sortedPeriod: derived.sortedPeriod,
+      accountName: (id) => id,
+      balance: (_id, opening) => opening,
+      money: formatCents,
+      netWorth: computeNetWorth(l),
+      budgetMonth: '2026-12',
+      dueSchedules: [
+        {
+          status: 'today',
+          schedule: {
+            id: 's',
+            label: 'affitto finto',
+            scope: 'personal',
+            account: 'jpy',
+            kind: 'expense',
+            cents: 7000,
+            frequency: 'monthly',
+            nextDueDate: '2026-12-23',
+          },
+        },
+      ] as never,
+    }),
+  )
   assert.equal(context.conti[1].saldo, formatCents(500000, 'JPY'))
   assert.equal(context.movimentiRecenti[0].importo, formatCents(-150000, 'JPY'))
   assert.equal(context.scadenzeInArrivo[0].importo, formatCents(-7000, 'JPY'))
@@ -122,11 +169,21 @@ test('Copilot context labels foreign amounts with their currency and declares mi
 })
 
 test('net worth converts foreign liabilities and monthly trend, and leaves unpriced accounts out of both', () => {
-  const usdCard = { id: 'usd', name: 'Carta USD', provider: 'x', opening: 0, currency: 'USD', classification: 'liability' as const }
+  const usdCard = {
+    id: 'usd',
+    name: 'Carta USD',
+    provider: 'x',
+    opening: 0,
+    currency: 'USD',
+    classification: 'liability' as const,
+  }
   const base: Ledger = {
     accounts: [accounts[0], usdCard],
     spaces: [],
-    movements: [movement('a', 'eur', '2026-11-10', -1000), movement('b', 'usd', '2026-12-10', -10000)],
+    movements: [
+      movement('a', 'eur', '2026-11-10', -1000),
+      movement('b', 'usd', '2026-12-10', -10000),
+    ],
     fxRatesToEur: { USD: { rate: 0.9, updatedAt: '2026-12-01T00:00:00.000Z' } },
   }
   const priced = computeNetWorth(base)

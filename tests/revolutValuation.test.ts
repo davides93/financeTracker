@@ -18,11 +18,52 @@ import {
 } from '../src/revolutPricing.ts'
 import { initializeStorage } from '../src/vaultStorage.ts'
 import { emptyLedger, encryptedBackup, unlockVault, type Ledger } from '../src/ledgerVault.ts'
-const snapshot = { first_transaction: '2026-11-01', last_transaction: '2026-11-05', transaction_count: 1, realized_pnl_lots: 0, positions: [{ broker_ticker: 'DEMO', quantity: '2.5', currency: 'EUR', open: true }], cash: { EUR: '100' }, warnings: [], movements: [] }
-const quotes = { as_of: '2026-11-06', quotes: [{ broker_ticker: 'DEMO', isin: 'IE0000000000', ticker: 'DEMO', market: 'XETR', currency: 'EUR', price: 40, source: 'https://example.com/synthetic' }] }
-const report = { config: { accounts: { revolut: { initial_eur: 50, as_of: '2026-11-01', weekly_eur: 50 }, directa: { initial_eur: 10000, as_of: '2026-11-01', monthly_eur: 200 } } }, results: { invariato: { rates: { revolut: 0, directa: 0 }, path: [], final: { total_eur: 0, date: '', capital_without_returns_eur: 0 } } }, audit: { snapshot_cash_difference_eur: null } }
+const snapshot = {
+  first_transaction: '2026-11-01',
+  last_transaction: '2026-11-05',
+  transaction_count: 1,
+  realized_pnl_lots: 0,
+  positions: [{ broker_ticker: 'DEMO', quantity: '2.5', currency: 'EUR', open: true }],
+  cash: { EUR: '100' },
+  warnings: [],
+  movements: [],
+}
+const quotes = {
+  as_of: '2026-11-06',
+  quotes: [
+    {
+      broker_ticker: 'DEMO',
+      isin: 'IE0000000000',
+      ticker: 'DEMO',
+      market: 'XETR',
+      currency: 'EUR',
+      price: 40,
+      source: 'https://example.com/synthetic',
+    },
+  ],
+}
+const report = {
+  config: {
+    accounts: {
+      revolut: { initial_eur: 50, as_of: '2026-11-01', weekly_eur: 50 },
+      directa: { initial_eur: 10000, as_of: '2026-11-01', monthly_eur: 200 },
+    },
+  },
+  results: {
+    invariato: {
+      rates: { revolut: 0, directa: 0 },
+      path: [],
+      final: { total_eur: 0, date: '', capital_without_returns_eur: 0 },
+    },
+  },
+  audit: { snapshot_cash_difference_eur: null },
+}
 test('fractional positions, cash and five-year PAC; preserve source report', () => {
-  const value = valueRevolut(snapshot, parseQuotes(JSON.stringify(quotes), '2026-11-06'), '2026-11-06')
+  const value = valueRevolut(
+    snapshot,
+    parseQuotes(JSON.stringify(quotes), '2026-11-06'),
+    '2026-11-06',
+  )
   assert.equal(value.total_eur, 200)
   const result = applyValuation(report, value)
   assert.equal(result.results.invariato.final.total_eur, 35200)
@@ -42,26 +83,50 @@ test('missing, stale, currency and corporate actions block updates', () => {
   }
 })
 test('reject future dates, duplicate mappings, bad prices and unsafe sources', () => {
-  for (const q of [ { ...quotes, as_of: '2026-11-07' }, { ...quotes, quotes: [...quotes.quotes, ...quotes.quotes] },
-    ...[0, -2, null].map(price => ({ ...quotes, quotes: [{ ...quotes.quotes[0], price }] })),
+  for (const q of [
+    { ...quotes, as_of: '2026-11-07' },
+    { ...quotes, quotes: [...quotes.quotes, ...quotes.quotes] },
+    ...[0, -2, null].map((price) => ({ ...quotes, quotes: [{ ...quotes.quotes[0], price }] })),
     { ...quotes, quotes: [{ ...quotes.quotes[0], source: 'javascript:alert(1)' }] },
-  ]) assert.throws(() => parseQuotes(JSON.stringify(q), '2026-11-06'))
+  ])
+    assert.throws(() => parseQuotes(JSON.stringify(q), '2026-11-06'))
 })
 test('growth uses ACT/365.25 and rejects missing rates', () => {
   const value = valueRevolut(snapshot, quotes, '2026-11-06')
-  const single = { ...report, config: { accounts: { revolut: { initial_eur: 0, as_of: '2026-11-01' } } }, results: { growth: { ...report.results.invariato, rates: { revolut: 0.1 } } } }
+  const single = {
+    ...report,
+    config: { accounts: { revolut: { initial_eur: 0, as_of: '2026-11-01' } } },
+    results: { growth: { ...report.results.invariato, rates: { revolut: 0.1 } } },
+  }
   const result = applyValuation(single, value).results.growth
   const years = (Date.parse('2031-11-06') - Date.parse('2026-11-06')) / 86400000 / 365.25
   assert.ok(Math.abs(result.final.total_eur - 200 * 1.1 ** years) < 1e-8)
-  assert.throws(() => applyValuation({ ...single, results: { growth: { ...single.results.growth, rates: {} } } }, value))
+  assert.throws(() =>
+    applyValuation(
+      { ...single, results: { growth: { ...single.results.growth, rates: {} } } },
+      value,
+    ),
+  )
 })
 test('matches the Python engine with growth and end-of-month contributions', async () => {
   const { execFileSync } = await import('node:child_process')
   const value = { ...valueRevolut(snapshot, quotes, '2026-11-06'), as_of: '2028-01-31' }
-  const base = { ...report, results: { esempio: { ...report.results.invariato, rates: { directa: 0.04, revolut: -0.02 } } } }
+  const base = {
+    ...report,
+    results: { esempio: { ...report.results.invariato, rates: { directa: 0.04, revolut: -0.02 } } },
+  }
   const result = applyValuation(base, value)
   const config = { start_date: value.as_of, years: 5, accounts: result.config.accounts }
-  const python = JSON.parse(execFileSync('python3', ['-c', 'import json,sys; from forecasting.scenarios import project; x=json.load(sys.stdin); print(json.dumps(project(x["config"],x["rates"])))'], { input: JSON.stringify({ config, rates: base.results.esempio.rates }), encoding: 'utf8' }))
+  const python = JSON.parse(
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        'import json,sys; from forecasting.scenarios import project; x=json.load(sys.stdin); print(json.dumps(project(x["config"],x["rates"])))',
+      ],
+      { input: JSON.stringify({ config, rates: base.results.esempio.rates }), encoding: 'utf8' },
+    ),
+  )
   assert.equal(result.results.esempio.path.length, python.path.length)
   result.results.esempio.path.forEach((point, i) => {
     assert.equal(point.date, python.path[i].date)
@@ -90,7 +155,12 @@ test('createSavedValuation stores scalar previousInitialEur and compact snapshot
     ...report,
     config: { accounts: { directa: report.config.accounts.directa } },
   }
-  const withoutRevolut = createSavedValuation(value, reportWithoutRevolut, snapshot, '2026-11-06T12:00:00.000Z')
+  const withoutRevolut = createSavedValuation(
+    value,
+    reportWithoutRevolut,
+    snapshot,
+    '2026-11-06T12:00:00.000Z',
+  )
   assert.equal(withoutRevolut.previousInitialEur, 0)
 })
 
@@ -100,7 +170,10 @@ test('getPreviousInitialEur and normalizeSavedValuation preserve legacy values a
   assert.equal(getPreviousInitialEur({ previousReport: report }), 50)
   assert.equal(
     getPreviousInitialEur({
-      previousReport: { ...report, config: { accounts: { directa: report.config.accounts.directa } } },
+      previousReport: {
+        ...report,
+        config: { accounts: { directa: report.config.accounts.directa } },
+      },
     }),
     0,
   )
@@ -133,11 +206,19 @@ test('unlockVault and save prune legacy previousReport and snapshot while preser
   Object.defineProperty(globalThis, 'localStorage', {
     value: {
       getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => { store.set(key, String(value)) },
-      removeItem: (key: string) => { store.delete(key) },
-      clear: () => { store.clear() },
+      setItem: (key: string, value: string) => {
+        store.set(key, String(value))
+      },
+      removeItem: (key: string) => {
+        store.delete(key)
+      },
+      clear: () => {
+        store.clear()
+      },
       key: (index: number) => [...store.keys()][index] ?? null,
-      get length() { return store.size },
+      get length() {
+        return store.size
+      },
     },
     configurable: true,
   })
@@ -186,7 +267,13 @@ test('unlockVault and save prune legacy previousReport and snapshot while preser
     const encoder = new TextEncoder()
     const salt = crypto.getRandomValues(new Uint8Array(16))
     const iv = crypto.getRandomValues(new Uint8Array(12))
-    const material = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey'])
+    const material = await crypto.subtle.importKey(
+      'raw',
+      encoder.encode(passphrase),
+      'PBKDF2',
+      false,
+      ['deriveKey'],
+    )
     const key = await crypto.subtle.deriveKey(
       { name: 'PBKDF2', salt, iterations: 600_000, hash: 'SHA-256' },
       material,
@@ -250,7 +337,8 @@ test('unlockVault and save prune legacy previousReport and snapshot while preser
       `expected pruned ledger (${prunedPlaintextSize}) to be <60% of legacy (${legacyPlaintextSize})`,
     )
   } finally {
-    if (originalLocalStorage) Object.defineProperty(globalThis, 'localStorage', originalLocalStorage)
+    if (originalLocalStorage)
+      Object.defineProperty(globalThis, 'localStorage', originalLocalStorage)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   }
 })
@@ -259,7 +347,15 @@ test('parses multi-currency quotes and fx_rates while rejecting invalid currenci
     as_of: '2026-11-06',
     fx_rates: { USD: 0.92, GBP: 1.18 },
     quotes: [
-      { broker_ticker: 'USDM', isin: 'US0000000000', ticker: 'USDM', market: 'XNAS', currency: 'USD', price: 100, source: 'https://example.com/usd' },
+      {
+        broker_ticker: 'USDM',
+        isin: 'US0000000000',
+        ticker: 'USDM',
+        market: 'XNAS',
+        currency: 'USD',
+        price: 100,
+        source: 'https://example.com/usd',
+      },
     ],
   }
   const parsed = parseQuotes(JSON.stringify(usdQuotes), '2026-11-06')
@@ -290,21 +386,32 @@ test('converts USD positions and non-EUR cash into EUR using fx_rates', () => {
     ],
     cash: { EUR: '100', USD: '50' },
   }
-  const multiQuotes = parseQuotes(JSON.stringify({
-    as_of: '2026-11-06',
-    fx_rates: { USD: 0.9 },
-    quotes: [
-      ...quotes.quotes,
-      { broker_ticker: 'USDM', isin: 'US0000000000', ticker: 'USDM', market: 'XNAS', currency: 'USD', price: 25, source: 'https://example.com/usdm' },
-    ],
-  }), '2026-11-06')
+  const multiQuotes = parseQuotes(
+    JSON.stringify({
+      as_of: '2026-11-06',
+      fx_rates: { USD: 0.9 },
+      quotes: [
+        ...quotes.quotes,
+        {
+          broker_ticker: 'USDM',
+          isin: 'US0000000000',
+          ticker: 'USDM',
+          market: 'XNAS',
+          currency: 'USD',
+          price: 25,
+          source: 'https://example.com/usdm',
+        },
+      ],
+    }),
+    '2026-11-06',
+  )
 
   const value = valueRevolut(multiSnapshot, multiQuotes, '2026-11-06')
   assert.deepEqual(value.blockers, [])
   assert.deepEqual(value.missing_fx, [])
   assert.equal(value.cash_eur, 145)
   assert.equal(value.total_eur, 335)
-  const usdRow = value.rows.find(r => r.broker_ticker === 'USDM')
+  const usdRow = value.rows.find((r) => r.broker_ticker === 'USDM')
   assert.ok(usdRow)
   assert.equal(usdRow.value_native, 100)
   assert.equal(usdRow.fx_rate, 0.9)
@@ -322,14 +429,26 @@ test('missing FX rates block both foreign positions and foreign cash even with a
   }
   const usdOnlyQuote: QuoteFile = {
     as_of: '2026-11-06',
-    quotes: [{ broker_ticker: 'USDM', isin: 'US0000000000', ticker: 'USDM', market: 'XNAS', currency: 'USD', price: 50, source: 'https://example.com/usdm' }],
+    quotes: [
+      {
+        broker_ticker: 'USDM',
+        isin: 'US0000000000',
+        ticker: 'USDM',
+        market: 'XNAS',
+        currency: 'USD',
+        price: 50,
+        source: 'https://example.com/usdm',
+      },
+    ],
   }
   const posVal = valueRevolut(usdPosSnapshot, usdOnlyQuote, '2026-11-06')
   assert.deepEqual(posVal.missing_fx, ['USD'])
-  assert.ok(posVal.blockers.some(b => b.includes('USD/EUR')))
+  assert.ok(posVal.blockers.some((b) => b.includes('USD/EUR')))
   assert.equal(posVal.rows[0].value_native, 100)
   assert.equal(posVal.rows[0].value_eur, null)
-  assert.throws(() => applyValuation(report, posVal, { stale_quotes: true, snapshot_warnings: true }))
+  assert.throws(() =>
+    applyValuation(report, posVal, { stale_quotes: true, snapshot_warnings: true }),
+  )
 
   const gbpCashSnapshot: RevolutSnapshot = {
     ...snapshot,
@@ -337,14 +456,24 @@ test('missing FX rates block both foreign positions and foreign cash even with a
   }
   const cashVal = valueRevolut(gbpCashSnapshot, quotes, '2026-11-06')
   assert.deepEqual(cashVal.missing_fx, ['GBP'])
-  assert.ok(cashVal.blockers.some(b => b.includes('GBP/EUR')))
-  assert.throws(() => applyValuation(report, cashVal, { stale_quotes: true, snapshot_warnings: true }))
+  assert.ok(cashVal.blockers.some((b) => b.includes('GBP/EUR')))
+  assert.throws(() =>
+    applyValuation(report, cashVal, { stale_quotes: true, snapshot_warnings: true }),
+  )
 })
 
 test('separates soft warnings from blockers and requires explicit acknowledgments in applyValuation', () => {
   const warnSnapshot: RevolutSnapshot = {
     ...snapshot,
-    warnings: [{ kind: 'large_trade_price_change', ticker: 'DEMO', date: '2026-11-03', previous_price: '120', new_price: '30' }],
+    warnings: [
+      {
+        kind: 'large_trade_price_change',
+        ticker: 'DEMO',
+        date: '2026-11-03',
+        previous_price: '120',
+        new_price: '30',
+      },
+    ],
   }
   const bothSoft = valueRevolut(warnSnapshot, quotes, '2026-11-20')
   assert.deepEqual(bothSoft.blockers, [])
@@ -355,13 +484,18 @@ test('separates soft warnings from blockers and requires explicit acknowledgment
   assert.throws(() => applyValuation(report, bothSoft, { stale_quotes: true }))
   assert.throws(() => applyValuation(report, bothSoft, { snapshot_warnings: true }))
 
-  const confirmed = applyValuation(report, bothSoft, { stale_quotes: true, snapshot_warnings: true })
+  const confirmed = applyValuation(report, bothSoft, {
+    stale_quotes: true,
+    snapshot_warnings: true,
+  })
   assert.equal(confirmed.config.accounts.revolut.initial_eur, 200)
 
   const predatesSnapshot: RevolutSnapshot = { ...warnSnapshot, last_transaction: '2026-11-07' }
   const hardBlocked = valueRevolut(predatesSnapshot, quotes, '2026-11-20')
   assert.ok(hardBlocked.blockers.length > 0)
-  assert.throws(() => applyValuation(report, hardBlocked, { stale_quotes: true, snapshot_warnings: true }))
+  assert.throws(() =>
+    applyValuation(report, hardBlocked, { stale_quotes: true, snapshot_warnings: true }),
+  )
 })
 
 test('inline quote and FX validation helpers reject non-positive numbers and unsafe sources', () => {
@@ -377,24 +511,29 @@ test('inline quote and FX validation helpers reject non-positive numbers and uns
   assert.ok(validateHttpsSource('javascript:alert(1)'))
   assert.ok(validateHttpsSource('https://user:pass@example.com/quote'))
 
-  assert.equal(validateQuote({
-    broker_ticker: 'USDM',
-    isin: 'US0000000000',
-    ticker: 'USDM',
-    market: 'XNAS',
-    currency: 'USD',
-    price: 12.5,
-    source: 'https://example.com/usdm',
-  }), null)
-  assert.ok(validateQuote({
-    broker_ticker: 'USDM',
-    isin: 'US0000000000',
-    ticker: 'USDM',
-    market: 'XNAS',
-    currency: 'USD',
-    price: 0,
-    source: 'https://example.com/usdm',
-  }))
+  assert.equal(
+    validateQuote({
+      broker_ticker: 'USDM',
+      isin: 'US0000000000',
+      ticker: 'USDM',
+      market: 'XNAS',
+      currency: 'USD',
+      price: 12.5,
+      source: 'https://example.com/usdm',
+    }),
+    null,
+  )
+  assert.ok(
+    validateQuote({
+      broker_ticker: 'USDM',
+      isin: 'US0000000000',
+      ticker: 'USDM',
+      market: 'XNAS',
+      currency: 'USD',
+      price: 0,
+      source: 'https://example.com/usdm',
+    }),
+  )
 })
 
 test('buildQuoteTemplate generates starter JSON for open positions only with safe placeholders', () => {
@@ -409,10 +548,13 @@ test('buildQuoteTemplate generates starter JSON for open positions only with saf
   const template = buildQuoteTemplate(mixedSnapshot, '2026-11-06')
   assert.equal(template.as_of, '2026-11-06')
   assert.equal(template.quotes.length, 2)
-  assert.deepEqual(template.quotes.map(q => ({ broker_ticker: q.broker_ticker, currency: q.currency })), [
-    { broker_ticker: 'VWCE', currency: 'EUR' },
-    { broker_ticker: 'SXR8', currency: 'EUR' },
-  ])
+  assert.deepEqual(
+    template.quotes.map((q) => ({ broker_ticker: q.broker_ticker, currency: q.currency })),
+    [
+      { broker_ticker: 'VWCE', currency: 'EUR' },
+      { broker_ticker: 'SXR8', currency: 'EUR' },
+    ],
+  )
   for (const entry of template.quotes) {
     assert.ok(entry.isin.length > 0 && entry.ticker.length > 0 && entry.market.length > 0)
     assert.equal(entry.price, 0)
@@ -436,7 +578,11 @@ test('buildQuoteTemplate generates starter JSON for open positions only with saf
   assert.equal(parsed.quotes.length, 2)
 })
 test('bootstraps a standalone Report with default five-year scenarios when no prior report exists', () => {
-  const value = valueRevolut(snapshot, parseQuotes(JSON.stringify(quotes), '2026-11-06'), '2026-11-06')
+  const value = valueRevolut(
+    snapshot,
+    parseQuotes(JSON.stringify(quotes), '2026-11-06'),
+    '2026-11-06',
+  )
   const bootstrapped = applyValuation(undefined, value)
   assert.equal(bootstrapped.config.accounts.revolut.initial_eur, 200)
   assert.equal(bootstrapped.config.accounts.revolut.as_of, '2026-11-06')
@@ -454,7 +600,11 @@ test('computes cost basis, unrealized gain, and return percentage on Revolut val
     as_of: '2026-11-06',
     quotes: [{ ...quotes.quotes[0], cost_basis_eur: 80 }],
   }
-  const value = valueRevolut(snapshot, parseQuotes(JSON.stringify(quotesWithCost), '2026-11-06'), '2026-11-06')
+  const value = valueRevolut(
+    snapshot,
+    parseQuotes(JSON.stringify(quotesWithCost), '2026-11-06'),
+    '2026-11-06',
+  )
   assert.equal(value.rows[0].value_eur, 100)
   assert.equal(value.rows[0].cost_basis_eur, 80)
   assert.equal(value.rows[0].unrealized_gain_eur, 20)
@@ -468,48 +618,116 @@ test('computes cost basis, unrealized gain, and return percentage on Revolut val
   assert.equal(bootstrapped.config.accounts.revolut.unrealized_gain_eur, 20)
 
   // Reject negative cost_basis_eur in quote JSON
-  assert.throws(() => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [{ ...quotes.quotes[0], cost_basis_eur: -1 }] }), '2026-11-06'))
+  assert.throws(() =>
+    parseQuotes(
+      JSON.stringify({
+        as_of: '2026-11-06',
+        quotes: [{ ...quotes.quotes[0], cost_basis_eur: -1 }],
+      }),
+      '2026-11-06',
+    ),
+  )
 })
 test('parseQuotes reports clean JSON syntax and field-specific errors with 1-based index and ticker', () => {
   const baseQuote = quotes.quotes[0]
+  assert.throws(() => parseQuotes('{invalid json', '2026-11-06'), /sintassi JSON non corretta/)
   assert.throws(
-    () => parseQuotes('{invalid json', '2026-11-06'),
-    /sintassi JSON non corretta/,
-  )
-  assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [{ ...baseQuote, broker_ticker: '   ' }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({ as_of: '2026-11-06', quotes: [{ ...baseQuote, broker_ticker: '   ' }] }),
+        '2026-11-06',
+      ),
     /Quotazione #1: ticker broker/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', isin: 'BAD' }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({
+          as_of: '2026-11-06',
+          quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', isin: 'BAD' }],
+        }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(VWCE\): codice ISIN non valido/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', ticker: '' }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({
+          as_of: '2026-11-06',
+          quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', ticker: '' }],
+        }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(VWCE\): ticker mancante/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', market: 'MIL' }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({
+          as_of: '2026-11-06',
+          quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', market: 'MIL' }],
+        }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(VWCE\): codice di borsa non valido \(atteso codice a 4 caratteri, es\. XMIL\)/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', currency: 'US' }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({
+          as_of: '2026-11-06',
+          quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', currency: 'US' }],
+        }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(VWCE\): valuta non valida/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', price: 0 }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({
+          as_of: '2026-11-06',
+          quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', price: 0 }],
+        }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(VWCE\): prezzo non valido/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', source: 'http://example.com' }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({
+          as_of: '2026-11-06',
+          quotes: [
+            baseQuote,
+            { ...baseQuote, broker_ticker: 'VWCE', source: 'http://example.com' },
+          ],
+        }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(VWCE\): fonte non valida \(indica un indirizzo HTTPS verificabile\)/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote, broker_ticker: 'VWCE', source: 'https://user:pass@example.com/q' }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({
+          as_of: '2026-11-06',
+          quotes: [
+            baseQuote,
+            { ...baseQuote, broker_ticker: 'VWCE', source: 'https://user:pass@example.com/q' },
+          ],
+        }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(VWCE\): la fonte HTTPS non deve contenere credenziali/,
   )
   assert.throws(
-    () => parseQuotes(JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote }] }), '2026-11-06'),
+    () =>
+      parseQuotes(
+        JSON.stringify({ as_of: '2026-11-06', quotes: [baseQuote, { ...baseQuote }] }),
+        '2026-11-06',
+      ),
     /Quotazione #2 \(DEMO\): quotazione duplicata per ticker DEMO e valuta EUR/,
   )
 })
@@ -517,7 +735,7 @@ test('parseQuotes reports clean JSON syntax and field-specific errors with 1-bas
 test('applyValuation explains corporate events in plain Italian when warnings exist', () => {
   const value = valueRevolut({ ...snapshot, warnings: [{ kind: 'split' }] }, quotes, '2026-11-06')
   assert.equal(value.snapshot_warnings, true)
-  assert.ok(value.blockers.every(b => !/corporate action/i.test(b)))
+  assert.ok(value.blockers.every((b) => !/corporate action/i.test(b)))
   assert.throws(
     () => applyValuation(report, value),
     /eventi societari \(come frazionamenti o dividendi\)/i,

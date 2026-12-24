@@ -19,17 +19,21 @@ export function AllocationBar({
   emptyLabel = 'Ripartizione patrimonio: nessun saldo positivo',
   className,
 }: AllocationBarProps) {
-  const activeSegments = segments.filter(segment => Number.isFinite(segment.pct) && segment.pct > 0)
+  const activeSegments = segments.filter(
+    (segment) => Number.isFinite(segment.pct) && segment.pct > 0,
+  )
   const ariaLabel = formatAllocationAriaLabel(segments, labelPrefix, emptyLabel)
   const trackClassName = className ? `allocation-bar ${className}` : 'allocation-bar'
 
   return (
     <div className={trackClassName} role="img" aria-label={ariaLabel}>
-      {activeSegments.map(segment => (
+      {activeSegments.map((segment) => (
         <div
           key={segment.id}
           aria-hidden="true"
-          className={segment.className ? `allocation-segment ${segment.className}` : 'allocation-segment'}
+          className={
+            segment.className ? `allocation-segment ${segment.className}` : 'allocation-segment'
+          }
           style={{
             width: `${segment.pct}%`,
             backgroundColor: segment.color,

@@ -29,7 +29,7 @@ export const CATEGORY_COLORS: readonly CategoryColorMeta[] = [
 ]
 
 const COLOR_MAP = new Map<CategoryColorToken, CategoryColorMeta>(
-  CATEGORY_COLORS.map(entry => [entry.token, entry]),
+  CATEGORY_COLORS.map((entry) => [entry.token, entry]),
 )
 
 export function getCategoryColor(token?: CategoryColorToken): CategoryColorMeta {
@@ -63,7 +63,7 @@ export function createCategory(
   }
   const existing = ledger.categories ?? []
   const lower = trimmed.toLowerCase()
-  if (existing.some(c => c.name.trim().toLowerCase() === lower)) {
+  if (existing.some((c) => c.name.trim().toLowerCase() === lower)) {
     return { ok: false, error: 'Esiste già una categoria con questo nome.' }
   }
   const category: Category = color ? { id, name: trimmed, color } : { id, name: trimmed }
@@ -84,7 +84,7 @@ export function renameCategory(
   color?: CategoryColorToken,
 ): { ok: true; ledger: Ledger } | { ok: false; error: string } {
   const existing = ledger.categories ?? []
-  if (!existing.some(c => c.id === categoryId)) {
+  if (!existing.some((c) => c.id === categoryId)) {
     return { ok: false, error: 'Categoria non trovata.' }
   }
   const trimmed = name.trim()
@@ -95,14 +95,14 @@ export function renameCategory(
     return { ok: false, error: 'Il nome della categoria non può superare 60 caratteri.' }
   }
   const lower = trimmed.toLowerCase()
-  if (existing.some(c => c.id !== categoryId && c.name.trim().toLowerCase() === lower)) {
+  if (existing.some((c) => c.id !== categoryId && c.name.trim().toLowerCase() === lower)) {
     return { ok: false, error: 'Esiste già un’altra categoria con questo nome.' }
   }
   return {
     ok: true,
     ledger: {
       ...ledger,
-      categories: existing.map(c => {
+      categories: existing.map((c) => {
         if (c.id !== categoryId) return c
         return color ? { id: c.id, name: trimmed, color } : { id: c.id, name: trimmed }
       }),
@@ -111,21 +111,21 @@ export function renameCategory(
 }
 
 export function deleteCategory(ledger: Ledger, categoryId: string): Ledger {
-  const categories = (ledger.categories ?? []).filter(c => c.id !== categoryId)
-  const movements = ledger.movements.map(m => {
+  const categories = (ledger.categories ?? []).filter((c) => c.id !== categoryId)
+  const movements = ledger.movements.map((m) => {
     if (m.categoryId !== categoryId) return m
     const next: Movement = { ...m }
     delete next.categoryId
     return next
   })
   const payeeRules = ledger.payeeRules
-    ? ledger.payeeRules.filter(r => r.categoryId !== categoryId)
+    ? ledger.payeeRules.filter((r) => r.categoryId !== categoryId)
     : undefined
   const budgets = ledger.budgets
-    ? ledger.budgets.filter(b => b.categoryId !== categoryId)
+    ? ledger.budgets.filter((b) => b.categoryId !== categoryId)
     : undefined
   const recurringSchedules = ledger.recurringSchedules
-    ? ledger.recurringSchedules.map(s => {
+    ? ledger.recurringSchedules.map((s) => {
         if (s.scope !== 'personal' || s.categoryId !== categoryId) return s
         const next = { ...s }
         delete next.categoryId
@@ -148,11 +148,11 @@ export function assignMovementCategory(
   movementId: string,
   categoryId?: string,
 ): Ledger {
-  const validIds = new Set((ledger.categories ?? []).map(c => c.id))
+  const validIds = new Set((ledger.categories ?? []).map((c) => c.id))
   const resolvedId = categoryId && validIds.has(categoryId) ? categoryId : undefined
   return {
     ...ledger,
-    movements: ledger.movements.map(m => {
+    movements: ledger.movements.map((m) => {
       if (m.id !== movementId || m.kind === 'transfer') return m
       if (resolvedId) return { ...m, categoryId: resolvedId }
       if (m.categoryId === undefined) return m
@@ -177,7 +177,7 @@ export function createPayeeRule(
     return { ok: false, error: 'La parola chiave non può superare 80 caratteri.' }
   }
   const categories = ledger.categories ?? []
-  if (!categories.some(c => c.id === categoryId)) {
+  if (!categories.some((c) => c.id === categoryId)) {
     return { ok: false, error: 'Seleziona una categoria valida per la regola.' }
   }
   const rule: PayeeRule = { id, keyword: trimmed, categoryId }
@@ -194,17 +194,13 @@ export function createPayeeRule(
 export function deletePayeeRule(ledger: Ledger, ruleId: string): Ledger {
   return {
     ...ledger,
-    payeeRules: (ledger.payeeRules ?? []).filter(r => r.id !== ruleId),
+    payeeRules: (ledger.payeeRules ?? []).filter((r) => r.id !== ruleId),
   }
 }
 
-export function movePayeeRule(
-  ledger: Ledger,
-  ruleId: string,
-  direction: 'up' | 'down',
-): Ledger {
+export function movePayeeRule(ledger: Ledger, ruleId: string, direction: 'up' | 'down'): Ledger {
   const rules = [...(ledger.payeeRules ?? [])]
-  const index = rules.findIndex(r => r.id === ruleId)
+  const index = rules.findIndex((r) => r.id === ruleId)
   if (index < 0) return ledger
   const targetIndex = direction === 'up' ? index - 1 : index + 1
   if (targetIndex < 0 || targetIndex >= rules.length) return ledger
@@ -272,13 +268,13 @@ export function applyPayeeRulesToMovements(
   if (rules.length === 0) {
     return { movements: [...movements], matchedCount: 0 }
   }
-  const validIds = categories ? new Set(categories.map(c => c.id)) : undefined
+  const validIds = categories ? new Set(categories.map((c) => c.id)) : undefined
   const preparedRules = preparePayeeRules(rules, validIds)
   if (preparedRules.length === 0) {
     return { movements: [...movements], matchedCount: 0 }
   }
   let matchedCount = 0
-  const updated = movements.map(m => {
+  const updated = movements.map((m) => {
     if (m.kind === 'transfer') return m
     const hasValidCategory = Boolean(m.categoryId && (!validIds || validIds.has(m.categoryId)))
     if (hasValidCategory) return m
@@ -310,16 +306,18 @@ export function upsertCategoryBudget(
   rollover: boolean,
   startMonth?: string,
 ): { ok: true; ledger: Ledger } | { ok: false; error: string } {
-  if (!(ledger.categories ?? []).some(c => c.id === categoryId)) {
+  if (!(ledger.categories ?? []).some((c) => c.id === categoryId)) {
     return { ok: false, error: 'Categoria non trovata.' }
   }
   if (!Number.isInteger(monthlyLimitCents) || monthlyLimitCents < 0) {
     return { ok: false, error: 'Inserisci un limite mensile valido maggiore o uguale a zero.' }
   }
   const existing = ledger.budgets ?? []
-  const prev = existing.find(b => b.categoryId === categoryId)
+  const prev = existing.find((b) => b.categoryId === categoryId)
   const resolvedStart = rollover
-    ? (prev?.rollover && prev.startMonth ? prev.startMonth : startMonth)
+    ? prev?.rollover && prev.startMonth
+      ? prev.startMonth
+      : startMonth
     : undefined
   const nextEntry: CategoryBudget = {
     categoryId,
@@ -328,7 +326,7 @@ export function upsertCategoryBudget(
     ...(resolvedStart ? { startMonth: resolvedStart } : {}),
   }
   const nextBudgets = prev
-    ? existing.map(b => (b.categoryId === categoryId ? nextEntry : b))
+    ? existing.map((b) => (b.categoryId === categoryId ? nextEntry : b))
     : [...existing, nextEntry]
   return {
     ok: true,
@@ -342,7 +340,7 @@ export function upsertCategoryBudget(
 export function removeCategoryBudget(ledger: Ledger, categoryId: string): Ledger {
   return {
     ...ledger,
-    budgets: (ledger.budgets ?? []).filter(b => b.categoryId !== categoryId),
+    budgets: (ledger.budgets ?? []).filter((b) => b.categoryId !== categoryId),
   }
 }
 
@@ -362,7 +360,7 @@ export function stepYearMonth(ym: string, deltaMonths: number): string {
   const month = Number(match[2])
   const total = year * 12 + (month - 1) + deltaMonths
   const nextYear = Math.floor(total / 12)
-  const nextMonth = ((total % 12) + 12) % 12 + 1
+  const nextMonth = (((total % 12) + 12) % 12) + 1
   return `${String(nextYear).padStart(4, '0')}-${String(nextMonth).padStart(2, '0')}`
 }
 
@@ -391,7 +389,11 @@ export function getDefaultBudgetMonth(
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
 }
 
-const monthLabelFormatter = new Intl.DateTimeFormat('it-IT', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+const monthLabelFormatter = new Intl.DateTimeFormat('it-IT', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
 
 export function formatYearMonthIt(ym: string): string {
   const match = MONTH_PATTERN.exec(ym)
@@ -434,7 +436,7 @@ export function computeMonthlyCategoryBreakdown(
 ): MonthlyCategoryBreakdown {
   const categories = ledger.categories ?? []
   const budgets = ledger.budgets ?? []
-  const categoryIds = new Set(categories.map(c => c.id))
+  const categoryIds = new Set(categories.map((c) => c.id))
   const budgetByCategory = new Map<string, CategoryBudget>()
   for (const b of budgets) {
     if (categoryIds.has(b.categoryId)) budgetByCategory.set(b.categoryId, b)
@@ -452,10 +454,11 @@ export function computeMonthlyCategoryBreakdown(
     const ym = m.date.slice(0, 7)
     if (!isValidYearMonth(ym)) continue
     const { eurCents, currency } = toEur(m)
-    const expenseCents = eurCents === null ? 0 : m.personalExpenseCents ?? -eurCents
+    const expenseCents = eurCents === null ? 0 : (m.personalExpenseCents ?? -eurCents)
     const validCategoryId = m.categoryId && categoryIds.has(m.categoryId) ? m.categoryId : undefined
     if (eurCents === null) {
-      const feedsRollover = validCategoryId && ym < targetMonth && budgetByCategory.get(validCategoryId)?.rollover
+      const feedsRollover =
+        validCategoryId && ym < targetMonth && budgetByCategory.get(validCategoryId)?.rollover
       if (ym === targetMonth || feedsRollover) unpriced.add(currency)
     }
 
@@ -497,9 +500,10 @@ export function computeMonthlyCategoryBreakdown(
       const earliestExpense = earliestExpenseMonthByCategory.get(category.id)
       let startMonth: string | undefined
       if (budget.startMonth && isValidYearMonth(budget.startMonth)) {
-        startMonth = earliestExpense && earliestExpense < budget.startMonth
-          ? earliestExpense
-          : budget.startMonth
+        startMonth =
+          earliestExpense && earliestExpense < budget.startMonth
+            ? earliestExpense
+            : budget.startMonth
       } else {
         startMonth = earliestExpense
       }

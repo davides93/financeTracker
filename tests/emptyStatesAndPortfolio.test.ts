@@ -70,7 +70,10 @@ describe('Empty states, Blocca archivio button, and labeled forecast chart', asy
           onDismissStatus: () => {},
         }),
       )
-      assert.ok(html.includes('Aggiungi un conto'), `${page} should render Aggiungi un conto button`)
+      assert.ok(
+        html.includes('Aggiungi un conto'),
+        `${page} should render Aggiungi un conto button`,
+      )
       assert.ok(html.includes('Blocca archivio'), `${page} should render Blocca archivio button`)
     }
   })
@@ -86,8 +89,14 @@ describe('Empty states, Blocca archivio button, and labeled forecast chart', asy
         onNotify: () => {},
       }),
     )
-    assert.ok(previsioniHtml.includes('Vai a Portafoglio'), 'Previsioni should render Vai a Portafoglio CTA')
-    assert.ok(previsioniHtml.includes('Blocca archivio'), 'Previsioni should render Blocca archivio button')
+    assert.ok(
+      previsioniHtml.includes('Vai a Portafoglio'),
+      'Previsioni should render Vai a Portafoglio CTA',
+    )
+    assert.ok(
+      previsioniHtml.includes('Blocca archivio'),
+      'Previsioni should render Blocca archivio button',
+    )
 
     const portafoglioHtml = renderToStaticMarkup(
       React.createElement(Portfolio, {
@@ -99,7 +108,10 @@ describe('Empty states, Blocca archivio button, and labeled forecast chart', asy
         onNotify: () => {},
       }),
     )
-    assert.ok(portafoglioHtml.includes('Blocca archivio'), 'Portafoglio should render Blocca archivio button')
+    assert.ok(
+      portafoglioHtml.includes('Blocca archivio'),
+      'Portafoglio should render Blocca archivio button',
+    )
   })
 
   test('populated Previsioni renders Y-axis EUR ticks, X-axis year ticks, gridlines, polylines, and legend', () => {
@@ -116,9 +128,22 @@ describe('Empty states, Blocca archivio button, and labeled forecast chart', asy
     assert.ok(html.includes('viewBox="0 0 800 280"'), 'Forecast SVG should use 800x280 viewBox')
     assert.ok(html.includes('<line '), 'Forecast SVG should render horizontal gridlines')
     assert.ok(html.includes('60.000'), 'Forecast SVG should render nice EUR Y-axis upper tick')
-    assert.ok(html.includes('2026') && html.includes('2031'), 'Forecast SVG should render X-axis year ticks')
-    assert.equal((html.match(/<polyline /g) ?? []).length, 2, 'Forecast SVG should render both series polylines')
-    assert.ok(html.includes('Scenario Esempio'), 'Forecast footer should include primary series legend')
-    assert.ok(html.includes('Capitale senza rendimento'), 'Forecast footer should include zero-return legend')
+    assert.ok(
+      html.includes('2026') && html.includes('2031'),
+      'Forecast SVG should render X-axis year ticks',
+    )
+    assert.equal(
+      (html.match(/<polyline /g) ?? []).length,
+      2,
+      'Forecast SVG should render both series polylines',
+    )
+    assert.ok(
+      html.includes('Scenario Esempio'),
+      'Forecast footer should include primary series legend',
+    )
+    assert.ok(
+      html.includes('Capitale senza rendimento'),
+      'Forecast footer should include zero-return legend',
+    )
   })
 })

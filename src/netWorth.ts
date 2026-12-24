@@ -1,5 +1,17 @@
-import { accountCurrency, DEFAULT_CURRENCY, isValidIsoDate, normalizeCurrency } from './formatters.ts'
-import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Space } from './ledgerVault'
+import {
+  accountCurrency,
+  DEFAULT_CURRENCY,
+  isValidIsoDate,
+  normalizeCurrency,
+} from './formatters.ts'
+import type {
+  Account,
+  AccountClassification,
+  AccountSubtype,
+  FxRateToEur,
+  Ledger,
+  Space,
+} from './ledgerVault'
 import { computeSpaceBalances, LOCAL_PARTICIPANT_ID, normalizeSpace } from './sharedSpaces.ts'
 
 const investmentLabels: Record<string, string> = {
@@ -7,7 +19,20 @@ const investmentLabels: Record<string, string> = {
   revolut: 'Revolut',
 }
 
-const ITALIAN_MONTH_SHORT = ['Gen', 'Feb', 'Mar', 'Apr', 'Mag', 'Giu', 'Lug', 'Ago', 'Set', 'Ott', 'Nov', 'Dic'] as const
+const ITALIAN_MONTH_SHORT = [
+  'Gen',
+  'Feb',
+  'Mar',
+  'Apr',
+  'Mag',
+  'Giu',
+  'Lug',
+  'Ago',
+  'Set',
+  'Ott',
+  'Nov',
+  'Dic',
+] as const
 const MAX_TREND_MONTHS = 6
 
 export const ACCOUNT_CLASSIFICATION_LABELS: Record<AccountClassification, string> = {
@@ -23,7 +48,9 @@ export const ACCOUNT_SUBTYPE_LABELS: Record<AccountSubtype, string> = {
   other: 'Altro',
 }
 
-export function getAccountClassification(account: Pick<Account, 'classification'>): AccountClassification {
+export function getAccountClassification(
+  account: Pick<Account, 'classification'>,
+): AccountClassification {
   return account.classification === 'liability' ? 'liability' : 'asset'
 }
 
@@ -124,11 +151,12 @@ export function convertCentsToEur(
 }
 
 export function accountBalanceCents(ledger: Ledger, accountId: string): number {
-  const account = ledger.accounts.find(a => a.id === accountId)
+  const account = ledger.accounts.find((a) => a.id === accountId)
   if (!account) return 0
-  return account.opening + ledger.movements
-    .filter(m => m.account === accountId)
-    .reduce((sum, m) => sum + m.cents, 0)
+  return (
+    account.opening +
+    ledger.movements.filter((m) => m.account === accountId).reduce((sum, m) => sum + m.cents, 0)
+  )
 }
 
 export function spaceNetBalanceCents(space: Space): number {
@@ -143,12 +171,18 @@ function offAccountSettlements(ledger: Ledger): number {
   let total = 0
   for (const space of ledger.spaces) {
     for (const settlement of normalizeSpace(space).settlements) {
-      const sign = settlement.toParticipantId === LOCAL_PARTICIPANT_ID
-        ? 1
-        : settlement.fromParticipantId === LOCAL_PARTICIPANT_ID ? -1 : 0
+      const sign =
+        settlement.toParticipantId === LOCAL_PARTICIPANT_ID
+          ? 1
+          : settlement.fromParticipantId === LOCAL_PARTICIPANT_ID
+            ? -1
+            : 0
       if (sign === 0) continue
-      const onAccount = settlement.linkedMovementId !== undefined &&
-        (movementIds ??= new Set(ledger.movements.map(m => m.id))).has(settlement.linkedMovementId)
+      const onAccount =
+        settlement.linkedMovementId !== undefined &&
+        (movementIds ??= new Set(ledger.movements.map((m) => m.id))).has(
+          settlement.linkedMovementId,
+        )
       if (!settlement.voidedAt && !onAccount) total += sign * settlement.cents
       else if (settlement.voidedAt && onAccount) total -= sign * settlement.cents
     }
@@ -199,8 +233,9 @@ export function deriveMonthlyNetWorthTrend(
     skipMovementScan?: boolean
   },
 ): NetWorthTrend {
-  const hasConstantInvestments = options?.hasPortfolio ?? Object.keys(ledger.portfolio?.config.accounts ?? {}).length > 0
-  const hasConstantSharedSpaces = ledger.spaces.some(s => s.expenses.length > 0)
+  const hasConstantInvestments =
+    options?.hasPortfolio ?? Object.keys(ledger.portfolio?.config.accounts ?? {}).length > 0
+  const hasConstantSharedSpaces = ledger.spaces.some((s) => s.expenses.length > 0)
   const monthlyDelta = new Map<string, number>()
 
   let monthlyByAccount = options?.precomputedMonthlyByAccount
@@ -352,14 +387,14 @@ export function computeNetWorth(
 
   const unpricedCurrencies = [...unpricedCurrencySet].sort()
 
-  const investmentAccounts: InvestmentAccountSummary[] = Object.entries(ledger.portfolio?.config.accounts ?? {}).map(
-    ([key, account]) => ({
-      key,
-      label: account.label ?? investmentLabels[key] ?? key,
-      cents: Math.round(account.initial_eur * 100),
-      asOf: account.as_of,
-    }),
-  )
+  const investmentAccounts: InvestmentAccountSummary[] = Object.entries(
+    ledger.portfolio?.config.accounts ?? {},
+  ).map(([key, account]) => ({
+    key,
+    label: account.label ?? investmentLabels[key] ?? key,
+    cents: Math.round(account.initial_eur * 100),
+    asOf: account.as_of,
+  }))
 
   const investmentsCents = investmentAccounts.reduce((sum, account) => sum + account.cents, 0)
   const positiveInvestments = Math.max(0, investmentsCents)
@@ -395,14 +430,15 @@ export function computeNetWorth(
 
   const sharedAllocationCents = Math.max(0, sharedAssetsCents + offAccountSettlementCents)
   const grossTotal = bankCashCents + positiveInvestments + sharedAllocationCents + liabilitiesCents
-  const allocation: NetWorthAllocation = grossTotal > 0
-    ? {
-        bankPct: (bankCashCents / grossTotal) * 100,
-        investmentsPct: (positiveInvestments / grossTotal) * 100,
-        sharedPct: (sharedAllocationCents / grossTotal) * 100,
-        liabilitiesPct: (liabilitiesCents / grossTotal) * 100,
-      }
-    : { bankPct: 0, investmentsPct: 0, sharedPct: 0, liabilitiesPct: 0 }
+  const allocation: NetWorthAllocation =
+    grossTotal > 0
+      ? {
+          bankPct: (bankCashCents / grossTotal) * 100,
+          investmentsPct: (positiveInvestments / grossTotal) * 100,
+          sharedPct: (sharedAllocationCents / grossTotal) * 100,
+          liabilitiesPct: (liabilitiesCents / grossTotal) * 100,
+        }
+      : { bankPct: 0, investmentsPct: 0, sharedPct: 0, liabilitiesPct: 0 }
 
   const hasPortfolio = investmentAccounts.length > 0
   const trend = deriveMonthlyNetWorthTrend(ledger, totalNetWorthCents, {

@@ -62,6 +62,9 @@ describe('App top-level landmarks and skip link', () => {
     const asideEnd = html.indexOf('</aside>')
     const mainStart = html.indexOf('<main id="main-content"')
     assert.ok(asideStart !== -1 && asideEnd !== -1 && mainStart !== -1)
-    assert.ok(asideEnd < mainStart, '<aside> must close before <main> opens so landmarks are siblings')
+    assert.ok(
+      asideEnd < mainStart,
+      '<aside> must close before <main> opens so landmarks are siblings',
+    )
   })
 })

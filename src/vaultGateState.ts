@@ -7,7 +7,8 @@ export type BackupFileLike = {
   text(): Promise<string>
 }
 
-export type VaultField = 'passphrase' | 'confirmPassphrase' | 'backupFile' | 'backupPassphrase' | 'confirmReplace'
+export type VaultField =
+  'passphrase' | 'confirmPassphrase' | 'backupFile' | 'backupPassphrase' | 'confirmReplace'
 export type VaultFieldErrors = Partial<Record<VaultField, string>>
 
 export type VaultGateState = {
@@ -49,7 +50,10 @@ export type VaultGateAction =
 export const MAX_BACKUP_BYTES = 10_000_000
 export const MIN_PASSPHRASE_LENGTH = 12
 
-export function createInitialVaultGateState(vaultExists: boolean, mode: VaultMode = 'access'): VaultGateState {
+export function createInitialVaultGateState(
+  vaultExists: boolean,
+  mode: VaultMode = 'access',
+): VaultGateState {
   return {
     vaultExists,
     mode,
@@ -104,21 +108,50 @@ export function vaultGateReducer(state: VaultGateState, action: VaultGateAction)
         notice: '',
       }
     case 'setPassphrase':
-      return { ...state, passphrase: action.value, error: '', fieldErrors: withoutErrors(state.fieldErrors, 'passphrase', 'confirmPassphrase'), notice: '' }
+      return {
+        ...state,
+        passphrase: action.value,
+        error: '',
+        fieldErrors: withoutErrors(state.fieldErrors, 'passphrase', 'confirmPassphrase'),
+        notice: '',
+      }
     case 'setConfirmPassphrase':
-      return { ...state, confirmPassphrase: action.value, error: '', fieldErrors: withoutErrors(state.fieldErrors, 'confirmPassphrase'), notice: '' }
+      return {
+        ...state,
+        confirmPassphrase: action.value,
+        error: '',
+        fieldErrors: withoutErrors(state.fieldErrors, 'confirmPassphrase'),
+        notice: '',
+      }
     case 'toggleShowPassphrase':
       return { ...state, showPassphrase: !state.showPassphrase }
     case 'toggleShowConfirmPassphrase':
       return { ...state, showConfirmPassphrase: !state.showConfirmPassphrase }
     case 'setBackupPassphrase':
-      return { ...state, backupPassphrase: action.value, error: '', fieldErrors: withoutErrors(state.fieldErrors, 'backupPassphrase'), notice: '' }
+      return {
+        ...state,
+        backupPassphrase: action.value,
+        error: '',
+        fieldErrors: withoutErrors(state.fieldErrors, 'backupPassphrase'),
+        notice: '',
+      }
     case 'toggleShowBackupPassphrase':
       return { ...state, showBackupPassphrase: !state.showBackupPassphrase }
     case 'setBackupFile':
-      return { ...state, backupFile: action.file, error: '', fieldErrors: withoutErrors(state.fieldErrors, 'backupFile'), notice: '' }
+      return {
+        ...state,
+        backupFile: action.file,
+        error: '',
+        fieldErrors: withoutErrors(state.fieldErrors, 'backupFile'),
+        notice: '',
+      }
     case 'setConfirmReplace':
-      return { ...state, confirmReplace: action.checked, error: '', fieldErrors: withoutErrors(state.fieldErrors, 'confirmReplace') }
+      return {
+        ...state,
+        confirmReplace: action.checked,
+        error: '',
+        fieldErrors: withoutErrors(state.fieldErrors, 'confirmReplace'),
+      }
     case 'requestReset':
       if (state.activeOp !== null || !state.vaultExists) return state
       return { ...state, confirmResetOpen: true, error: '', fieldErrors: {}, notice: '' }
@@ -126,7 +159,13 @@ export function vaultGateReducer(state: VaultGateState, action: VaultGateAction)
       if (state.activeOp !== null) return state
       return { ...state, confirmResetOpen: false, error: '' }
     case 'setFieldErrors':
-      return { ...state, error: '', fieldErrors: action.errors, submitCount: state.submitCount + 1, notice: '' }
+      return {
+        ...state,
+        error: '',
+        fieldErrors: action.errors,
+        submitCount: state.submitCount + 1,
+        notice: '',
+      }
     case 'startOperation':
       return { ...state, activeOp: action.op, error: '', fieldErrors: {}, notice: '' }
     case 'operationSucceeded': {
@@ -161,13 +200,16 @@ export function vaultGateReducer(state: VaultGateState, action: VaultGateAction)
   }
 }
 
-export function validateAccessSubmission(state: Pick<VaultGateState, 'vaultExists' | 'passphrase' | 'confirmPassphrase'>): VaultFieldErrors {
+export function validateAccessSubmission(
+  state: Pick<VaultGateState, 'vaultExists' | 'passphrase' | 'confirmPassphrase'>,
+): VaultFieldErrors {
   const errors: VaultFieldErrors = {}
   if (state.passphrase.length < MIN_PASSPHRASE_LENGTH) {
     errors.passphrase = 'La passphrase deve contenere almeno 12 caratteri.'
   }
   if (!state.vaultExists && state.passphrase !== state.confirmPassphrase) {
-    errors.confirmPassphrase = 'Le due passphrase non coincidono. Controlla entrambi i campi prima di continuare.'
+    errors.confirmPassphrase =
+      'Le due passphrase non coincidono. Controlla entrambi i campi prima di continuare.'
   }
   return errors
 }
@@ -291,7 +333,8 @@ export async function confirmResetWorkflow<TVault>(ctx: VaultGateRunContext<TVau
     ctx.dispatch({
       type: 'operationSucceeded',
       clearVaultExists: true,
-      notice: 'Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.',
+      notice:
+        'Archivio locale azzerato. Ora puoi creare un nuovo archivio o ripristinare una copia cifrata.',
     })
     ctx.onInputsCleared?.()
   })

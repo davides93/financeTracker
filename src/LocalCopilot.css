@@ -44,7 +44,9 @@
 
 .copilot-header h2 {
   margin: 0;
-  font: 600 16px/1.25 'DM Sans', sans-serif;
+  font:
+    600 16px/1.25 'DM Sans',
+    sans-serif;
   letter-spacing: -0.2px;
   color: var(--ink);
 }

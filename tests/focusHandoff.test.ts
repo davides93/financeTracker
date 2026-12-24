@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { focusTargetElement, isElementInViewport, isFocusableTarget } from '../src/useFocusHandoff.ts'
+import {
+  focusTargetElement,
+  isElementInViewport,
+  isFocusableTarget,
+} from '../src/useFocusHandoff.ts'
 
 interface FakeElementOptions {
   disabled?: boolean
@@ -24,8 +28,7 @@ function makeFakeElement(options: FakeElementOptions = {}) {
     isConnected: options.isConnected ?? true,
     hasAttribute: (name: string) => attrs.has(name),
     getAttribute: (name: string) => attrs.get(name) ?? null,
-    getBoundingClientRect: () =>
-      options.rect ?? { top: 20, left: 20, bottom: 60, right: 200 },
+    getBoundingClientRect: () => options.rect ?? { top: 20, left: 20, bottom: 60, right: 200 },
     focus: (focusOptions?: FocusOptions) => {
       focusCalls.push(focusOptions)
     },
@@ -94,7 +97,9 @@ test('focusTargetElement allows scroll when target is outside viewport', () => {
 test('focusTargetElement falls back to heading when primary button is disabled or null', () => {
   withFakeWindow(1280, 720, () => {
     const disabledButton = makeFakeElement({ disabled: true })
-    const fallbackHeading = makeFakeElement({ rect: { top: 100, left: 40, bottom: 130, right: 340 } })
+    const fallbackHeading = makeFakeElement({
+      rect: { top: 100, left: 40, bottom: 130, right: 340 },
+    })
 
     const focusedFromDisabled = focusTargetElement(disabledButton.element, fallbackHeading.element)
     assert.equal(focusedFromDisabled, fallbackHeading.element)

@@ -18,8 +18,11 @@ function isSameOriginRequest(req: IncomingMessage, requireOrigin: boolean): bool
 }
 
 function assertLocalPost(req: IncomingMessage, res: ServerResponse, contentType: string): boolean {
-  if (req.method !== 'POST' || !isSameOriginRequest(req, true) ||
-      req.headers['content-type'] !== contentType) {
+  if (
+    req.method !== 'POST' ||
+    !isSameOriginRequest(req, true) ||
+    req.headers['content-type'] !== contentType
+  ) {
     res.writeHead(403).end()
     return false
   }
@@ -31,7 +34,11 @@ function setNoStoreJsonHeaders(res: ServerResponse): void {
   res.setHeader('Content-Type', 'application/json')
 }
 
-async function readBoundedBody(req: IncomingMessage, res: ServerResponse, limit: number): Promise<Buffer | null> {
+async function readBoundedBody(
+  req: IncomingMessage,
+  res: ServerResponse,
+  limit: number,
+): Promise<Buffer | null> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
@@ -52,7 +59,9 @@ function localPortfolio(): Plugin {
     name: 'local-portfolio',
     configureServer(server) {
       let generating = false
-      const copilotBinary = fileURLToPath(new URL('./native/apple/.build/local-copilot', import.meta.url))
+      const copilotBinary = fileURLToPath(
+        new URL('./native/apple/.build/local-copilot', import.meta.url),
+      )
       server.middlewares.use('/api/local-copilot', async (req, res) => {
         if (req.method === 'GET') {
           if (!isSameOriginRequest(req, false)) {
@@ -74,24 +83,35 @@ function localPortfolio(): Plugin {
           return
         }
         if (!assertLocalPost(req, res, 'application/json')) return
-        if (generating) { res.writeHead(429).end(); return }
+        if (generating) {
+          res.writeHead(429).end()
+          return
+        }
         generating = true
         setNoStoreJsonHeaders(res)
         try {
           const body = await readBoundedBody(req, res, 32_768)
           if (body === null) return
           const data = JSON.parse(body.toString())
-          if (typeof data.question !== 'string' || data.question.length > 1000 ||
-              typeof data.context !== 'string' || data.context.length > 5000) {
+          if (
+            typeof data.question !== 'string' ||
+            data.question.length > 1000 ||
+            typeof data.context !== 'string' ||
+            data.context.length > 5000
+          ) {
             res.writeHead(400).end()
             return
           }
-          await new Promise<void>(resolve => {
-            const child = execFile(copilotBinary, { timeout: 30_000, maxBuffer: 65536 }, (error, stdout) => {
-              if (error) res.writeHead(503).end(JSON.stringify({ status: 'unavailable' }))
-              else res.end(stdout)
-              resolve()
-            })
+          await new Promise<void>((resolve) => {
+            const child = execFile(
+              copilotBinary,
+              { timeout: 30_000, maxBuffer: 65536 },
+              (error, stdout) => {
+                if (error) res.writeHead(503).end(JSON.stringify({ status: 'unavailable' }))
+                else res.end(stdout)
+                resolve()
+              },
+            )
             child.stdin?.on('error', () => {})
             child.stdin?.end(JSON.stringify({ question: data.question, context: data.context }))
           })
@@ -110,10 +130,20 @@ function localPortfolio(): Plugin {
             if (body === null) return
             const python = fileURLToPath(new URL('./forecasting/.venv/bin/python', import.meta.url))
             const cwd = fileURLToPath(new URL('.', import.meta.url))
-            const child = execFile(python, ['-m', module], { cwd, timeout: 15_000, maxBuffer: 3_000_000 }, (error, output) => {
-              if (error) res.writeHead(422).end(JSON.stringify({ error: 'Estratto non valido o motore locale non disponibile.' }))
-              else res.end(output)
-            })
+            const child = execFile(
+              python,
+              ['-m', module],
+              { cwd, timeout: 15_000, maxBuffer: 3_000_000 },
+              (error, output) => {
+                if (error)
+                  res.writeHead(422).end(
+                    JSON.stringify({
+                      error: 'Estratto non valido o motore locale non disponibile.',
+                    }),
+                  )
+                else res.end(output)
+              },
+            )
             child.stdin?.on('error', () => {})
             child.stdin?.end(body)
           } catch {
@@ -122,7 +152,12 @@ function localPortfolio(): Plugin {
         })
       }
       previewImport('/api/directa-preview', 'forecasting.directa_app', 'text/csv', 2_000_000)
-      previewImport('/api/revolut-preview', 'forecasting.revolut_app', 'application/json', 4_000_000)
+      previewImport(
+        '/api/revolut-preview',
+        'forecasting.revolut_app',
+        'application/json',
+        4_000_000,
+      )
       server.middlewares.use('/api/portfolio', async (req, res) => {
         if (req.method !== 'GET') {
           res.writeHead(405, { Allow: 'GET' }).end()

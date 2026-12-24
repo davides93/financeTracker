@@ -54,7 +54,10 @@ function formatEurTick(value: number, step: number): string {
   return step < 1 ? eurDecimalTickFormatter.format(normalized) : eurTickFormatter.format(normalized)
 }
 
-export function computeNiceYAxis(maxValue: number, targetSteps = 4): {
+export function computeNiceYAxis(
+  maxValue: number,
+  targetSteps = 4,
+): {
   max: number
   step: number
   values: number[]
@@ -80,7 +83,7 @@ export function computeNiceYAxis(maxValue: number, targetSteps = 4): {
     const val = Math.round(i * step * 100) / 100
     values.push(val)
   }
-  const labels = values.map(v => formatEurTick(v, step))
+  const labels = values.map((v) => formatEurTick(v, step))
   return { max, step, values, labels }
 }
 
@@ -97,11 +100,13 @@ export function computeXAxisTicks(
 ): XAxisTick[] {
   if (path.length === 0) return []
   if (path.length === 1) {
-    return [{
-      date: path[0].date,
-      label: formatXAxisDate(path[0].date, false),
-      x: plotLeft,
-    }]
+    return [
+      {
+        date: path[0].date,
+        label: formatXAxisDate(path[0].date, false),
+        x: plotLeft,
+      },
+    ]
   }
 
   const tickCount = Math.min(maxTicks, path.length)
@@ -113,11 +118,11 @@ export function computeXAxisTicks(
     }
   }
 
-  const years = indices.map(i => path[i].date.slice(0, 4))
+  const years = indices.map((i) => path[i].date.slice(0, 4))
   const hasDuplicateYears = new Set(years).size < years.length
   const span = plotRight - plotLeft
 
-  return indices.map(index => ({
+  return indices.map((index) => ({
     date: path[index].date,
     label: formatXAxisDate(path[index].date, hasDuplicateYears),
     x: Math.round((plotLeft + (index / (path.length - 1)) * span) * 10) / 10,
@@ -145,11 +150,13 @@ export function buildForecastChartGeometry(path: readonly ForecastPoint[]): Fore
     return Math.round((plotLeft + (index / (path.length - 1)) * plotWidth) * 10) / 10
   }
 
-  const yTicks: YAxisTick[] = axis.values.map((value, idx) => ({
-    value,
-    label: axis.labels[idx],
-    y: toY(value),
-  })).reverse()
+  const yTicks: YAxisTick[] = axis.values
+    .map((value, idx) => ({
+      value,
+      label: axis.labels[idx],
+      y: toY(value),
+    }))
+    .reverse()
 
   const xTicks = computeXAxisTicks(path, plotLeft, PLOT_RIGHT)
 
@@ -165,8 +172,8 @@ export function buildForecastChartGeometry(path: readonly ForecastPoint[]): Fore
     plotBottom: PLOT_BOTTOM,
     yTicks,
     xTicks,
-    totalPoints: totalCoords.map(c => `${c.x},${c.y}`).join(' '),
-    capitalPoints: capitalCoords.map(c => `${c.x},${c.y}`).join(' '),
+    totalPoints: totalCoords.map((c) => `${c.x},${c.y}`).join(' '),
+    capitalPoints: capitalCoords.map((c) => `${c.x},${c.y}`).join(' '),
     totalEnd: totalCoords.length > 0 ? totalCoords[totalCoords.length - 1] : null,
     capitalEnd: capitalCoords.length > 0 ? capitalCoords[capitalCoords.length - 1] : null,
   }

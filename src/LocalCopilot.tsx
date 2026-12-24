@@ -74,18 +74,18 @@ export function LocalCopilotDrawer({
       })
       let result: { status?: unknown; answer?: unknown } | null = null
       try {
-        result = await response.json() as { status?: unknown; answer?: unknown }
+        result = (await response.json()) as { status?: unknown; answer?: unknown }
       } catch {
         result = null
       }
       if (response.ok && result?.status === 'ok' && typeof result.answer === 'string') {
         const answer = result.answer
-        setMessages(history => [...history, { question: prompt, answer }])
+        setMessages((history) => [...history, { question: prompt, answer }])
         setQuestion('')
         setLastFailedQuestion('')
       } else {
         setLastFailedQuestion(prompt)
-        setQuestion(current => (current.trim() ? current : prompt))
+        setQuestion((current) => (current.trim() ? current : prompt))
         setError(
           response.status === 503 || result?.status === 'unavailable'
             ? 'Motore locale non raggiungibile.'
@@ -94,7 +94,7 @@ export function LocalCopilotDrawer({
       }
     } catch {
       setLastFailedQuestion(prompt)
-      setQuestion(current => (current.trim() ? current : prompt))
+      setQuestion((current) => (current.trim() ? current : prompt))
       setError('Motore locale non raggiungibile.')
     } finally {
       setBusy(false)
@@ -117,7 +117,11 @@ export function LocalCopilotDrawer({
         </div>
         <p className="copilot-scope">{prepared.scopeNotice}</p>
       </header>
-      <LiveStatus politeness="polite" visuallyHidden message={busy ? 'Elaborazione in corso…' : (error ?? '')} />
+      <LiveStatus
+        politeness="polite"
+        visuallyHidden
+        message={busy ? 'Elaborazione in corso…' : (error ?? '')}
+      />
       <div className="copilot-body">
         {error && (
           <div className="copilot-error">
@@ -135,7 +139,9 @@ export function LocalCopilotDrawer({
         <div className="copilot-messages" role="log" aria-live="polite">
           {messages.map(({ question: q, answer }, i) => (
             <div key={i} className="copilot-message">
-              <p><strong>{q}</strong></p>
+              <p>
+                <strong>{q}</strong>
+              </p>
               <p>{answer}</p>
             </div>
           ))}
@@ -144,7 +150,7 @@ export function LocalCopilotDrawer({
       <footer className="copilot-footer">
         <form
           className="copilot-form"
-          onSubmit={event => {
+          onSubmit={(event) => {
             event.preventDefault()
             void submitQuestion(question)
           }}
@@ -156,7 +162,7 @@ export function LocalCopilotDrawer({
               name="question"
               type="text"
               value={question}
-              onChange={event => setQuestion(event.target.value)}
+              onChange={(event) => setQuestion(event.target.value)}
               maxLength={1000}
               required
             />

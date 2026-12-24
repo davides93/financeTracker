@@ -22,8 +22,18 @@ export type DueScheduleItem = {
 }
 
 const SHORT_MONTHS_IT = [
-  'gen', 'feb', 'mar', 'apr', 'mag', 'giu',
-  'lug', 'ago', 'set', 'ott', 'nov', 'dic',
+  'gen',
+  'feb',
+  'mar',
+  'apr',
+  'mag',
+  'giu',
+  'lug',
+  'ago',
+  'set',
+  'ott',
+  'nov',
+  'dic',
 ] as const
 
 export function todayIsoDate(now: Date = new Date()): string {
@@ -73,7 +83,12 @@ export function applyWeekendShift(iso: string, shift: WeekendShift): string {
   return iso
 }
 
-function addMonthsClamped(iso: string, monthsToAdd: number, targetDay?: number, useLastDay = false): string {
+function addMonthsClamped(
+  iso: string,
+  monthsToAdd: number,
+  targetDay?: number,
+  useLastDay = false,
+): string {
   const { year, month, day } = parseIsoDateParts(iso)
   const totalMonths = year * 12 + (month - 1) + monthsToAdd
   const nextYear = Math.floor(totalMonths / 12)
@@ -108,7 +123,10 @@ export function computeInitialDueDates(
   }
 }
 
-export function advanceScheduleCycle(schedule: RecurringSchedule): { baseDueDate: string; nextDueDate: string } {
+export function advanceScheduleCycle(schedule: RecurringSchedule): {
+  baseDueDate: string
+  nextDueDate: string
+} {
   const anchor = schedule.baseDueDate ?? schedule.nextDueDate
   let nextBase: string
   switch (schedule.frequency) {
@@ -153,15 +171,18 @@ export function deriveDueSchedules(
   for (const schedule of schedules) {
     if (schedule.paused) continue
     if (options?.scope && schedule.scope !== options.scope) continue
-    if (options?.spaceId && (schedule.scope !== 'shared' || schedule.spaceId !== options.spaceId)) continue
+    if (options?.spaceId && (schedule.scope !== 'shared' || schedule.spaceId !== options.spaceId))
+      continue
     if (schedule.nextDueDate > horizon) continue
     const daysUntilDue = diffDaysIso(today, schedule.nextDueDate)
-    const status: DueScheduleStatus = daysUntilDue < 0 ? 'overdue' : daysUntilDue === 0 ? 'today' : 'upcoming'
+    const status: DueScheduleStatus =
+      daysUntilDue < 0 ? 'overdue' : daysUntilDue === 0 ? 'today' : 'upcoming'
     items.push({ schedule, status, daysUntilDue })
   }
-  items.sort((a, b) =>
-    a.schedule.nextDueDate.localeCompare(b.schedule.nextDueDate) ||
-    a.schedule.label.localeCompare(b.schedule.label, 'it'),
+  items.sort(
+    (a, b) =>
+      a.schedule.nextDueDate.localeCompare(b.schedule.nextDueDate) ||
+      a.schedule.label.localeCompare(b.schedule.label, 'it'),
   )
   return items
 }
@@ -192,7 +213,9 @@ export function createPersonalSchedule(params: {
     cents: params.cents,
     kind: params.kind,
     account: params.account,
-    ...(params.kind === 'transfer' && params.targetAccount ? { targetAccount: params.targetAccount } : {}),
+    ...(params.kind === 'transfer' && params.targetAccount
+      ? { targetAccount: params.targetAccount }
+      : {}),
     ...(params.kind !== 'transfer' && params.categoryId ? { categoryId: params.categoryId } : {}),
     frequency: params.frequency,
     ...(resolvedDayOfMonth !== undefined ? { dayOfMonth: resolvedDayOfMonth } : {}),
@@ -265,7 +288,7 @@ export function postDueSchedule(
   options?: { amountCents?: number; updateDefaultAmount?: boolean },
 ): PostScheduleResult {
   const schedules = getRecurringSchedules(ledger)
-  const schedule = schedules.find(s => s.id === scheduleId)
+  const schedule = schedules.find((s) => s.id === scheduleId)
   if (!schedule) return { ledger, posted: false, reason: 'not-found' }
   if (schedule.paused) return { ledger, posted: false, reason: 'paused' }
 
@@ -280,7 +303,7 @@ export function postDueSchedule(
   }
 
   const advanced = advanceScheduleCycle(schedule)
-  const nextSchedules = schedules.map(s =>
+  const nextSchedules = schedules.map((s) =>
     s.id === schedule.id
       ? {
           ...s,
@@ -294,12 +317,12 @@ export function postDueSchedule(
 
   if (schedule.scope === 'personal') {
     const alreadyPosted = ledger.movements.some(
-      m => m.scheduleId === schedule.id && m.scheduleCycleDate === cycleDate,
+      (m) => m.scheduleId === schedule.id && m.scheduleCycleDate === cycleDate,
     )
     if (alreadyPosted) {
       return { ledger, posted: false, reason: 'already-posted' }
     }
-    const account = ledger.accounts.find(a => a.id === schedule.account)
+    const account = ledger.accounts.find((a) => a.id === schedule.account)
     if (!account) {
       return { ledger, posted: false, reason: 'missing-account' }
     }
@@ -307,7 +330,7 @@ export function postDueSchedule(
       if (!schedule.targetAccount || schedule.targetAccount === schedule.account) {
         return { ledger, posted: false, reason: 'invalid-transfer' }
       }
-      const target = ledger.accounts.find(a => a.id === schedule.targetAccount)
+      const target = ledger.accounts.find((a) => a.id === schedule.targetAccount)
       if (!target) {
         return { ledger, posted: false, reason: 'missing-target-account' }
       }
@@ -315,14 +338,19 @@ export function postDueSchedule(
         return { ledger, posted: false, reason: 'currency-mismatch' }
       }
     }
-    const transferGroup = schedule.kind === 'transfer' && schedule.targetAccount ? crypto.randomUUID() : undefined
+    const transferGroup =
+      schedule.kind === 'transfer' && schedule.targetAccount ? crypto.randomUUID() : undefined
     let resolvedCategoryId: string | undefined
     if (schedule.kind !== 'transfer') {
-      const validCategoryIds = new Set((ledger.categories ?? []).map(c => c.id))
+      const validCategoryIds = new Set((ledger.categories ?? []).map((c) => c.id))
       if (schedule.categoryId && validCategoryIds.has(schedule.categoryId)) {
         resolvedCategoryId = schedule.categoryId
       } else {
-        resolvedCategoryId = matchPayeeRule(schedule.label, ledger.payeeRules ?? [], validCategoryIds)
+        resolvedCategoryId = matchPayeeRule(
+          schedule.label,
+          ledger.payeeRules ?? [],
+          validCategoryIds,
+        )
       }
     }
     const baseMovement: Movement = {
@@ -353,17 +381,21 @@ export function postDueSchedule(
     }
   }
 
-  const targetSpace = ledger.spaces.find(s => s.id === schedule.spaceId)
+  const targetSpace = ledger.spaces.find((s) => s.id === schedule.spaceId)
   if (!targetSpace) return { ledger, posted: false, reason: 'missing-space' }
   const alreadyPosted = targetSpace.expenses.some(
-    e => e.scheduleId === schedule.id && e.scheduleCycleDate === cycleDate,
+    (e) => e.scheduleId === schedule.id && e.scheduleCycleDate === cycleDate,
   )
   if (alreadyPosted) {
     return { ledger, posted: false, reason: 'already-posted' }
   }
   const payer = resolveSchedulePayer(targetSpace, schedule.payer)?.id
   if (!payer) return { ledger, posted: false, reason: 'invalid-payer' }
-  const splits = calculateEqualSplits(effectiveCents, normalizeSpace(targetSpace).participants.map(p => p.id), payer)
+  const splits = calculateEqualSplits(
+    effectiveCents,
+    normalizeSpace(targetSpace).participants.map((p) => p.id),
+    payer,
+  )
   if (!splits.ok) return { ledger, posted: false, reason: 'invalid-amount' }
   const newExpense: SharedExpense = {
     id: crypto.randomUUID(),
@@ -376,7 +408,7 @@ export function postDueSchedule(
     scheduleId: schedule.id,
     scheduleCycleDate: cycleDate,
   }
-  const spaces = ledger.spaces.map(s =>
+  const spaces = ledger.spaces.map((s) =>
     s.id === schedule.spaceId ? { ...s, expenses: [...s.expenses, newExpense] } : s,
   )
   return {
@@ -390,7 +422,7 @@ export function skipDueSchedule(ledger: Ledger, scheduleId: string): Ledger {
   const schedules = getRecurringSchedules(ledger)
   return {
     ...ledger,
-    recurringSchedules: schedules.map(s => {
+    recurringSchedules: schedules.map((s) => {
       if (s.id !== scheduleId) return s
       const advanced = advanceScheduleCycle(s)
       return { ...s, baseDueDate: advanced.baseDueDate, nextDueDate: advanced.nextDueDate }
@@ -402,7 +434,7 @@ export function togglePauseSchedule(ledger: Ledger, scheduleId: string): Ledger 
   const schedules = getRecurringSchedules(ledger)
   return {
     ...ledger,
-    recurringSchedules: schedules.map(s =>
+    recurringSchedules: schedules.map((s) =>
       s.id === scheduleId ? { ...s, paused: !s.paused } : s,
     ),
   }
@@ -412,7 +444,7 @@ export function deleteSchedule(ledger: Ledger, scheduleId: string): Ledger {
   const schedules = getRecurringSchedules(ledger)
   return {
     ...ledger,
-    recurringSchedules: schedules.filter(s => s.id !== scheduleId),
+    recurringSchedules: schedules.filter((s) => s.id !== scheduleId),
   }
 }
 
@@ -433,8 +465,7 @@ export type UpdateScheduleInput = {
 }
 
 export type UpdateScheduleResult =
-  | { ok: true; ledger: Ledger; schedule: RecurringSchedule }
-  | { ok: false; error: string }
+  { ok: true; ledger: Ledger; schedule: RecurringSchedule } | { ok: false; error: string }
 
 export function updateSchedule(
   ledger: Ledger,
@@ -442,7 +473,7 @@ export function updateSchedule(
   input: UpdateScheduleInput,
 ): UpdateScheduleResult {
   const schedules = getRecurringSchedules(ledger)
-  const existing = schedules.find(s => s.id === scheduleId)
+  const existing = schedules.find((s) => s.id === scheduleId)
   if (!existing) {
     return { ok: false, error: 'Ricorrenza non trovata.' }
   }
@@ -458,13 +489,17 @@ export function updateSchedule(
   if (!isValidIsoDate(startDate)) {
     return { ok: false, error: 'Seleziona una data valida per la prossima scadenza.' }
   }
-  if (input.dayOfMonth !== undefined && (!Number.isInteger(input.dayOfMonth) || input.dayOfMonth < 1 || input.dayOfMonth > 31)) {
+  if (
+    input.dayOfMonth !== undefined &&
+    (!Number.isInteger(input.dayOfMonth) || input.dayOfMonth < 1 || input.dayOfMonth > 31)
+  ) {
     return { ok: false, error: 'Inserisci un giorno del mese compreso tra 1 e 31.' }
   }
   const frequency = input.frequency ?? existing.frequency
   const weekendShift = input.weekendShift ?? existing.weekendShift
   // A new date without a new day moves the schedule to that date's day.
-  const dayOfMonth = input.dayOfMonth ?? (input.startDate === undefined ? existing.dayOfMonth : undefined)
+  const dayOfMonth =
+    input.dayOfMonth ?? (input.startDate === undefined ? existing.dayOfMonth : undefined)
 
   const { baseDueDate, nextDueDate, resolvedDayOfMonth } = computeInitialDueDates(
     startDate,
@@ -477,23 +512,27 @@ export function updateSchedule(
   if (existing.scope === 'personal') {
     const kind = input.kind ?? existing.kind
     const account = input.account ?? existing.account
-    const sourceAccount = ledger.accounts.find(a => a.id === account)
+    const sourceAccount = ledger.accounts.find((a) => a.id === account)
     if (!sourceAccount) {
       return { ok: false, error: 'Seleziona un conto valido.' }
     }
-    const targetAccount = kind === 'transfer' ? (input.targetAccount ?? existing.targetAccount) : undefined
+    const targetAccount =
+      kind === 'transfer' ? (input.targetAccount ?? existing.targetAccount) : undefined
     if (kind === 'transfer') {
-      const target = ledger.accounts.find(a => a.id === targetAccount)
+      const target = ledger.accounts.find((a) => a.id === targetAccount)
       if (!target || targetAccount === account) {
         return { ok: false, error: 'Scegli un conto di destinazione diverso e valido.' }
       }
       if (accountCurrency(target) !== accountCurrency(sourceAccount)) {
-        return { ok: false, error: 'Un trasferimento ricorrente richiede due conti nella stessa valuta.' }
+        return {
+          ok: false,
+          error: 'Un trasferimento ricorrente richiede due conti nella stessa valuta.',
+        }
       }
     }
     let resolvedCategoryId: string | undefined
     if (kind !== 'transfer') {
-      const validCategoryIds = new Set((ledger.categories ?? []).map(c => c.id))
+      const validCategoryIds = new Set((ledger.categories ?? []).map((c) => c.id))
       const candidateCategoryId = 'categoryId' in input ? input.categoryId : existing.categoryId
       if (candidateCategoryId && validCategoryIds.has(candidateCategoryId)) {
         resolvedCategoryId = candidateCategoryId
@@ -516,10 +555,12 @@ export function updateSchedule(
       baseDueDate,
       nextDueDate,
       ...(existing.paused !== undefined ? { paused: existing.paused } : {}),
-      ...(existing.lastPostedCycleDate !== undefined ? { lastPostedCycleDate: existing.lastPostedCycleDate } : {}),
+      ...(existing.lastPostedCycleDate !== undefined
+        ? { lastPostedCycleDate: existing.lastPostedCycleDate }
+        : {}),
     }
   } else {
-    const space = ledger.spaces.find(item => item.id === existing.spaceId)
+    const space = ledger.spaces.find((item) => item.id === existing.spaceId)
     if (!space) {
       return { ok: false, error: 'Lo spazio condiviso collegato non esiste più.' }
     }
@@ -540,7 +581,9 @@ export function updateSchedule(
       baseDueDate,
       nextDueDate,
       ...(existing.paused !== undefined ? { paused: existing.paused } : {}),
-      ...(existing.lastPostedCycleDate !== undefined ? { lastPostedCycleDate: existing.lastPostedCycleDate } : {}),
+      ...(existing.lastPostedCycleDate !== undefined
+        ? { lastPostedCycleDate: existing.lastPostedCycleDate }
+        : {}),
     }
   }
 
@@ -549,19 +592,25 @@ export function updateSchedule(
     schedule: updated,
     ledger: {
       ...ledger,
-      recurringSchedules: schedules.map(s => (s.id === scheduleId ? updated : s)),
+      recurringSchedules: schedules.map((s) => (s.id === scheduleId ? updated : s)),
     },
   }
 }
 
 export function formatFrequencyLabel(frequency: RecurringFrequency): string {
   switch (frequency) {
-    case 'weekly': return 'Settimanale'
-    case 'biweekly': return 'Ogni 2 settimane'
-    case 'monthly': return 'Mensile'
-    case 'monthly-last': return 'Ultimo del mese'
-    case 'quarterly': return 'Trimestrale'
-    case 'yearly': return 'Annuale'
+    case 'weekly':
+      return 'Settimanale'
+    case 'biweekly':
+      return 'Ogni 2 settimane'
+    case 'monthly':
+      return 'Mensile'
+    case 'monthly-last':
+      return 'Ultimo del mese'
+    case 'quarterly':
+      return 'Trimestrale'
+    case 'yearly':
+      return 'Annuale'
   }
 }
 

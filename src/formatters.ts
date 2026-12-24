@@ -36,7 +36,10 @@ export function accountCurrency(account?: { currency?: string }): string {
 }
 
 const currencyFormatters = new Map<string, Intl.NumberFormat>()
-const eurFormatter = new Intl.NumberFormat('it-IT', { style: 'currency', currency: DEFAULT_CURRENCY })
+const eurFormatter = new Intl.NumberFormat('it-IT', {
+  style: 'currency',
+  currency: DEFAULT_CURRENCY,
+})
 currencyFormatters.set(DEFAULT_CURRENCY, eurFormatter)
 
 const fxRateFormatter = new Intl.NumberFormat('it-IT', {
@@ -65,7 +68,10 @@ export function formatEur(amount: number): string {
 
 export function formatCurrency(amount: number, currency: string): string {
   // An unknown code must stay visible: normalizing it would print the amount as euros.
-  const formatter = normalizeCurrency(currency) === currency.trim().toUpperCase() ? getCurrencyFormatter(currency) : null
+  const formatter =
+    normalizeCurrency(currency) === currency.trim().toUpperCase()
+      ? getCurrencyFormatter(currency)
+      : null
   return formatter ? formatter.format(amount) : `${amount.toFixed(2)} ${currency}`
 }
 
@@ -108,10 +114,18 @@ export function formatIsoDateIt(iso: string): string {
 
 export function formatPac(plan: { monthly_eur?: number; weekly_eur?: number }): string {
   const parts: string[] = []
-  if (typeof plan.monthly_eur === 'number' && Number.isFinite(plan.monthly_eur) && plan.monthly_eur > 0) {
+  if (
+    typeof plan.monthly_eur === 'number' &&
+    Number.isFinite(plan.monthly_eur) &&
+    plan.monthly_eur > 0
+  ) {
     parts.push(`${formatEur(plan.monthly_eur)} al mese`)
   }
-  if (typeof plan.weekly_eur === 'number' && Number.isFinite(plan.weekly_eur) && plan.weekly_eur > 0) {
+  if (
+    typeof plan.weekly_eur === 'number' &&
+    Number.isFinite(plan.weekly_eur) &&
+    plan.weekly_eur > 0
+  ) {
     parts.push(`${formatEur(plan.weekly_eur)} alla settimana`)
   }
   return parts.length > 0 ? `PAC: ${parts.join(' + ')}` : 'Nessun piano di accumulo attivo'

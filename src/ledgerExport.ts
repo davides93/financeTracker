@@ -33,7 +33,7 @@ export function exportAccountsCsv(ledger: Ledger): string {
   }
   const rows = [
     csvRow(['id', 'nome', 'istituto', 'saldo_iniziale', 'saldo_attuale', 'valuta']),
-    ...ledger.accounts.map(account => {
+    ...ledger.accounts.map((account) => {
       const current = account.opening + (totals.get(account.id) ?? 0)
       return csvRow([
         formatCsvTextCell(account.id),
@@ -49,11 +49,13 @@ export function exportAccountsCsv(ledger: Ledger): string {
 }
 
 export function exportMovementsCsv(ledger: Ledger): string {
-  const accountsById = new Map(ledger.accounts.map(account => [account.id, account]))
-  const sorted = [...ledger.movements].sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id))
+  const accountsById = new Map(ledger.accounts.map((account) => [account.id, account]))
+  const sorted = [...ledger.movements].sort(
+    (a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id),
+  )
   const rows = [
     csvRow(['data', 'conto', 'istituto', 'tipo', 'descrizione', 'importo', 'valuta']),
-    ...sorted.map(movement => {
+    ...sorted.map((movement) => {
       const account = accountsById.get(movement.account)
       return csvRow([
         formatCsvTextCell(movement.date),

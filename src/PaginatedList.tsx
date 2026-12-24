@@ -17,9 +17,21 @@ export function PaginatedList<T>({
   const { visibleCount, showMore } = useIncrementalPagination(resetKey, pageSize)
   const page = paginateItems(items, visibleCount)
   if (page.total === 0) return null
-  return <>
-    <p>Mostrati {page.shown} di {page.total} movimenti</p>
-    <ul>{page.items.map((item, index) => <li key={getKey(item, index)}>{renderItem(item, index)}</li>)}</ul>
-    {page.hasMore && <button type="button" className="quiet-button" onClick={() => showMore(page.total)}>Mostra altri</button>}
-  </>
+  return (
+    <>
+      <p>
+        Mostrati {page.shown} di {page.total} movimenti
+      </p>
+      <ul>
+        {page.items.map((item, index) => (
+          <li key={getKey(item, index)}>{renderItem(item, index)}</li>
+        ))}
+      </ul>
+      {page.hasMore && (
+        <button type="button" className="quiet-button" onClick={() => showMore(page.total)}>
+          Mostra altri
+        </button>
+      )}
+    </>
+  )
 }

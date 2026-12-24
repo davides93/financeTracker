@@ -1,15 +1,31 @@
 import { parseEurCents } from './formatters.ts'
 import { accountCurrency, DEFAULT_CURRENCY, normalizeCurrency } from './formatters.ts'
-import type { Account, AccountClassification, AccountSubtype, FxRateToEur, Ledger, Movement, RecurringSchedule, SavingsGoal, SharedExpense, Space } from './ledgerVault.ts'
+import type {
+  Account,
+  AccountClassification,
+  AccountSubtype,
+  FxRateToEur,
+  Ledger,
+  Movement,
+  RecurringSchedule,
+  SavingsGoal,
+  SharedExpense,
+  Space,
+} from './ledgerVault.ts'
 import { normalizeMovementNotes } from './transactionTags.ts'
-import { findMovementLink, linkedMovementMessage, releaseSharedMovements, withoutShare } from './movementLinks.ts'
+import {
+  findMovementLink,
+  linkedMovementMessage,
+  releaseSharedMovements,
+  withoutShare,
+} from './movementLinks.ts'
 
 export const MAX_HISTORY = 30
 export const CROSS_CURRENCY_TRANSFER_ERROR =
   'I trasferimenti tra conti in valute diverse non sono supportati. Registra separatamente uscita ed entrata nelle rispettive valute.'
 
 function currencyForAccount(accounts: readonly Account[], accountId: string): string {
-  return accountCurrency(accounts.find(a => a.id === accountId))
+  return accountCurrency(accounts.find((a) => a.id === accountId))
 }
 
 type HistorySnapshot = {
@@ -24,26 +40,41 @@ export type LedgerHistory = {
 
 export const emptyHistory = (): LedgerHistory => ({ past: [], future: [] })
 
-export function pushHistory(history: LedgerHistory, previousLedger: Ledger, label: string): LedgerHistory {
+export function pushHistory(
+  history: LedgerHistory,
+  previousLedger: Ledger,
+  label: string,
+): LedgerHistory {
   const past = [...history.past, { ledger: previousLedger, label }].slice(-MAX_HISTORY)
   return { past, future: [] }
 }
 
 /** Applies a change that is not an undoable step (such as preferences) to every saved snapshot, so undo and redo keep it. */
-export function updateHistorySnapshots(history: LedgerHistory, updater: (ledger: Ledger) => Ledger): LedgerHistory {
+export function updateHistorySnapshots(
+  history: LedgerHistory,
+  updater: (ledger: Ledger) => Ledger,
+): LedgerHistory {
   const apply = (snapshot: HistorySnapshot) => ({ ...snapshot, ledger: updater(snapshot.ledger) })
   return { past: history.past.map(apply), future: history.future.map(apply) }
 }
 
-export function popUndo(history: LedgerHistory, currentLedger: Ledger): { target: HistorySnapshot; history: LedgerHistory } | null {
+export function popUndo(
+  history: LedgerHistory,
+  currentLedger: Ledger,
+): { target: HistorySnapshot; history: LedgerHistory } | null {
   if (history.past.length === 0) return null
   const target = history.past[history.past.length - 1]
   const past = history.past.slice(0, -1)
-  const future = [...history.future, { ledger: currentLedger, label: target.label }].slice(-MAX_HISTORY)
+  const future = [...history.future, { ledger: currentLedger, label: target.label }].slice(
+    -MAX_HISTORY,
+  )
   return { target, history: { past, future } }
 }
 
-export function popRedo(history: LedgerHistory, currentLedger: Ledger): { target: HistorySnapshot; history: LedgerHistory } | null {
+export function popRedo(
+  history: LedgerHistory,
+  currentLedger: Ledger,
+): { target: HistorySnapshot; history: LedgerHistory } | null {
   if (history.future.length === 0) return null
   const target = history.future[history.future.length - 1]
   const future = history.future.slice(0, -1)
@@ -64,12 +95,14 @@ export function formatCentsInput(cents: number): string {
   const sign = cents < 0 ? '-' : ''
   const units = Math.floor(abs / 100)
   const remainder = abs % 100
-  return remainder === 0 ? `${sign}${units}` : `${sign}${units}.${String(remainder).padStart(2, '0')}`
+  return remainder === 0
+    ? `${sign}${units}`
+    : `${sign}${units}.${String(remainder).padStart(2, '0')}`
 }
 
 export function findTransferPair(movements: Movement[], movement: Movement): Movement | undefined {
   if (!movement.transferGroup) return undefined
-  return movements.find(m => m.id !== movement.id && m.transferGroup === movement.transferGroup)
+  return movements.find((m) => m.id !== movement.id && m.transferGroup === movement.transferGroup)
 }
 
 function validDate(value: string): boolean {
@@ -85,9 +118,18 @@ function daysApart(a: string, b: string): number {
   return Math.abs(Date.parse(a) - Date.parse(b)) / 86_400_000
 }
 
-export function isOppositeLeg(candidate: Movement, account: string, cents: number, date: string): boolean {
-  return candidate.account !== account && !candidate.transferGroup && candidate.cents === -cents
-    && daysApart(candidate.date, date) <= TRANSFER_MAX_DAYS
+export function isOppositeLeg(
+  candidate: Movement,
+  account: string,
+  cents: number,
+  date: string,
+): boolean {
+  return (
+    candidate.account !== account &&
+    !candidate.transferGroup &&
+    candidate.cents === -cents &&
+    daysApart(candidate.date, date) <= TRANSFER_MAX_DAYS
+  )
 }
 
 // Rows on the target account that could be the other side, the ones already marked as transfers first.
@@ -97,10 +139,18 @@ export function oppositeLegs(
   target?: string,
 ): Movement[] {
   return movements
-    .filter(m => m.id !== movement.id && m.kind !== 'adjustment' && (!target || m.account === target)
-      && isOppositeLeg(m, movement.account, movement.cents, movement.date))
-    .sort((a, b) => Number(b.kind === 'transfer') - Number(a.kind === 'transfer')
-      || daysApart(a.date, movement.date) - daysApart(b.date, movement.date))
+    .filter(
+      (m) =>
+        m.id !== movement.id &&
+        m.kind !== 'adjustment' &&
+        (!target || m.account === target) &&
+        isOppositeLeg(m, movement.account, movement.cents, movement.date),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.kind === 'transfer') - Number(a.kind === 'transfer') ||
+        daysApart(a.date, movement.date) - daysApart(b.date, movement.date),
+    )
 }
 
 // Choice for updateMovement: add the other side even if a similar row exists.
@@ -124,13 +174,17 @@ function cleanupOrphanTransfers(movements: Movement[], accounts?: readonly Accou
     if (
       legs.length !== 2 ||
       legs[0].account === legs[1].account ||
-      (accounts && currencyForAccount(accounts, legs[0].account) !== currencyForAccount(accounts, legs[1].account))
+      (accounts &&
+        currencyForAccount(accounts, legs[0].account) !==
+          currencyForAccount(accounts, legs[1].account))
     ) {
       toUnlink.add(group)
     }
   }
   if (toUnlink.size === 0) return movements
-  return movements.map(m => (m.transferGroup && toUnlink.has(m.transferGroup) ? stripTransferGroup(m) : m))
+  return movements.map((m) =>
+    m.transferGroup && toUnlink.has(m.transferGroup) ? stripTransferGroup(m) : m,
+  )
 }
 
 export function addAccount(
@@ -176,22 +230,25 @@ export function updateAccount(
   const name = input.name.trim()
   const provider = input.provider.trim()
   if (!name) throw new Error('Inserisci un nome.')
-  const existing = ledger.accounts.find(a => a.id === accountId)
+  const existing = ledger.accounts.find((a) => a.id === accountId)
   if (!existing) throw new Error('Conto non trovato.')
-  const nextCurrency = input.currency !== undefined ? normalizeCurrency(input.currency) : accountCurrency(existing)
+  const nextCurrency =
+    input.currency !== undefined ? normalizeCurrency(input.currency) : accountCurrency(existing)
   if (nextCurrency !== accountCurrency(existing)) {
-    const hasCrossCurrencyTransfer = ledger.movements.some(m => {
+    const hasCrossCurrencyTransfer = ledger.movements.some((m) => {
       if (m.account !== accountId || !m.transferGroup) return false
       const pair = findTransferPair(ledger.movements, m)
       return Boolean(pair && currencyForAccount(ledger.accounts, pair.account) !== nextCurrency)
     })
     if (hasCrossCurrencyTransfer) {
-      throw new Error('Impossibile cambiare la valuta di un conto con trasferimenti collegati in un’altra valuta. Scollega prima i trasferimenti.')
+      throw new Error(
+        'Impossibile cambiare la valuta di un conto con trasferimenti collegati in un’altra valuta. Scollega prima i trasferimenti.',
+      )
     }
   }
   return {
     ...ledger,
-    accounts: ledger.accounts.map(a =>
+    accounts: ledger.accounts.map((a) =>
       a.id === accountId
         ? {
             ...a,
@@ -229,46 +286,59 @@ export function deleteAccount(
   accountId: string,
   options: { mode: 'empty' | 'reassign' | 'cascade'; targetAccountId?: string } = { mode: 'empty' },
 ): Ledger {
-  if (!ledger.accounts.some(a => a.id === accountId)) throw new Error('Conto non trovato.')
-  const referencing = ledger.movements.filter(m => m.account === accountId)
+  if (!ledger.accounts.some((a) => a.id === accountId)) throw new Error('Conto non trovato.')
+  const referencing = ledger.movements.filter((m) => m.account === accountId)
   const schedules = ledger.recurringSchedules ?? []
   const referencingSchedules = schedules.filter(
-    s => s.scope === 'personal' && (s.account === accountId || s.targetAccount === accountId),
+    (s) => s.scope === 'personal' && (s.account === accountId || s.targetAccount === accountId),
   )
   if ((referencing.length > 0 || referencingSchedules.length > 0) && options.mode === 'empty') {
     if (referencing.length > 0 && referencingSchedules.length > 0) {
-      throw new Error('Questo conto contiene movimenti e ricorrenze collegate. Spostali su un altro conto o conferma l’eliminazione a cascata.')
+      throw new Error(
+        'Questo conto contiene movimenti e ricorrenze collegate. Spostali su un altro conto o conferma l’eliminazione a cascata.',
+      )
     }
     if (referencingSchedules.length > 0) {
-      throw new Error('Questo conto ha ricorrenze collegate. Spostale su un altro conto o conferma l’eliminazione a cascata.')
+      throw new Error(
+        'Questo conto ha ricorrenze collegate. Spostale su un altro conto o conferma l’eliminazione a cascata.',
+      )
     }
-    throw new Error('Questo conto contiene movimenti. Spostali su un altro conto o conferma l’eliminazione a cascata.')
+    throw new Error(
+      'Questo conto contiene movimenti. Spostali su un altro conto o conferma l’eliminazione a cascata.',
+    )
   }
-  const remainingAccounts = ledger.accounts.filter(a => a.id !== accountId)
+  const remainingAccounts = ledger.accounts.filter((a) => a.id !== accountId)
   if (options.mode === 'reassign' && (referencing.length > 0 || referencingSchedules.length > 0)) {
     const target = options.targetAccountId
-    if (!target || target === accountId || !remainingAccounts.some(a => a.id === target)) {
+    if (!target || target === accountId || !remainingAccounts.some((a) => a.id === target)) {
       throw new Error('Scegli un altro conto valido su cui spostare i movimenti.')
     }
-    const reassigned = ledger.movements.map(m => (m.account === accountId ? { ...m, account: target } : m))
-    const reassignedSchedules: RecurringSchedule[] | undefined = ledger.recurringSchedules !== undefined
-      ? schedules.flatMap<RecurringSchedule>(s => {
-          if (s.scope !== 'personal') return [s]
-          if (s.account !== accountId && s.targetAccount !== accountId) return [s]
-          const nextAccount = s.account === accountId ? target : s.account
-          const nextTarget = s.targetAccount === accountId ? target : s.targetAccount
-          if (s.kind === 'transfer' && nextTarget === nextAccount) return []
-          return [{
-            ...s,
-            account: nextAccount,
-            ...(s.targetAccount !== undefined ? { targetAccount: nextTarget } : {}),
-          }]
-        })
-      : undefined
-    const moved = new Set(referencing.map(m => m.id))
+    const reassigned = ledger.movements.map((m) =>
+      m.account === accountId ? { ...m, account: target } : m,
+    )
+    const reassignedSchedules: RecurringSchedule[] | undefined =
+      ledger.recurringSchedules !== undefined
+        ? schedules.flatMap<RecurringSchedule>((s) => {
+            if (s.scope !== 'personal') return [s]
+            if (s.account !== accountId && s.targetAccount !== accountId) return [s]
+            const nextAccount = s.account === accountId ? target : s.account
+            const nextTarget = s.targetAccount === accountId ? target : s.targetAccount
+            if (s.kind === 'transfer' && nextTarget === nextAccount) return []
+            return [
+              {
+                ...s,
+                account: nextAccount,
+                ...(s.targetAccount !== undefined ? { targetAccount: nextTarget } : {}),
+              },
+            ]
+          })
+        : undefined
+    const moved = new Set(referencing.map((m) => m.id))
     const follow = <T extends { linkedMovementId?: string }>(entry: T): T =>
-      entry.linkedMovementId && moved.has(entry.linkedMovementId) ? { ...entry, linkedAccountId: target } : entry
-    const spaces = ledger.spaces.map(s => ({
+      entry.linkedMovementId && moved.has(entry.linkedMovementId)
+        ? { ...entry, linkedAccountId: target }
+        : entry
+    const spaces = ledger.spaces.map((s) => ({
       ...s,
       expenses: s.expenses.map(follow),
       ...(s.settlements && { settlements: s.settlements.map(follow) }),
@@ -282,10 +352,17 @@ export function deleteAccount(
     }
   }
   if (options.mode === 'cascade') {
-    const kept = ledger.movements.filter(m => m.account !== accountId)
-    const keptSchedules = ledger.recurringSchedules !== undefined
-      ? schedules.filter(s => !(s.scope === 'personal' && (s.account === accountId || s.targetAccount === accountId)))
-      : undefined
+    const kept = ledger.movements.filter((m) => m.account !== accountId)
+    const keptSchedules =
+      ledger.recurringSchedules !== undefined
+        ? schedules.filter(
+            (s) =>
+              !(
+                s.scope === 'personal' &&
+                (s.account === accountId || s.targetAccount === accountId)
+              ),
+          )
+        : undefined
     return {
       ...ledger,
       accounts: remainingAccounts,
@@ -313,15 +390,18 @@ export function addMovement(
   const label = input.label.trim()
   if (!label || input.amount <= 0) throw new Error('Inserisci descrizione e importo positivo.')
   if (!validDate(input.date)) throw new Error('Inserisci una data valida.')
-  if (!ledger.accounts.some(a => a.id === input.account)) throw new Error('Conto non valido.')
+  if (!ledger.accounts.some((a) => a.id === input.account)) throw new Error('Conto non valido.')
   const notes = normalizeMovementNotes(input.notes)
   const primaryId = ids?.primary ?? crypto.randomUUID()
   if (input.kind === 'transfer') {
     const target = input.targetAccount ?? ''
-    if (!target || target === input.account || !ledger.accounts.some(a => a.id === target)) {
+    if (!target || target === input.account || !ledger.accounts.some((a) => a.id === target)) {
       throw new Error('Scegli un conto di destinazione diverso.')
     }
-    if (currencyForAccount(ledger.accounts, input.account) !== currencyForAccount(ledger.accounts, target)) {
+    if (
+      currencyForAccount(ledger.accounts, input.account) !==
+      currencyForAccount(ledger.accounts, target)
+    ) {
       throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
     }
     const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
@@ -361,7 +441,11 @@ export function addMovement(
   return { ...ledger, movements: [...ledger.movements, movement] }
 }
 
-function withResolvedNotes(movement: Movement, inputNotes: string | undefined, normalizedNotes: string | undefined): Movement {
+function withResolvedNotes(
+  movement: Movement,
+  inputNotes: string | undefined,
+  normalizedNotes: string | undefined,
+): Movement {
   if (inputNotes === undefined) return movement
   if (normalizedNotes) return { ...movement, notes: normalizedNotes }
   const { notes: _removed, ...rest } = movement
@@ -384,12 +468,13 @@ export function updateMovement(
   },
   ids?: { paired?: string; transferGroup?: string },
 ): Ledger {
-  const existing = ledger.movements.find(m => m.id === movementId)
+  const existing = ledger.movements.find((m) => m.id === movementId)
   if (!existing) throw new Error('Movimento non trovato.')
   const label = input.label.trim()
   const pair = findTransferPair(ledger.movements, existing)
-  const link = findMovementLink(ledger, existing.id)
-    ?? (pair && existing.transferGroup ? findMovementLink(ledger, pair.id) : undefined)
+  const link =
+    findMovementLink(ledger, existing.id) ??
+    (pair && existing.transferGroup ? findMovementLink(ledger, pair.id) : undefined)
 
   // Linked movements: amount, account and kind belong to the shared space; only text and date change here.
   if (link) {
@@ -397,16 +482,17 @@ export function updateMovement(
     if (!validDate(input.date)) throw new Error('Inserisci una data valida.')
     const legs = pair && existing.transferGroup ? [existing, pair] : [existing]
     const source = legs.length === 2 && existing.cents >= 0 ? legs[1] : existing
-    const destination = legs.length === 2 ? legs.find(m => m !== source) : undefined
-    const changed = input.amount !== Math.abs(existing.cents)
-      || input.account !== source.account
-      || input.kind !== existing.kind
-      || (input.targetAccount !== undefined && input.targetAccount !== destination?.account)
+    const destination = legs.length === 2 ? legs.find((m) => m !== source) : undefined
+    const changed =
+      input.amount !== Math.abs(existing.cents) ||
+      input.account !== source.account ||
+      input.kind !== existing.kind ||
+      (input.targetAccount !== undefined && input.targetAccount !== destination?.account)
     if (changed) throw new Error(linkedMovementMessage(link))
     return {
       ...ledger,
-      movements: ledger.movements.map(m => {
-        if (!legs.some(leg => leg.id === m.id)) return m
+      movements: ledger.movements.map((m) => {
+        if (!legs.some((leg) => leg.id === m.id)) return m
         const next: Movement = { ...m, date: input.date, label }
         if (m.id !== existing.id) return next
         if ('categoryId' in input) {
@@ -420,16 +506,17 @@ export function updateMovement(
 
   // A movement saved at 0.00 stays editable as long as its amount is not touched.
   const keepsZero = input.amount === 0 && existing.cents === 0
-  if (!label || (input.amount <= 0 && !keepsZero)) throw new Error('Inserisci descrizione e importo positivo.')
+  if (!label || (input.amount <= 0 && !keepsZero))
+    throw new Error('Inserisci descrizione e importo positivo.')
   if (!validDate(input.date)) throw new Error('Inserisci una data valida.')
-  if (!ledger.accounts.some(a => a.id === input.account)) throw new Error('Conto non valido.')
+  if (!ledger.accounts.some((a) => a.id === input.account)) throw new Error('Conto non valido.')
   const normalizedNotes = normalizeMovementNotes(input.notes)
 
   if (pair && existing.transferGroup) {
     if (input.kind !== 'transfer') {
       return {
         ...ledger,
-        movements: ledger.movements.map(m => {
+        movements: ledger.movements.map((m) => {
           if (m.id === movementId) {
             return {
               ...stripTransferGroup(m),
@@ -450,10 +537,12 @@ export function updateMovement(
     }
     const target = input.targetAccount ?? (existing.cents < 0 ? pair.account : existing.account)
     const source = input.account
-    if (!target || target === source || !ledger.accounts.some(a => a.id === target)) {
+    if (!target || target === source || !ledger.accounts.some((a) => a.id === target)) {
       throw new Error('Scegli due conti diversi per il trasferimento.')
     }
-    if (currencyForAccount(ledger.accounts, source) !== currencyForAccount(ledger.accounts, target)) {
+    if (
+      currencyForAccount(ledger.accounts, source) !== currencyForAccount(ledger.accounts, target)
+    ) {
       throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
     }
     const outLegId = existing.cents < 0 ? existing.id : pair.id
@@ -465,12 +554,20 @@ export function updateMovement(
     })
     return {
       ...ledger,
-      movements: ledger.movements.map(m => {
+      movements: ledger.movements.map((m) => {
         if (m.id === outLegId) {
-          return withResolvedNotes({ ...m, account: source, ...dateAndLabel(m), kind: 'transfer', cents: -input.amount }, input.notes, normalizedNotes)
+          return withResolvedNotes(
+            { ...m, account: source, ...dateAndLabel(m), kind: 'transfer', cents: -input.amount },
+            input.notes,
+            normalizedNotes,
+          )
         }
         if (m.id === inLegId) {
-          return withResolvedNotes({ ...m, account: target, ...dateAndLabel(m), kind: 'transfer', cents: input.amount }, input.notes, normalizedNotes)
+          return withResolvedNotes(
+            { ...m, account: target, ...dateAndLabel(m), kind: 'transfer', cents: input.amount },
+            input.notes,
+            normalizedNotes,
+          )
         }
         return m
       }),
@@ -481,10 +578,13 @@ export function updateMovement(
     const target = (input.targetAccount ?? '').trim()
     const { categoryId: _removedCategory, ...existingWithoutCategory } = existing
     if (target) {
-      if (target === input.account || !ledger.accounts.some(a => a.id === target)) {
+      if (target === input.account || !ledger.accounts.some((a) => a.id === target)) {
         throw new Error('Scegli un conto di destinazione diverso.')
       }
-      if (currencyForAccount(ledger.accounts, input.account) !== currencyForAccount(ledger.accounts, target)) {
+      if (
+        currencyForAccount(ledger.accounts, input.account) !==
+        currencyForAccount(ledger.accounts, target)
+      ) {
         throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
       }
       const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
@@ -504,24 +604,31 @@ export function updateMovement(
         normalizedNotes,
       )
       const effectivePairedNotes = input.notes !== undefined ? normalizedNotes : existing.notes
-      const movements = ledger.movements.map(m => (m.id === movementId ? updated : m))
+      const movements = ledger.movements.map((m) => (m.id === movementId ? updated : m))
       // The other side may already be recorded: link it instead of adding a second one.
       const candidates = oppositeLegs(ledger.movements, updated, target)
       let opposite: Movement | undefined
       if (input.otherLeg && input.otherLeg !== NEW_TRANSFER_LEG) {
-        opposite = candidates.find(m => m.id === input.otherLeg)
-        if (!opposite) throw new Error('La riga scelta non corrisponde a conto, importo e data del trasferimento.')
+        opposite = candidates.find((m) => m.id === input.otherLeg)
+        if (!opposite)
+          throw new Error(
+            'La riga scelta non corrisponde a conto, importo e data del trasferimento.',
+          )
       } else if (!input.otherLeg && candidates.length > 0) {
         // Same amount and close dates do not make an income or an expense a transfer: only the user knows.
         if (candidates[0].kind !== 'transfer') {
-          throw new Error(`Sull’altro conto c’è già «${candidates[0].label}» del ${candidates[0].date} con lo stesso importo. In «Riga sull’altro conto» indica se è lo stesso trasferimento.`)
+          throw new Error(
+            `Sull’altro conto c’è già «${candidates[0].label}» del ${candidates[0].date} con lo stesso importo. In «Riga sull’altro conto» indica se è lo stesso trasferimento.`,
+          )
         }
         opposite = candidates[0]
       }
       if (opposite) {
         return {
           ...ledger,
-          movements: movements.map(m => (m.id === opposite.id ? { ...m, kind: 'transfer', transferGroup } : m)),
+          movements: movements.map((m) =>
+            m.id === opposite.id ? { ...m, kind: 'transfer', transferGroup } : m,
+          ),
         }
       }
       const paired: Movement = {
@@ -542,13 +649,20 @@ export function updateMovement(
     // Legacy unlinked transfer edited without specifying a destination preserves its original sign
     return {
       ...ledger,
-      movements: ledger.movements.map(m =>
+      movements: ledger.movements.map((m) =>
         m.id === movementId
           ? withResolvedNotes(
-            { ...existingWithoutCategory, account: input.account, date: input.date, label, kind: 'transfer', cents: existing.cents < 0 ? -input.amount : input.amount },
-            input.notes,
-            normalizedNotes,
-          )
+              {
+                ...existingWithoutCategory,
+                account: input.account,
+                date: input.date,
+                label,
+                kind: 'transfer',
+                cents: existing.cents < 0 ? -input.amount : input.amount,
+              },
+              input.notes,
+              normalizedNotes,
+            )
           : m,
       ),
     }
@@ -556,7 +670,7 @@ export function updateMovement(
 
   return {
     ...ledger,
-    movements: ledger.movements.map(m => {
+    movements: ledger.movements.map((m) => {
       if (m.id !== movementId) return m
       const next: Movement = {
         // Without a link there is no shared quota: a leftover one is dropped when the movement is saved.
@@ -565,7 +679,10 @@ export function updateMovement(
         date: input.date,
         label,
         kind: input.kind,
-        cents: (input.kind === 'income' || (input.kind === 'adjustment' && existing.cents >= 0) ? input.amount : -input.amount) || 0,
+        cents:
+          (input.kind === 'income' || (input.kind === 'adjustment' && existing.cents >= 0)
+            ? input.amount
+            : -input.amount) || 0,
       }
       if ('categoryId' in input) {
         if (input.categoryId) next.categoryId = input.categoryId
@@ -577,20 +694,20 @@ export function updateMovement(
 }
 
 export function deleteMovement(ledger: Ledger, movementId: string): Ledger {
-  const target = ledger.movements.find(m => m.id === movementId)
+  const target = ledger.movements.find((m) => m.id === movementId)
   if (!target) throw new Error('Movimento non trovato.')
   if (target.transferGroup) {
     return {
       ...ledger,
-      movements: ledger.movements.filter(m => m.transferGroup !== target.transferGroup),
+      movements: ledger.movements.filter((m) => m.transferGroup !== target.transferGroup),
     }
   }
-  return { ...ledger, movements: ledger.movements.filter(m => m.id !== movementId) }
+  return { ...ledger, movements: ledger.movements.filter((m) => m.id !== movementId) }
 }
 
 export function canLinkAsTransfer(movements: Movement[], selectedIds: string[]): boolean {
   if (selectedIds.length !== 2) return false
-  const [a, b] = selectedIds.map(id => movements.find(m => m.id === id))
+  const [a, b] = selectedIds.map((id) => movements.find((m) => m.id === id))
   if (!a || !b || a.id === b.id) return false
   if (a.transferGroup || b.transferGroup) return false
   if (a.account === b.account) return false
@@ -603,14 +720,19 @@ export function linkMovementsAsTransfer(
   idB: string,
   transferGroup: string = crypto.randomUUID(),
 ): Ledger {
-  const a = ledger.movements.find(m => m.id === idA)
-  const b = ledger.movements.find(m => m.id === idB)
+  const a = ledger.movements.find((m) => m.id === idA)
+  const b = ledger.movements.find((m) => m.id === idB)
   if (!a || !b || a.id === b.id) throw new Error('Seleziona due movimenti distinti.')
-  if (a.transferGroup || b.transferGroup) throw new Error('Uno dei movimenti è già collegato a un trasferimento.')
+  if (a.transferGroup || b.transferGroup)
+    throw new Error('Uno dei movimenti è già collegato a un trasferimento.')
   const link = findMovementLink(ledger, a.id) ?? findMovementLink(ledger, b.id)
   if (link) throw new Error(linkedMovementMessage(link))
-  if (a.account === b.account) throw new Error('I due movimenti devono appartenere a conti diversi.')
-  if (currencyForAccount(ledger.accounts, a.account) !== currencyForAccount(ledger.accounts, b.account)) {
+  if (a.account === b.account)
+    throw new Error('I due movimenti devono appartenere a conti diversi.')
+  if (
+    currencyForAccount(ledger.accounts, a.account) !==
+    currencyForAccount(ledger.accounts, b.account)
+  ) {
     throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
   }
   if (!((a.cents < 0 && b.cents > 0) || (a.cents > 0 && b.cents < 0))) {
@@ -618,7 +740,7 @@ export function linkMovementsAsTransfer(
   }
   return {
     ...ledger,
-    movements: ledger.movements.map(m => {
+    movements: ledger.movements.map((m) => {
       if (m.id !== idA && m.id !== idB) return m
       const { categoryId: _removedCategory, ...rest } = m
       return { ...rest, kind: 'transfer', transferGroup }
@@ -627,12 +749,14 @@ export function linkMovementsAsTransfer(
 }
 
 export function unlinkTransfer(ledger: Ledger, transferGroup: string): Ledger {
-  if (!ledger.movements.some(m => m.transferGroup === transferGroup)) {
+  if (!ledger.movements.some((m) => m.transferGroup === transferGroup)) {
     throw new Error('Trasferimento collegato non trovato.')
   }
   return {
     ...ledger,
-    movements: ledger.movements.map(m => (m.transferGroup === transferGroup ? stripTransferGroup(m) : m)),
+    movements: ledger.movements.map((m) =>
+      m.transferGroup === transferGroup ? stripTransferGroup(m) : m,
+    ),
   }
 }
 
@@ -646,7 +770,7 @@ export function bulkDeleteMovements(ledger: Ledger, ids: string[]): Ledger {
   return {
     ...ledger,
     movements: ledger.movements.filter(
-      m => !selected.has(m.id) && (!m.transferGroup || !linkedGroups.has(m.transferGroup)),
+      (m) => !selected.has(m.id) && (!m.transferGroup || !linkedGroups.has(m.transferGroup)),
     ),
   }
 }
@@ -660,8 +784,10 @@ export function bulkUpdateMovements(
   if (selected.size === 0) throw new Error('Seleziona almeno un movimento.')
   const nextAccount = patch.account?.trim() || undefined
   const nextDate = patch.date?.trim() || undefined
-  if (!nextAccount && !nextDate) throw new Error('Scegli almeno un campo da aggiornare (conto o data).')
-  if (nextAccount && !ledger.accounts.some(a => a.id === nextAccount)) throw new Error('Conto non valido.')
+  if (!nextAccount && !nextDate)
+    throw new Error('Scegli almeno un campo da aggiornare (conto o data).')
+  if (nextAccount && !ledger.accounts.some((a) => a.id === nextAccount))
+    throw new Error('Conto non valido.')
   if (nextDate && !validDate(nextDate)) throw new Error('Inserisci una data valida.')
   if (nextAccount) {
     for (const m of ledger.movements) {
@@ -678,7 +804,7 @@ export function bulkUpdateMovements(
     }
   }
 
-  const updated = ledger.movements.map(m => {
+  const updated = ledger.movements.map((m) => {
     const isSelected = selected.has(m.id)
     const syncDate = Boolean(nextDate && m.transferGroup && dateSyncGroups.has(m.transferGroup))
     if (!isSelected && !syncDate) return m
@@ -700,9 +826,15 @@ export function bulkUpdateMovements(
     }
     for (const legs of byGroup.values()) {
       if (legs.length === 2 && legs[0].account === legs[1].account) {
-        throw new Error('Impossibile spostare entrambi i lati di un trasferimento collegato sullo stesso conto.')
+        throw new Error(
+          'Impossibile spostare entrambi i lati di un trasferimento collegato sullo stesso conto.',
+        )
       }
-      if (legs.length === 2 && currencyForAccount(ledger.accounts, legs[0].account) !== currencyForAccount(ledger.accounts, legs[1].account)) {
+      if (
+        legs.length === 2 &&
+        currencyForAccount(ledger.accounts, legs[0].account) !==
+          currencyForAccount(ledger.accounts, legs[1].account)
+      ) {
         throw new Error(CROSS_CURRENCY_TRANSFER_ERROR)
       }
     }
@@ -711,7 +843,11 @@ export function bulkUpdateMovements(
   return { ...ledger, movements: updated }
 }
 
-export function addSpace(ledger: Ledger, input: { name: string; member: string }, id: string = crypto.randomUUID()): Ledger {
+export function addSpace(
+  ledger: Ledger,
+  input: { name: string; member: string },
+  id: string = crypto.randomUUID(),
+): Ledger {
   const name = input.name.trim()
   const member = input.member.trim()
   if (!name || !member) throw new Error('Inserisci nome dello spazio e partecipante.')
@@ -719,28 +855,35 @@ export function addSpace(ledger: Ledger, input: { name: string; member: string }
   return { ...ledger, spaces: [...ledger.spaces, space] }
 }
 
-export function updateSpace(ledger: Ledger, spaceId: string, input: { name: string; member: string }): Ledger {
+export function updateSpace(
+  ledger: Ledger,
+  spaceId: string,
+  input: { name: string; member: string },
+): Ledger {
   const name = input.name.trim()
   const member = input.member.trim()
   if (!name || !member) throw new Error('Inserisci nome dello spazio e partecipante.')
-  if (!ledger.spaces.some(s => s.id === spaceId)) throw new Error('Spazio non trovato.')
+  if (!ledger.spaces.some((s) => s.id === spaceId)) throw new Error('Spazio non trovato.')
   return {
     ...ledger,
-    spaces: ledger.spaces.map(s => (s.id === spaceId ? { ...s, name, member } : s)),
+    spaces: ledger.spaces.map((s) => (s.id === spaceId ? { ...s, name, member } : s)),
   }
 }
 
 export function deleteSpace(ledger: Ledger, spaceId: string): Ledger {
-  const space = ledger.spaces.find(s => s.id === spaceId)
+  const space = ledger.spaces.find((s) => s.id === spaceId)
   if (!space) throw new Error('Spazio non trovato.')
-  const recurringSchedules = ledger.recurringSchedules !== undefined
-    ? ledger.recurringSchedules.filter(s => !(s.scope === 'shared' && s.spaceId === spaceId))
-    : undefined
-  const linked = new Set([...space.expenses, ...(space.settlements ?? [])].flatMap(e => e.linkedMovementId ?? []))
+  const recurringSchedules =
+    ledger.recurringSchedules !== undefined
+      ? ledger.recurringSchedules.filter((s) => !(s.scope === 'shared' && s.spaceId === spaceId))
+      : undefined
+  const linked = new Set(
+    [...space.expenses, ...(space.settlements ?? [])].flatMap((e) => e.linkedMovementId ?? []),
+  )
   return {
     ...ledger,
     movements: releaseSharedMovements(ledger.movements, linked),
-    spaces: ledger.spaces.filter(s => s.id !== spaceId),
+    spaces: ledger.spaces.filter((s) => s.id !== spaceId),
     ...(recurringSchedules !== undefined ? { recurringSchedules } : {}),
   }
 }
@@ -753,11 +896,13 @@ export function addSharedExpense(
 ): Ledger {
   const label = input.label.trim()
   if (!label || input.cents <= 0) throw new Error('Inserisci descrizione e importo positivo.')
-  if (!ledger.spaces.some(s => s.id === spaceId)) throw new Error('Spazio non trovato.')
+  if (!ledger.spaces.some((s) => s.id === spaceId)) throw new Error('Spazio non trovato.')
   return {
     ...ledger,
-    spaces: ledger.spaces.map(s =>
-      s.id === spaceId ? { ...s, expenses: [...s.expenses, { id, label, cents: input.cents, payer: input.payer }] } : s,
+    spaces: ledger.spaces.map((s) =>
+      s.id === spaceId
+        ? { ...s, expenses: [...s.expenses, { id, label, cents: input.cents, payer: input.payer }] }
+        : s,
     ),
   }
 }
@@ -770,25 +915,32 @@ export function updateSharedExpense(
 ): Ledger {
   const label = input.label.trim()
   if (!label || input.cents <= 0) throw new Error('Inserisci descrizione e importo positivo.')
-  const space = ledger.spaces.find(s => s.id === spaceId)
-  if (!space || !space.expenses.some(e => e.id === expenseId)) throw new Error('Spesa condivisa non trovata.')
+  const space = ledger.spaces.find((s) => s.id === spaceId)
+  if (!space || !space.expenses.some((e) => e.id === expenseId))
+    throw new Error('Spesa condivisa non trovata.')
   return {
     ...ledger,
-    spaces: ledger.spaces.map(s =>
+    spaces: ledger.spaces.map((s) =>
       s.id === spaceId
-        ? { ...s, expenses: s.expenses.map(e => (e.id === expenseId ? { ...e, label, cents: input.cents, payer: input.payer } : e)) }
+        ? {
+            ...s,
+            expenses: s.expenses.map((e) =>
+              e.id === expenseId ? { ...e, label, cents: input.cents, payer: input.payer } : e,
+            ),
+          }
         : s,
     ),
   }
 }
 
 export function deleteSharedExpense(ledger: Ledger, spaceId: string, expenseId: string): Ledger {
-  const space = ledger.spaces.find(s => s.id === spaceId)
-  if (!space || !space.expenses.some(e => e.id === expenseId)) throw new Error('Spesa condivisa non trovata.')
+  const space = ledger.spaces.find((s) => s.id === spaceId)
+  if (!space || !space.expenses.some((e) => e.id === expenseId))
+    throw new Error('Spesa condivisa non trovata.')
   return {
     ...ledger,
-    spaces: ledger.spaces.map(s =>
-      s.id === spaceId ? { ...s, expenses: s.expenses.filter(e => e.id !== expenseId) } : s,
+    spaces: ledger.spaces.map((s) =>
+      s.id === spaceId ? { ...s, expenses: s.expenses.filter((e) => e.id !== expenseId) } : s,
     ),
   }
 }
@@ -798,8 +950,8 @@ export function saveGoal(ledger: Ledger, goal: SavingsGoal): Ledger {
   const goals = ledger.goals ?? []
   return {
     ...ledger,
-    goals: goals.some(item => item.id === goal.id)
-      ? goals.map(item => (item.id === goal.id ? goal : item))
+    goals: goals.some((item) => item.id === goal.id)
+      ? goals.map((item) => (item.id === goal.id ? goal : item))
       : [...goals, goal],
   }
 }

@@ -39,7 +39,7 @@ export function DestructiveConfirm({
       aria-describedby={descriptionId}
       tabIndex={-1}
       className="destructive-confirm"
-      onKeyDown={event => {
+      onKeyDown={(event) => {
         if (event.key === 'Escape' && !busy) {
           event.preventDefault()
           event.stopPropagation()
@@ -47,8 +47,12 @@ export function DestructiveConfirm({
         }
       }}
     >
-      <h3 id={titleId} className="destructive-confirm-title">{title}</h3>
-      <div id={descriptionId} className="destructive-confirm-body">{description}</div>
+      <h3 id={titleId} className="destructive-confirm-title">
+        {title}
+      </h3>
+      <div id={descriptionId} className="destructive-confirm-body">
+        {description}
+      </div>
       <div className="destructive-confirm-actions">
         <button
           type="button"

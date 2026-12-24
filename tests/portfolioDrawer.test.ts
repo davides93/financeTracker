@@ -68,15 +68,30 @@ describe('Summary-first Portafoglio and import drawer', async () => {
       }),
     )
 
-    assert.ok(html.includes('Totale investimenti'), 'should render Totale investimenti summary card')
+    assert.ok(
+      html.includes('Totale investimenti'),
+      'should render Totale investimenti summary card',
+    )
     assert.ok(html.includes('Directa'), 'should render Directa account card')
     assert.ok(html.includes('Revolut'), 'should render Revolut account card')
     assert.ok(html.includes('Scenari a cinque anni'), 'should render five-year scenarios card')
     assert.ok(html.includes('Aggiorna dati'), 'should render Aggiorna dati trigger button')
-    assert.ok(!html.includes('portfolio-import-drawer" class="portfolio-drawer"'), 'drawer should be closed by default')
-    assert.ok(!html.includes('Importa rapporto investimenti'), 'JSON import form should not be visible by default')
-    assert.ok(!html.includes('Importa CSV patrimoniale Directa'), 'Directa CSV form should not be visible by default')
-    assert.ok(!html.includes('Estratto Trading CSV'), 'Revolut CSV form should not be visible by default')
+    assert.ok(
+      !html.includes('portfolio-import-drawer" class="portfolio-drawer"'),
+      'drawer should be closed by default',
+    )
+    assert.ok(
+      !html.includes('Importa rapporto investimenti'),
+      'JSON import form should not be visible by default',
+    )
+    assert.ok(
+      !html.includes('Importa CSV patrimoniale Directa'),
+      'Directa CSV form should not be visible by default',
+    )
+    assert.ok(
+      !html.includes('Estratto Trading CSV'),
+      'Revolut CSV form should not be visible by default',
+    )
   })
 
   test('Portafoglio without a report renders a single focused empty-state card with Aggiorna dati', () => {
@@ -90,7 +105,10 @@ describe('Summary-first Portafoglio and import drawer', async () => {
     assert.ok(html.includes('portfolio-empty-state'), 'should render focused empty state card')
     assert.ok(html.includes('Nessun rapporto salvato'), 'should explain empty state')
     assert.ok(html.includes('Aggiorna dati'), 'should include Aggiorna dati CTA')
-    assert.ok(!html.includes('Importa rapporto investimenti'), 'import forms stay inside closed drawer')
+    assert.ok(
+      !html.includes('Importa rapporto investimenti'),
+      'import forms stay inside closed drawer',
+    )
   })
 
   test('RevolutValuation renders Scarica modello JSON when snapshot and report are available', () => {
@@ -112,13 +130,22 @@ describe('Summary-first Portafoglio and import drawer', async () => {
     const portfolioSource = readFileSync('src/Portfolio.tsx', 'utf8')
     const revolutSource = readFileSync('src/RevolutInvestments.tsx', 'utf8')
 
-    const directaMatch = portfolioSource.match(/name="directa"[\s\S]{0,220}disabled=\{busy \|\| nativeStorage\}/)
+    const directaMatch = portfolioSource.match(
+      /name="directa"[\s\S]{0,220}disabled=\{busy \|\| nativeStorage\}/,
+    )
     assert.ok(directaMatch, 'Directa CSV file input must be disabled when busy || nativeStorage')
 
-    const accountMatch = revolutSource.match(/name="account"[\s\S]{0,220}disabled=\{busy \|\| nativeStorage\}/)
-    assert.ok(accountMatch, 'Revolut account CSV file input must be disabled when busy || nativeStorage')
+    const accountMatch = revolutSource.match(
+      /name="account"[\s\S]{0,220}disabled=\{busy \|\| nativeStorage\}/,
+    )
+    assert.ok(
+      accountMatch,
+      'Revolut account CSV file input must be disabled when busy || nativeStorage',
+    )
 
-    const pnlMatch = revolutSource.match(/name="pnl"[\s\S]{0,220}disabled=\{busy \|\| nativeStorage\}/)
+    const pnlMatch = revolutSource.match(
+      /name="pnl"[\s\S]{0,220}disabled=\{busy \|\| nativeStorage\}/,
+    )
     assert.ok(pnlMatch, 'Revolut pnl CSV file input must be disabled when busy || nativeStorage')
   })
 })

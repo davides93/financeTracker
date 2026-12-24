@@ -23,10 +23,13 @@ export function formatAllocationAriaLabel(
   labelPrefix = 'Ripartizione patrimonio',
   emptyLabel = 'Ripartizione patrimonio: nessun saldo positivo',
 ): string {
-  const active = segments.filter(segment => Number.isFinite(segment.pct) && segment.pct > 0)
+  const active = segments.filter((segment) => Number.isFinite(segment.pct) && segment.pct > 0)
   if (active.length === 0) return emptyLabel
   const details = active
-    .map(segment => `${segment.label} ${formatAllocationPct(segment.pct)} (${segment.formattedAmount})`)
+    .map(
+      (segment) =>
+        `${segment.label} ${formatAllocationPct(segment.pct)} (${segment.formattedAmount})`,
+    )
     .join(', ')
   return `${labelPrefix}: ${details}`
 }

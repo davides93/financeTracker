@@ -46,7 +46,15 @@ test('formatItalianDate and formatItalianDateTime safely fall back to trimmed in
   ]
 
   for (const input of invalidInputs) {
-    assert.equal(formatItalianDate(input), input.trim(), `formatItalianDate fallback for ${JSON.stringify(input)}`)
-    assert.equal(formatItalianDateTime(input), input.trim(), `formatItalianDateTime fallback for ${JSON.stringify(input)}`)
+    assert.equal(
+      formatItalianDate(input),
+      input.trim(),
+      `formatItalianDate fallback for ${JSON.stringify(input)}`,
+    )
+    assert.equal(
+      formatItalianDateTime(input),
+      input.trim(),
+      `formatItalianDateTime fallback for ${JSON.stringify(input)}`,
+    )
   }
 })

@@ -21,7 +21,9 @@ describe('ScrollableTableRegion accessibility and table integration', async () =
   })
 
   const { ScrollableTableRegion } = await vite.ssrLoadModule('/src/ScrollableTableRegion.tsx')
-  const { MonthlyBudgetPanel, CategoryManagementPanel } = await vite.ssrLoadModule('/src/CategoriesBudgetsSection.tsx')
+  const { MonthlyBudgetPanel, CategoryManagementPanel } = await vite.ssrLoadModule(
+    '/src/CategoriesBudgetsSection.tsx',
+  )
   const { CsvDiagnostics } = await vite.ssrLoadModule('/src/CsvImportWizard.tsx')
 
   test('ScrollableTableRegion renders focusable region with aria-label and optional className', () => {
@@ -87,14 +89,19 @@ describe('ScrollableTableRegion accessibility and table integration', async () =
     )
 
     assert.ok(
-      html.includes('<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella budget mensile per categoria">'),
+      html.includes(
+        '<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella budget mensile per categoria">',
+      ),
       'MonthlyBudgetPanel must wrap its table in ScrollableTableRegion',
     )
     for (const header of ['Categoria', 'Avanzamento']) {
       assert.ok(html.includes(`<th scope="col">${header}</th>`), `Missing scope="col" on ${header}`)
     }
     for (const numHeader of ['Budget', 'Riporto', 'Speso', 'Residuo']) {
-      assert.ok(html.includes(`<th scope="col" class="num">${numHeader}</th>`), `Missing scope="col" on ${numHeader}`)
+      assert.ok(
+        html.includes(`<th scope="col" class="num">${numHeader}</th>`),
+        `Missing scope="col" on ${numHeader}`,
+      )
     }
   })
 
@@ -104,7 +111,9 @@ describe('ScrollableTableRegion accessibility and table integration', async () =
       movements: [],
       spaces: [],
       categories: [{ id: 'cat-1', name: 'Spesa alimentare', color: 'forest' }],
-      budgets: [{ categoryId: 'cat-1', monthlyLimitCents: 45000, rollover: true, startMonth: '2026-01' }],
+      budgets: [
+        { categoryId: 'cat-1', monthlyLimitCents: 45000, rollover: true, startMonth: '2026-01' },
+      ],
       payeeRules: [{ id: 'rule-1', keyword: 'Esselunga', categoryId: 'cat-1' }],
     }
 
@@ -118,11 +127,15 @@ describe('ScrollableTableRegion accessibility and table integration', async () =
     )
 
     assert.ok(
-      html.includes('<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella categorie e budget mensili">'),
+      html.includes(
+        '<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella categorie e budget mensili">',
+      ),
       'Categories table must use ScrollableTableRegion',
     )
     assert.ok(
-      html.includes('<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella regole automatiche per parola chiave">'),
+      html.includes(
+        '<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella regole automatiche per parola chiave">',
+      ),
       'Payee rules table must use ScrollableTableRegion',
     )
     assert.ok(html.includes('<th scope="col" class="num">Budget mensile</th>'))
@@ -152,13 +165,18 @@ describe('ScrollableTableRegion accessibility and table integration', async () =
     )
 
     assert.ok(
-      html.includes('<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella diagnostica righe saltate">'),
+      html.includes(
+        '<div class="csv-table-scroll" role="region" tabindex="0" aria-label="Tabella diagnostica righe saltate">',
+      ),
       'CsvDiagnostics must wrap its table in ScrollableTableRegion',
     )
   })
 
   test('all six table wrappers use ScrollableTableRegion and PrivateLedger.css styles .csv-table-scroll:focus-visible', () => {
-    const categoriesSrc = readFileSync(new URL('../src/CategoriesBudgetsSection.tsx', import.meta.url), 'utf8')
+    const categoriesSrc = readFileSync(
+      new URL('../src/CategoriesBudgetsSection.tsx', import.meta.url),
+      'utf8',
+    )
     const wizardSrc = readFileSync(new URL('../src/CsvImportWizard.tsx', import.meta.url), 'utf8')
     const cssSrc = readFileSync(new URL('../src/PrivateLedger.css', import.meta.url), 'utf8')
 
@@ -167,10 +185,25 @@ describe('ScrollableTableRegion accessibility and table integration', async () =
     assert.equal((categoriesSrc.match(/<ScrollableTableRegion\b/g) ?? []).length, 3)
     assert.equal((wizardSrc.match(/<ScrollableTableRegion\b/g) ?? []).length, 3)
 
-    assert.ok(cssSrc.includes('.csv-table-scroll:focus-visible'), 'PrivateLedger.css must style .csv-table-scroll:focus-visible')
-    assert.ok(cssSrc.includes('var(--focus-ring-color'), 'Focus ring must use --focus-ring-color token')
-    assert.ok(cssSrc.includes('var(--focus-ring-width'), 'Focus ring must use --focus-ring-width token')
-    assert.ok(cssSrc.includes('var(--focus-ring-offset'), 'Focus ring must use --focus-ring-offset token')
-    assert.ok(cssSrc.includes('var(--focus-halo-color'), 'Focus ring must use --focus-halo-color token')
+    assert.ok(
+      cssSrc.includes('.csv-table-scroll:focus-visible'),
+      'PrivateLedger.css must style .csv-table-scroll:focus-visible',
+    )
+    assert.ok(
+      cssSrc.includes('var(--focus-ring-color'),
+      'Focus ring must use --focus-ring-color token',
+    )
+    assert.ok(
+      cssSrc.includes('var(--focus-ring-width'),
+      'Focus ring must use --focus-ring-width token',
+    )
+    assert.ok(
+      cssSrc.includes('var(--focus-ring-offset'),
+      'Focus ring must use --focus-ring-offset token',
+    )
+    assert.ok(
+      cssSrc.includes('var(--focus-halo-color'),
+      'Focus ring must use --focus-halo-color token',
+    )
   })
 })

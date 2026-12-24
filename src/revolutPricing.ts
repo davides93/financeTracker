@@ -13,10 +13,30 @@ export type Quote = {
   cost_basis_eur?: number
 }
 export type QuoteFile = { as_of: string; quotes: Quote[]; fx_rates?: Record<string, number> }
-export type CostBasisMetrics = { cost_basis_eur?: number; unrealized_gain_eur?: number; return_pct?: number }
-export type ValuationRow = Quote & CostBasisMetrics & { quantity: number; value_native: number; fx_rate: number | null; value_eur: number | null }
-export type CashConversion = { currency: string; amount: number; fx_rate: number | null; value_eur: number | null }
-export type MissingPosition = { broker_ticker: string; currency: string; quantity: string; isin?: string }
+export type CostBasisMetrics = {
+  cost_basis_eur?: number
+  unrealized_gain_eur?: number
+  return_pct?: number
+}
+export type ValuationRow = Quote &
+  CostBasisMetrics & {
+    quantity: number
+    value_native: number
+    fx_rate: number | null
+    value_eur: number | null
+  }
+export type CashConversion = {
+  currency: string
+  amount: number
+  fx_rate: number | null
+  value_eur: number | null
+}
+export type MissingPosition = {
+  broker_ticker: string
+  currency: string
+  quantity: string
+  isin?: string
+}
 export type ValuationAcknowledgments = { stale_quotes?: boolean; snapshot_warnings?: boolean }
 export type Valuation = CostBasisMetrics & {
   as_of: string
@@ -32,7 +52,11 @@ export type Valuation = CostBasisMetrics & {
   stale_quotes: boolean
   snapshot_warnings: boolean
 }
-export type SnapshotSummary = { first_transaction: string; last_transaction: string; transaction_count: number }
+export type SnapshotSummary = {
+  first_transaction: string
+  last_transaction: string
+  transaction_count: number
+}
 export type SavedValuation = {
   value: Valuation
   previousInitialEur: number
@@ -60,7 +84,10 @@ function extractSnapshotSummary(source: unknown): SnapshotSummary | undefined {
   }
   return undefined
 }
-export function getPreviousInitialEur(saved: { previousInitialEur?: number; previousReport?: Report }): number {
+export function getPreviousInitialEur(saved: {
+  previousInitialEur?: number
+  previousReport?: Report
+}): number {
   if (typeof saved.previousInitialEur === 'number' && Number.isFinite(saved.previousInitialEur)) {
     return saved.previousInitialEur
   }
@@ -74,7 +101,8 @@ export function createSavedValuation(
   confirmedAt = new Date().toISOString(),
 ): SavedValuation {
   const rawPrevious = previousReport?.config?.accounts?.revolut?.initial_eur
-  const previousInitialEur = typeof rawPrevious === 'number' && Number.isFinite(rawPrevious) ? rawPrevious : 0
+  const previousInitialEur =
+    typeof rawPrevious === 'number' && Number.isFinite(rawPrevious) ? rawPrevious : 0
   return {
     value,
     previousInitialEur,
@@ -89,7 +117,8 @@ export function createSavedValuation(
 }
 export function normalizeSavedValuation(saved: SavedValuation): SavedValuation {
   const previousInitialEur = getPreviousInitialEur(saved)
-  const snapshotSummary = extractSnapshotSummary(saved.snapshotSummary) ?? extractSnapshotSummary(saved.snapshot)
+  const snapshotSummary =
+    extractSnapshotSummary(saved.snapshotSummary) ?? extractSnapshotSummary(saved.snapshot)
   const normalized: SavedValuation = {
     value: saved.value,
     previousInitialEur,
@@ -111,7 +140,10 @@ export function roundCents(value: number): number {
   return Math.round(value * 100) / 100
 }
 
-export function computeCostBasisMetrics(marketValueEur: number, costBasisEur: number): {
+export function computeCostBasisMetrics(
+  marketValueEur: number,
+  costBasisEur: number,
+): {
   unrealized_gain_eur: number
   return_pct?: number
 } {
@@ -127,12 +159,15 @@ const day = 86400000
 const ISO_CURRENCY_RE = /^[A-Z]{3}$/
 const ISIN_RE = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/
 const MIC_RE = /^[A-Z0-9]{4}$/
-export function buildQuoteTemplate(snapshot: RevolutSnapshot, today = new Date().toISOString().slice(0, 10)): QuoteFile {
+export function buildQuoteTemplate(
+  snapshot: RevolutSnapshot,
+  today = new Date().toISOString().slice(0, 10),
+): QuoteFile {
   return {
     as_of: today,
     quotes: snapshot.positions
-      .filter(p => p.open)
-      .map(p => ({
+      .filter((p) => p.open)
+      .map((p) => ({
         broker_ticker: p.broker_ticker,
         isin: p.isin ?? 'SOSTITUISCI_ISIN_12_CARATTERI',
         ticker: 'SOSTITUISCI_TICKER_MERCATO',
@@ -220,14 +255,20 @@ export function validateFxRates(fxRates: unknown): Record<string, number> | unde
   return result
 }
 
-function resolveFxRate(fxRates: Record<string, number> | undefined, currency: string): number | null {
+function resolveFxRate(
+  fxRates: Record<string, number> | undefined,
+  currency: string,
+): number | null {
   if (currency === 'EUR') return 1
   if (!fxRates || !Object.hasOwn(fxRates, currency)) return null
   const rate = fxRates[currency]
   return typeof rate === 'number' && Number.isFinite(rate) && rate > 0 ? rate : null
 }
 
-export function parseQuotes(text: string, today = new Date().toISOString().slice(0, 10)): QuoteFile {
+export function parseQuotes(
+  text: string,
+  today = new Date().toISOString().slice(0, 10),
+): QuoteFile {
   if (text.length > 500000) throw new Error('File quotazioni troppo grande (massimo 500 KB).')
   let parsed: unknown
   try {
@@ -256,12 +297,17 @@ export function parseQuotes(text: string, today = new Date().toISOString().slice
   for (let index = 0; index < file.quotes.length; index++) {
     const raw = file.quotes[index] as unknown
     const position = index + 1
-    const rawTicker = raw && typeof raw === 'object' && !Array.isArray(raw) && typeof (raw as Record<string, unknown>).broker_ticker === 'string'
-      ? ((raw as Record<string, unknown>).broker_ticker as string).trim()
-      : ''
-    const label = rawTicker.length > 0 && rawTicker.length <= 100
-      ? `Quotazione #${position} (${rawTicker})`
-      : `Quotazione #${position}`
+    const rawTicker =
+      raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      typeof (raw as Record<string, unknown>).broker_ticker === 'string'
+        ? ((raw as Record<string, unknown>).broker_ticker as string).trim()
+        : ''
+    const label =
+      rawTicker.length > 0 && rawTicker.length <= 100
+        ? `Quotazione #${position} (${rawTicker})`
+        : `Quotazione #${position}`
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error(`${label}: formato non valido.`)
     }
@@ -276,7 +322,9 @@ export function parseQuotes(text: string, today = new Date().toISOString().slice
       throw new Error(`${label}: ticker mancante o non valido.`)
     }
     if (!isNonEmptyBoundedString(q.market) || !MIC_RE.test(q.market)) {
-      throw new Error(`${label}: codice di borsa non valido (atteso codice a 4 caratteri, es. XMIL).`)
+      throw new Error(
+        `${label}: codice di borsa non valido (atteso codice a 4 caratteri, es. XMIL).`,
+      )
     }
     if (!isNonEmptyBoundedString(q.currency) || !isValidCurrencyCode(q.currency)) {
       throw new Error(`${label}: valuta non valida (atteso codice ISO a 3 lettere, es. EUR o USD).`)
@@ -284,7 +332,12 @@ export function parseQuotes(text: string, today = new Date().toISOString().slice
     if (typeof q.price !== 'number' || !Number.isFinite(q.price) || q.price <= 0) {
       throw new Error(`${label}: prezzo non valido (atteso un numero positivo).`)
     }
-    if (q.cost_basis_eur !== undefined && (typeof q.cost_basis_eur !== 'number' || !Number.isFinite(q.cost_basis_eur) || q.cost_basis_eur < 0)) {
+    if (
+      q.cost_basis_eur !== undefined &&
+      (typeof q.cost_basis_eur !== 'number' ||
+        !Number.isFinite(q.cost_basis_eur) ||
+        q.cost_basis_eur < 0)
+    ) {
       throw new Error(`${label}: costo di carico non valido (atteso un numero non negativo).`)
     }
     if (!isNonEmptyBoundedString(q.source) || !/^https:\/\//.test(q.source)) {
@@ -304,16 +357,25 @@ export function parseQuotes(text: string, today = new Date().toISOString().slice
     }
     const key = `${q.broker_ticker}:${q.currency}`
     if (keys.has(key)) {
-      throw new Error(`${label}: quotazione duplicata per ticker ${q.broker_ticker} e valuta ${q.currency}.`)
+      throw new Error(
+        `${label}: quotazione duplicata per ticker ${q.broker_ticker} e valuta ${q.currency}.`,
+      )
     }
     keys.add(key)
   }
-  return fx_rates ? { as_of: file.as_of, quotes: file.quotes, fx_rates } : { as_of: file.as_of, quotes: file.quotes }
+  return fx_rates
+    ? { as_of: file.as_of, quotes: file.quotes, fx_rates }
+    : { as_of: file.as_of, quotes: file.quotes }
 }
 
-export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today = new Date().toISOString().slice(0, 10)): Valuation {
+export function valueRevolut(
+  snapshot: RevolutSnapshot,
+  quotes: QuoteFile,
+  today = new Date().toISOString().slice(0, 10),
+): Valuation {
   const blockers: string[] = []
-  if (quotes.as_of < snapshot.last_transaction.slice(0, 10)) blockers.push('Le quotazioni precedono gli ultimi movimenti.')
+  if (quotes.as_of < snapshot.last_transaction.slice(0, 10))
+    blockers.push('Le quotazioni precedono gli ultimi movimenti.')
   const stale_quotes = Date.parse(today) - Date.parse(quotes.as_of) > 7 * day
   const snapshot_warnings = snapshot.warnings.length > 0
   const missing: string[] = []
@@ -323,21 +385,29 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
   const rows: ValuationRow[] = []
   const seen = new Set<string>()
 
-  for (const p of snapshot.positions.filter(p => p.open)) {
+  for (const p of snapshot.positions.filter((p) => p.open)) {
     const quantity = Number(p.quantity)
     if (p.currency !== 'EUR') {
       const rate = resolveFxRate(quotes.fx_rates, p.currency)
       if (rate === null) missingFxSet.add(p.currency)
       else usedFxRates[p.currency] = rate
     }
-    const q = quotes.quotes.find(q => q.broker_ticker === p.broker_ticker && q.currency === p.currency)
+    const q = quotes.quotes.find(
+      (q) => q.broker_ticker === p.broker_ticker && q.currency === p.currency,
+    )
     if (!q || !Number.isFinite(quantity) || quantity <= 0) {
       missing.push(`${p.broker_ticker} (${p.currency})`)
-      missing_positions.push({ broker_ticker: p.broker_ticker, currency: p.currency, quantity: p.quantity, ...(p.isin ? { isin: p.isin } : {}) })
+      missing_positions.push({
+        broker_ticker: p.broker_ticker,
+        currency: p.currency,
+        quantity: p.quantity,
+        ...(p.isin ? { isin: p.isin } : {}),
+      })
       continue
     }
     const key = `${q.isin}:${q.market}`
-    if (seen.has(key)) blockers.push('Più posizioni associate allo stesso ISIN e mercato: riconciliare.')
+    if (seen.has(key))
+      blockers.push('Più posizioni associate allo stesso ISIN e mercato: riconciliare.')
     seen.add(key)
     const value_native = quantity * q.price
     const fx_rate = resolveFxRate(quotes.fx_rates, q.currency)
@@ -350,7 +420,8 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
     } else if (rawCostBasis !== undefined) {
       row.cost_basis_eur = roundCents(rawCostBasis)
       // Senza cambio non esiste un controvalore in euro: il costo resta, il rendimento no.
-      if (value_eur !== null) Object.assign(row, computeCostBasisMetrics(value_eur, row.cost_basis_eur))
+      if (value_eur !== null)
+        Object.assign(row, computeCostBasisMetrics(value_eur, row.cost_basis_eur))
     }
     rows.push(row)
   }
@@ -363,7 +434,8 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
       blockers.push('Cassa non valida.')
     } else if (currency === 'EUR') {
       cash_eur += cash
-      if (cash !== 0) cash_breakdown.push({ currency: 'EUR', amount: cash, fx_rate: 1, value_eur: cash })
+      if (cash !== 0)
+        cash_breakdown.push({ currency: 'EUR', amount: cash, fx_rate: 1, value_eur: cash })
     } else if (cash !== 0) {
       const rate = resolveFxRate(quotes.fx_rates, currency)
       if (rate === null) {
@@ -386,12 +458,16 @@ export function valueRevolut(snapshot: RevolutSnapshot, quotes: QuoteFile, today
   const total_eur = roundCents(cash_eur + rows.reduce((sum, row) => sum + (row.value_eur ?? 0), 0))
   if (!Number.isFinite(total_eur) || total_eur < 0) blockers.push('Totale non valido.')
 
-  const hasCompleteCostBasis = missing_fx.length === 0 && (rows.length > 0
-    ? rows.every(row => row.cost_basis_eur !== undefined)
-    : cash_eur >= 0 && missing.length === 0)
+  const hasCompleteCostBasis =
+    missing_fx.length === 0 &&
+    (rows.length > 0
+      ? rows.every((row) => row.cost_basis_eur !== undefined)
+      : cash_eur >= 0 && missing.length === 0)
   let costMetrics: CostBasisMetrics = {}
   if (hasCompleteCostBasis && Number.isFinite(total_eur) && total_eur >= 0 && cash_eur >= 0) {
-    const cost_basis_eur = roundCents(cash_eur + rows.reduce((sum, row) => sum + (row.cost_basis_eur ?? 0), 0))
+    const cost_basis_eur = roundCents(
+      cash_eur + rows.reduce((sum, row) => sum + (row.cost_basis_eur ?? 0), 0),
+    )
     costMetrics = { cost_basis_eur, ...computeCostBasisMetrics(total_eur, cost_basis_eur) }
   }
 
@@ -433,7 +509,12 @@ export function recalculateScenarios(
   const checkpoints = new Set(Array.from({ length: 61 }, (_, i) => monthDate(start, i)))
   const events: Record<string, Record<string, number>> = {}
   for (const [key, account] of Object.entries(accounts)) {
-    if ([account.initial_eur, account.monthly_eur ?? 0, account.weekly_eur ?? 0].some(n => !Number.isFinite(n) || n < 0)) throw new Error('Saldo o PAC non valido.')
+    if (
+      [account.initial_eur, account.monthly_eur ?? 0, account.weekly_eur ?? 0].some(
+        (n) => !Number.isFinite(n) || n < 0,
+      )
+    )
+      throw new Error('Saldo o PAC non valido.')
     events[key] = {}
     for (let i = 1; i <= 60; i++) events[key][monthDate(start, i)] = account.monthly_eur ?? 0
     for (let t = +start + 7 * day; t <= Date.parse(end); t += 7 * day) {
@@ -443,56 +524,77 @@ export function recalculateScenarios(
     for (const [date, amount] of Object.entries(events[key])) if (amount) checkpoints.add(date)
   }
 
-  const scenarioRateMap: Record<string, Record<string, number>> = existingResults && Object.keys(existingResults).length > 0
-    ? Object.fromEntries(Object.entries(existingResults).map(([name, scenario]) => {
-        const rates: Record<string, number> = {}
-        const fallbackRate = DEFAULT_SCENARIO_RATES[name] ?? 0
-        for (const key of accountKeys) {
-          if (Object.hasOwn(scenario.rates, key)) {
-            rates[key] = scenario.rates[key]
-          } else if (options?.fillMissingRates) {
-            rates[key] = fallbackRate
+  const scenarioRateMap: Record<string, Record<string, number>> = existingResults &&
+  Object.keys(existingResults).length > 0
+    ? Object.fromEntries(
+        Object.entries(existingResults).map(([name, scenario]) => {
+          const rates: Record<string, number> = {}
+          const fallbackRate = DEFAULT_SCENARIO_RATES[name] ?? 0
+          for (const key of accountKeys) {
+            if (Object.hasOwn(scenario.rates, key)) {
+              rates[key] = scenario.rates[key]
+            } else if (options?.fillMissingRates) {
+              rates[key] = fallbackRate
+            }
           }
-        }
-        return [name, rates]
-      }))
-    : Object.fromEntries(Object.entries(DEFAULT_SCENARIO_RATES).map(([name, rate]) => [
-        name,
-        Object.fromEntries(accountKeys.map(key => [key, rate])),
-      ]))
+          return [name, rates]
+        }),
+      )
+    : Object.fromEntries(
+        Object.entries(DEFAULT_SCENARIO_RATES).map(([name, rate]) => [
+          name,
+          Object.fromEntries(accountKeys.map((key) => [key, rate])),
+        ]),
+      )
 
-  return Object.fromEntries(Object.entries(scenarioRateMap).map(([name, rates]) => {
-    const balances = Object.fromEntries(Object.entries(accounts).map(([k, a]) => [k, a.initial_eur]))
-    const initial = Object.values(balances).reduce((a, b) => a + b, 0)
-    let contributed = 0, previous = +start
-    for (const key of accountKeys) if (!Number.isFinite(rates[key]) || rates[key] <= -1) throw new Error('Tasso mancante o non valido.')
-    const path = [...checkpoints].sort().map(date => {
-      const dt = (Date.parse(date) - previous) / day / 365.25
-      for (const key of accountKeys) {
-        const payment = events[key][date] ?? 0
-        balances[key] = balances[key] * (1 + rates[key]) ** dt + payment
-        contributed += payment
-      }
-      previous = Date.parse(date)
-      const total_eur = Object.values(balances).reduce((a, b) => a + b, 0)
-      if (!Number.isFinite(total_eur)) throw new Error('Scenario fuori intervallo.')
-      return { date, total_eur, capital_without_returns_eur: initial + contributed }
-    })
-    return [name, { rates, path, final: path[path.length - 1] }]
-  }))
+  return Object.fromEntries(
+    Object.entries(scenarioRateMap).map(([name, rates]) => {
+      const balances = Object.fromEntries(
+        Object.entries(accounts).map(([k, a]) => [k, a.initial_eur]),
+      )
+      const initial = Object.values(balances).reduce((a, b) => a + b, 0)
+      let contributed = 0,
+        previous = +start
+      for (const key of accountKeys)
+        if (!Number.isFinite(rates[key]) || rates[key] <= -1)
+          throw new Error('Tasso mancante o non valido.')
+      const path = [...checkpoints].sort().map((date) => {
+        const dt = (Date.parse(date) - previous) / day / 365.25
+        for (const key of accountKeys) {
+          const payment = events[key][date] ?? 0
+          balances[key] = balances[key] * (1 + rates[key]) ** dt + payment
+          contributed += payment
+        }
+        previous = Date.parse(date)
+        const total_eur = Object.values(balances).reduce((a, b) => a + b, 0)
+        if (!Number.isFinite(total_eur)) throw new Error('Scenario fuori intervallo.')
+        return { date, total_eur, capital_without_returns_eur: initial + contributed }
+      })
+      return [name, { rates, path, final: path[path.length - 1] }]
+    }),
+  )
 }
 
-export function applyValuation(report: Report | undefined, value: Valuation, acknowledgments: ValuationAcknowledgments = {}): Report {
+export function applyValuation(
+  report: Report | undefined,
+  value: Valuation,
+  acknowledgments: ValuationAcknowledgments = {},
+): Report {
   if (value.blockers.length) throw new Error('Valorizzazione incompleta o bloccata.')
-  if (value.stale_quotes && !acknowledgments.stale_quotes) throw new Error('Conferma esplicitamente l’uso di quotazioni più vecchie di sette giorni.')
-  if (value.snapshot_warnings && !acknowledgments.snapshot_warnings) throw new Error('Conferma esplicitamente di aver verificato gli eventi societari (come frazionamenti o dividendi) o le anomalie dello storico Revolut.')
-  const costFields = value.cost_basis_eur !== undefined
-    ? {
-        cost_basis_eur: value.cost_basis_eur,
-        unrealized_gain_eur: value.unrealized_gain_eur,
-        ...(value.return_pct !== undefined ? { return_pct: value.return_pct } : {}),
-      }
-    : {}
+  if (value.stale_quotes && !acknowledgments.stale_quotes)
+    throw new Error('Conferma esplicitamente l’uso di quotazioni più vecchie di sette giorni.')
+  if (value.snapshot_warnings && !acknowledgments.snapshot_warnings)
+    throw new Error(
+      'Conferma esplicitamente di aver verificato gli eventi societari (come frazionamenti o dividendi) o le anomalie dello storico Revolut.',
+    )
+  const costFields =
+    value.cost_basis_eur !== undefined
+      ? {
+          cost_basis_eur: value.cost_basis_eur,
+          unrealized_gain_eur: value.unrealized_gain_eur,
+          ...(value.return_pct !== undefined ? { return_pct: value.return_pct } : {}),
+        }
+      : {}
   if (!report) {
     const accounts: Record<string, Account> = {
       revolut: {
@@ -508,7 +610,8 @@ export function applyValuation(report: Report | undefined, value: Valuation, ack
       audit: { snapshot_cash_difference_eur: null },
     }
   }
-  if (Object.values(report.config.accounts).some(a => a.as_of > value.as_of)) throw new Error('La data delle quotazioni precede un conto nel rapporto.')
+  if (Object.values(report.config.accounts).some((a) => a.as_of > value.as_of))
+    throw new Error('La data delle quotazioni precede un conto nel rapporto.')
   const hadRevolut = Object.hasOwn(report.config.accounts, 'revolut')
   const existingRevolut = report.config.accounts.revolut
   const nextRevolut: Account = {
@@ -526,6 +629,8 @@ export function applyValuation(report: Report | undefined, value: Valuation, ack
     ...report.config.accounts,
     revolut: nextRevolut,
   }
-  const results = recalculateScenarios(accounts, value.as_of, report.results, { fillMissingRates: !hadRevolut })
+  const results = recalculateScenarios(accounts, value.as_of, report.results, {
+    fillMissingRates: !hadRevolut,
+  })
   return { ...report, config: { accounts }, results }
 }

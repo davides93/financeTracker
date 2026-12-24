@@ -29,7 +29,7 @@ export async function probeLocalCopilotAvailability({
     if (response.status !== 200) return false
     const contentType = response.headers.get('content-type') ?? ''
     if (!contentType.toLowerCase().includes('application/json')) return false
-    const payload = await response.json() as { status?: unknown }
+    const payload = (await response.json()) as { status?: unknown }
     return payload?.status === 'ok'
   } catch {
     return false
@@ -81,7 +81,10 @@ export function formatPortfolioCopilotScope({
   return `Contesto: ${accountCount} ${accountCount === 1 ? 'conto investimento' : 'conti investimento'} e ${scenarioPart}`
 }
 
-export function prepareCopilotContext(rawContext: string, scopeLabel: string): PreparedCopilotContext {
+export function prepareCopilotContext(
+  rawContext: string,
+  scopeLabel: string,
+): PreparedCopilotContext {
   const truncated = rawContext.length > MAX_COPILOT_CONTEXT_CHARS
   const context = truncated ? rawContext.slice(0, MAX_COPILOT_CONTEXT_CHARS) : rawContext
   const limitLabel = 'limite 5.000 caratteri'

@@ -1,5 +1,6 @@
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
-const ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
+const ISO_DATETIME_RE =
+  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
 
 const italianDateFormatter = new Intl.DateTimeFormat('it-IT', {
   day: '2-digit',
@@ -36,7 +37,11 @@ export function formatItalianDate(value: string): string {
 
   const dateMatch = ISO_DATE_RE.exec(trimmed)
   if (dateMatch) {
-    const parsed = parseValidUtcDate(Number(dateMatch[1]), Number(dateMatch[2]), Number(dateMatch[3]))
+    const parsed = parseValidUtcDate(
+      Number(dateMatch[1]),
+      Number(dateMatch[2]),
+      Number(dateMatch[3]),
+    )
     return parsed ? italianDateFormatter.format(parsed) : trimmed
   }
 
@@ -73,7 +78,11 @@ export function formatItalianDateTime(value: string): string {
 
   const dateMatch = ISO_DATE_RE.exec(trimmed)
   if (dateMatch) {
-    const parsed = parseValidUtcDate(Number(dateMatch[1]), Number(dateMatch[2]), Number(dateMatch[3]))
+    const parsed = parseValidUtcDate(
+      Number(dateMatch[1]),
+      Number(dateMatch[2]),
+      Number(dateMatch[3]),
+    )
     return parsed ? italianDateFormatter.format(parsed) : trimmed
   }
 

@@ -8,7 +8,13 @@ import { ForecastStudio } from './ForecastStudio'
 import { VaultGate } from './VaultGate'
 import type { Ledger, unlockVault } from './ledgerVault'
 import { createSampleLedger } from './sampleLedger'
-import { emptyHistory, popRedo, popUndo, pushHistory, updateHistorySnapshots } from './ledgerOperations'
+import {
+  emptyHistory,
+  popRedo,
+  popUndo,
+  pushHistory,
+  updateHistorySnapshots,
+} from './ledgerOperations'
 import type { LedgerHistory } from './ledgerOperations'
 import { probeLocalCopilotAvailability } from './localCopilotModel'
 import { nativeStorage } from './vaultStorage'
@@ -20,7 +26,14 @@ import type { IconName } from './Icon'
 
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 
-const navItems: [string, IconName][] = [['Panoramica', 'home'], ['Conti', 'wallet'], ['Spese', 'pie'], ['Portafoglio', 'chart'], ['Condivisi', 'users'], ['Previsioni', 'sparkle']]
+const navItems: [string, IconName][] = [
+  ['Panoramica', 'home'],
+  ['Conti', 'wallet'],
+  ['Spese', 'pie'],
+  ['Portafoglio', 'chart'],
+  ['Condivisi', 'users'],
+  ['Previsioni', 'sparkle'],
+]
 const MOBILE_QUERY = '(max-width: 760px)'
 const TOAST_DURATION_MS = 6000
 const BUSY_RETRY_MS = 25
@@ -36,7 +49,7 @@ type VaultFocusTarget = 'portfolio' | 'ledger-unlocked' | 'vault-locked' | null
 function App() {
   const demo = import.meta.env.MODE === 'demo'
   const [activeNav, setActiveNav] = useState(demo ? 'Spese' : 'Panoramica')
-  const [vault, setVault] = useState<Vault | undefined>(() => demo ? demoVault() : undefined)
+  const [vault, setVault] = useState<Vault | undefined>(() => (demo ? demoVault() : undefined))
   const [vaultFocus, setVaultFocus] = useState<VaultFocusTarget>(null)
   const [isDemo, setIsDemo] = useState(false)
   const [toast, setToast] = useState<{ id: number; message: string } | null>(null)
@@ -51,7 +64,7 @@ function App() {
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia(MOBILE_QUERY).matches
-      : false
+      : false,
   )
   const [menuOpen, setMenuOpen] = useState(false)
   const drawerOpen = !locked && menuOpen
@@ -65,21 +78,28 @@ function App() {
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const workspaceRef = useRef<HTMLElement>(null)
 
-  const handleUnlock = useCallback((unlocked: Vault) => {
-    const cleared = emptyHistory()
-    if (!vaultRef.current) {
-      setVaultFocus(activeNav === 'Portafoglio' || activeNav === 'Previsioni' ? 'portfolio' : 'ledger-unlocked')
-    }
-    vaultRef.current = unlocked
-    historyRef.current = cleared
-    setMenuOpen(false)
-    setVault(unlocked)
-    setIsDemo(false)
-    setHistory(cleared)
-    setStatusNotice('')
-    setStatusError('')
-    setToast(null)
-  }, [activeNav])
+  const handleUnlock = useCallback(
+    (unlocked: Vault) => {
+      const cleared = emptyHistory()
+      if (!vaultRef.current) {
+        setVaultFocus(
+          activeNav === 'Portafoglio' || activeNav === 'Previsioni'
+            ? 'portfolio'
+            : 'ledger-unlocked',
+        )
+      }
+      vaultRef.current = unlocked
+      historyRef.current = cleared
+      setMenuOpen(false)
+      setVault(unlocked)
+      setIsDemo(false)
+      setHistory(cleared)
+      setStatusNotice('')
+      setStatusError('')
+      setToast(null)
+    },
+    [activeNav],
+  )
 
   const handleLock = useCallback(() => {
     const cleared = emptyHistory()
@@ -161,7 +181,7 @@ function App() {
   const saveLedgerUpdate = useCallback((updater: (current: Ledger) => Ledger, label?: string) => {
     const save = vaultRef.current?.save
     const task = saveQueueRef.current.then(async () => {
-      while (busyRef.current) await new Promise(resolve => setTimeout(resolve, BUSY_RETRY_MS))
+      while (busyRef.current) await new Promise((resolve) => setTimeout(resolve, BUSY_RETRY_MS))
       const currentVault = vaultRef.current
       if (!currentVault || currentVault.save !== save) return
       busyRef.current = true
@@ -246,7 +266,13 @@ function App() {
     if (!vault) return
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
         return
       }
       const mod = (event.metaKey || event.ctrlKey) && !event.altKey
@@ -273,10 +299,12 @@ function App() {
   useEffect(() => {
     if (nativeStorage) return
     let active = true
-    void probeLocalCopilotAvailability({ nativeStorage }).then(available => {
+    void probeLocalCopilotAvailability({ nativeStorage }).then((available) => {
       if (active) setCopilotAvailable(available)
     })
-    return () => { active = false }
+    return () => {
+      active = false
+    }
   }, [])
 
   useEffect(() => {
@@ -308,7 +336,7 @@ function App() {
 
   const clearVaultFocus = useCallback(() => setVaultFocus(null), [])
 
-  const toggleCopilot = useCallback(() => setCopilotOpen(open => !open), [])
+  const toggleCopilot = useCallback(() => setCopilotOpen((open) => !open), [])
   const closeCopilot = useCallback(() => setCopilotOpen(false), [])
 
   const navigateTo = useCallback((target: string) => {
@@ -338,12 +366,23 @@ function App() {
     await commitLedger({ ...currentVault.ledger, ...patch }, label)
   }
   const brandButton = (
-    <button type="button" className="brand" disabled={locked} onClick={() => selectNav('Panoramica')} aria-label="Orizzonte, vai alla panoramica">
-      <span className="brand-mark" />Orizzonte
+    <button
+      type="button"
+      className="brand"
+      disabled={locked}
+      onClick={() => selectNav('Panoramica')}
+      aria-label="Orizzonte, vai alla panoramica"
+    >
+      <span className="brand-mark" />
+      Orizzonte
     </button>
   )
 
-  const profileStatus = isDemo ? 'Modalità esempio' : vault ? 'Archivio aperto' : 'Accesso e privacy'
+  const profileStatus = isDemo
+    ? 'Modalità esempio'
+    : vault
+      ? 'Archivio aperto'
+      : 'Accesso e privacy'
   const profileButton = (
     <button
       type="button"
@@ -357,12 +396,19 @@ function App() {
         <Icon name="lock" />
         {vault && <span className="vault-status-dot" aria-hidden="true" />}
       </span>
-      <span><strong>Profilo</strong><small>{profileStatus}</small></span>
+      <span>
+        <strong>Profilo</strong>
+        <small>{profileStatus}</small>
+      </span>
     </button>
   )
 
   const navDrawer = (
-    <nav id="primary-nav" aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'} hidden={isMobile && !drawerOpen}>
+    <nav
+      id="primary-nav"
+      aria-label={locked ? 'Navigazione principale (bloccata)' : 'Navigazione principale'}
+      hidden={isMobile && !drawerOpen}
+    >
       {navItems.map(([label, icon]) => (
         <button
           key={label}
@@ -374,83 +420,109 @@ function App() {
         >
           <Icon name={icon} />
           <span className="nav-label">{label}</span>
-          {locked && <span className="nav-lock" aria-hidden="true"><Icon name="lock" size={14} /></span>}
+          {locked && (
+            <span className="nav-lock" aria-hidden="true">
+              <Icon name="lock" size={14} />
+            </span>
+          )}
         </button>
       ))}
     </nav>
   )
 
-  return <div className="app-shell">
-    <a href="#main-content" className="skip-link">Salta al contenuto principale</a>
-    <aside className="sidebar">
-      {isMobile ? (
-        <>
-          <div className="sidebar-bar">
+  return (
+    <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Salta al contenuto principale
+      </a>
+      <aside className="sidebar">
+        {isMobile ? (
+          <>
+            <div className="sidebar-bar">
+              {brandButton}
+              {locked ? (
+                <span className="sidebar-lock-badge">
+                  <Icon name="lock" size={14} />
+                  <span>Archivio bloccato</span>
+                </span>
+              ) : (
+                <div className="sidebar-actions">
+                  {profileButton}
+                  <button
+                    ref={menuButtonRef}
+                    type="button"
+                    className="menu-toggle"
+                    aria-expanded={drawerOpen}
+                    aria-controls="primary-nav"
+                    onClick={() => setMenuOpen((open) => !open)}
+                  >
+                    <Icon name={drawerOpen ? 'close' : 'menu'} size={16} />
+                    <span>Menu</span>
+                  </button>
+                </div>
+              )}
+            </div>
+            {!locked && navDrawer}
+          </>
+        ) : (
+          <>
             {brandButton}
-            {locked ? (
-              <span className="sidebar-lock-badge">
-                <Icon name="lock" size={14} />
-                <span>Archivio bloccato</span>
-              </span>
-            ) : (
-              <div className="sidebar-actions">
-                {profileButton}
-                <button
-                  ref={menuButtonRef}
-                  type="button"
-                  className="menu-toggle"
-                  aria-expanded={drawerOpen}
-                  aria-controls="primary-nav"
-                  onClick={() => setMenuOpen(open => !open)}
-                >
-                  <Icon name={drawerOpen ? 'close' : 'menu'} size={16} />
-                  <span>Menu</span>
-                </button>
-              </div>
-            )}
+            {navDrawer}
+            <div className="sidebar-footer">
+              {locked && <p className="sidebar-lock-note">Sblocca l’archivio per navigare</p>}
+              {profileButton}
+            </div>
+          </>
+        )}
+      </aside>
+      <main id="main-content" className="workspace" ref={workspaceRef} tabIndex={-1}>
+        {demo && (
+          <p role="status">
+            Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.
+          </p>
+        )}
+        {vault && toast && (
+          <div className="status-toast" role="status" aria-live="polite">
+            <div className="status-toast-content">
+              <svg
+                aria-hidden="true"
+                className="status-toast-icon"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+              </svg>
+              <span>{toast.message}</span>
+            </div>
+            <button
+              type="button"
+              className="status-toast-close"
+              aria-label="Chiudi notifica"
+              onClick={() => setToast(null)}
+            >
+              <Icon name="close" size={16} />
+            </button>
           </div>
-          {!locked && navDrawer}
-        </>
-      ) : (
-        <>
-          {brandButton}
-          {navDrawer}
-          <div className="sidebar-footer">
-            {locked && <p className="sidebar-lock-note">Sblocca l’archivio per navigare</p>}
-            {profileButton}
-          </div>
-        </>
-      )}
-    </aside>
-    <main id="main-content" className="workspace" ref={workspaceRef} tabIndex={-1}>
-      {demo && <p role="status">Demo · dati di esempio. Le modifiche durano fino alla chiusura della pagina.</p>}
-      {vault && toast && (
-        <div className="status-toast" role="status" aria-live="polite">
-          <div className="status-toast-content">
-            <svg aria-hidden="true" className="status-toast-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
-            </svg>
-            <span>{toast.message}</span>
-          </div>
-          <button
-            type="button"
-            className="status-toast-close"
-            aria-label="Chiudi notifica"
-            onClick={() => setToast(null)}
-          >
-            <Icon name="close" size={16} />
-          </button>
-        </div>
-      )}
-      {!vault
-        ? demo ? <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button> : <VaultGate
-            onUnlock={handleUnlock}
-            focusHeading={vaultFocus === 'vault-locked'}
-            onFocusHandled={clearVaultFocus}
-            onStartDemo={startDemo}
-          />
-        : activeNav === 'Previsioni'
-        ? <ForecastStudio
+        )}
+        {!vault ? (
+          demo ? (
+            <button onClick={() => handleUnlock(demoVault())}>Riavvia demo</button>
+          ) : (
+            <VaultGate
+              onUnlock={handleUnlock}
+              focusHeading={vaultFocus === 'vault-locked'}
+              onFocusHandled={clearVaultFocus}
+              onStartDemo={startDemo}
+            />
+          )
+        ) : activeNav === 'Previsioni' ? (
+          <ForecastStudio
             ledger={vault.ledger}
             save={saveLedgerUpdate}
             saving={saving}
@@ -465,16 +537,47 @@ function App() {
             onToggleCopilot={toggleCopilot}
             onCloseCopilot={closeCopilot}
           />
-        : activeNav === 'Portafoglio'
-        ? <div className="investment"><Portfolio showForecast={false} copilotAvailable={copilotAvailable} copilotOpen={copilotOpen} onToggleCopilot={toggleCopilot} onCloseCopilot={closeCopilot} report={vault.ledger.portfolio} isDemo={isDemo} onExitDemo={exitDemo} onNavigate={navigateTo} onLock={handleLock} onNotify={notify} focusHeading={vaultFocus === 'portfolio'} onFocusHandled={clearVaultFocus} manualAccounts={vault.ledger.manualPortfolio ?? []}
-            save={(portfolio, manualPortfolio) => saveLedgerPatch({ portfolio, ...(manualPortfolio && { manualPortfolio }) }, 'Report portafoglio aggiornato.')}
-            saveManualPortfolio={(manualPortfolio, portfolio) => saveLedgerPatch({ manualPortfolio, portfolio }, 'Portafoglio aggiornato.')}
-            revolutSnapshot={vault.ledger.revolutInvestments}
-            revolutValuation={vault.ledger.revolutValuation}
-            saveRevolutSnapshot={revolutInvestments => saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')}
-            saveRevolutValuation={(portfolio, revolutValuation, manualPortfolio) => saveLedgerPatch({ portfolio, revolutValuation, ...(manualPortfolio && { manualPortfolio }) }, 'Valorizzazione Revolut salvata.')} />
-        </div>
-        : <PrivateLedger
+        ) : activeNav === 'Portafoglio' ? (
+          <div className="investment">
+            <Portfolio
+              showForecast={false}
+              copilotAvailable={copilotAvailable}
+              copilotOpen={copilotOpen}
+              onToggleCopilot={toggleCopilot}
+              onCloseCopilot={closeCopilot}
+              report={vault.ledger.portfolio}
+              isDemo={isDemo}
+              onExitDemo={exitDemo}
+              onNavigate={navigateTo}
+              onLock={handleLock}
+              onNotify={notify}
+              focusHeading={vaultFocus === 'portfolio'}
+              onFocusHandled={clearVaultFocus}
+              manualAccounts={vault.ledger.manualPortfolio ?? []}
+              save={(portfolio, manualPortfolio) =>
+                saveLedgerPatch(
+                  { portfolio, ...(manualPortfolio && { manualPortfolio }) },
+                  'Report portafoglio aggiornato.',
+                )
+              }
+              saveManualPortfolio={(manualPortfolio, portfolio) =>
+                saveLedgerPatch({ manualPortfolio, portfolio }, 'Portafoglio aggiornato.')
+              }
+              revolutSnapshot={vault.ledger.revolutInvestments}
+              revolutValuation={vault.ledger.revolutValuation}
+              saveRevolutSnapshot={(revolutInvestments) =>
+                saveLedgerPatch({ revolutInvestments }, 'Snapshot Revolut aggiornato.')
+              }
+              saveRevolutValuation={(portfolio, revolutValuation, manualPortfolio) =>
+                saveLedgerPatch(
+                  { portfolio, revolutValuation, ...(manualPortfolio && { manualPortfolio }) },
+                  'Valorizzazione Revolut salvata.',
+                )
+              }
+            />
+          </div>
+        ) : (
+          <PrivateLedger
             page={activeNav}
             vault={vault}
             isDemo={isDemo}
@@ -495,14 +598,19 @@ function App() {
             onRedo={handleRedo}
             statusNotice={statusNotice}
             statusError={statusError}
-            onDismissStatus={() => { setStatusNotice(''); setStatusError('') }}
+            onDismissStatus={() => {
+              setStatusNotice('')
+              setStatusError('')
+            }}
             copilotAvailable={copilotAvailable}
             copilotOpen={copilotOpen}
             onToggleCopilot={toggleCopilot}
             onCloseCopilot={closeCopilot}
-          />}
-    </main>
-  </div>
+          />
+        )}
+      </main>
+    </div>
+  )
 }
 
 export default App

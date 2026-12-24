@@ -21,7 +21,7 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 function relativeLuminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map(channel => {
+  const [r, g, b] = hexToRgb(hex).map((channel) => {
     const s = channel / 255
     return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
   })
@@ -43,9 +43,27 @@ function readCssToken(css: string, tokenName: string): string {
 
 test('formatAllocationAriaLabel handles single-segment allocation', () => {
   const segments: AllocationSegment[] = [
-    { id: 'bank', label: 'Liquidità conti', pct: 0, formattedAmount: '0,00 €', color: 'var(--bar-seg-bank)' },
-    { id: 'investments', label: 'Investimenti', pct: 100, formattedAmount: '10.050,00 €', color: 'var(--bar-seg-investments)' },
-    { id: 'shared', label: 'Spazi condivisi', pct: 0, formattedAmount: '0,00 €', color: 'var(--bar-seg-shared)' },
+    {
+      id: 'bank',
+      label: 'Liquidità conti',
+      pct: 0,
+      formattedAmount: '0,00 €',
+      color: 'var(--bar-seg-bank)',
+    },
+    {
+      id: 'investments',
+      label: 'Investimenti',
+      pct: 100,
+      formattedAmount: '10.050,00 €',
+      color: 'var(--bar-seg-investments)',
+    },
+    {
+      id: 'shared',
+      label: 'Spazi condivisi',
+      pct: 0,
+      formattedAmount: '0,00 €',
+      color: 'var(--bar-seg-shared)',
+    },
   ]
   assert.equal(
     formatAllocationAriaLabel(segments),
@@ -55,9 +73,27 @@ test('formatAllocationAriaLabel handles single-segment allocation', () => {
 
 test('formatAllocationAriaLabel handles multi-segment allocation and omits zero segments', () => {
   const segments: AllocationSegment[] = [
-    { id: 'bank', label: 'Liquidità conti', pct: 35, formattedAmount: '3.517,50 €', color: 'var(--bar-seg-bank)' },
-    { id: 'investments', label: 'Investimenti', pct: 55, formattedAmount: '5.527,50 €', color: 'var(--bar-seg-investments)' },
-    { id: 'shared', label: 'Spazi condivisi', pct: 10, formattedAmount: '+1.005,00 €', color: 'var(--bar-seg-shared)' },
+    {
+      id: 'bank',
+      label: 'Liquidità conti',
+      pct: 35,
+      formattedAmount: '3.517,50 €',
+      color: 'var(--bar-seg-bank)',
+    },
+    {
+      id: 'investments',
+      label: 'Investimenti',
+      pct: 55,
+      formattedAmount: '5.527,50 €',
+      color: 'var(--bar-seg-investments)',
+    },
+    {
+      id: 'shared',
+      label: 'Spazi condivisi',
+      pct: 10,
+      formattedAmount: '+1.005,00 €',
+      color: 'var(--bar-seg-shared)',
+    },
   ]
   assert.equal(
     formatAllocationAriaLabel(segments),
@@ -65,9 +101,27 @@ test('formatAllocationAriaLabel handles multi-segment allocation and omits zero 
   )
 
   const twoSegments: AllocationSegment[] = [
-    { id: 'bank', label: 'Liquidità conti', pct: 99.6, formattedAmount: '9.960,00 €', color: 'var(--bar-seg-bank)' },
-    { id: 'investments', label: 'Investimenti', pct: 0, formattedAmount: '0,00 €', color: 'var(--bar-seg-investments)' },
-    { id: 'shared', label: 'Spazi condivisi', pct: 0.4, formattedAmount: '+40,00 €', color: 'var(--bar-seg-shared)' },
+    {
+      id: 'bank',
+      label: 'Liquidità conti',
+      pct: 99.6,
+      formattedAmount: '9.960,00 €',
+      color: 'var(--bar-seg-bank)',
+    },
+    {
+      id: 'investments',
+      label: 'Investimenti',
+      pct: 0,
+      formattedAmount: '0,00 €',
+      color: 'var(--bar-seg-investments)',
+    },
+    {
+      id: 'shared',
+      label: 'Spazi condivisi',
+      pct: 0.4,
+      formattedAmount: '+40,00 €',
+      color: 'var(--bar-seg-shared)',
+    },
   ]
   assert.equal(
     formatAllocationAriaLabel(twoSegments),
@@ -76,14 +130,29 @@ test('formatAllocationAriaLabel handles multi-segment allocation and omits zero 
 })
 
 test('formatAllocationAriaLabel handles empty and all-zero allocation states', () => {
-  assert.equal(
-    formatAllocationAriaLabel([]),
-    'Ripartizione patrimonio: nessun saldo positivo',
-  )
+  assert.equal(formatAllocationAriaLabel([]), 'Ripartizione patrimonio: nessun saldo positivo')
   const zeroSegments: AllocationSegment[] = [
-    { id: 'bank', label: 'Liquidità conti', pct: 0, formattedAmount: '0,00 €', color: 'var(--bar-seg-bank)' },
-    { id: 'investments', label: 'Investimenti', pct: 0, formattedAmount: '0,00 €', color: 'var(--bar-seg-investments)' },
-    { id: 'shared', label: 'Spazi condivisi', pct: 0, formattedAmount: '0,00 €', color: 'var(--bar-seg-shared)' },
+    {
+      id: 'bank',
+      label: 'Liquidità conti',
+      pct: 0,
+      formattedAmount: '0,00 €',
+      color: 'var(--bar-seg-bank)',
+    },
+    {
+      id: 'investments',
+      label: 'Investimenti',
+      pct: 0,
+      formattedAmount: '0,00 €',
+      color: 'var(--bar-seg-investments)',
+    },
+    {
+      id: 'shared',
+      label: 'Spazi condivisi',
+      pct: 0,
+      formattedAmount: '0,00 €',
+      color: 'var(--bar-seg-shared)',
+    },
   ]
   assert.equal(
     formatAllocationAriaLabel(zeroSegments),
@@ -136,14 +205,20 @@ test('ProgressBars.css tokens meet WCAG 2.2 SC 1.4.11 non-text contrast ratios',
   ] as const) {
     const vsTrack = contrastRatio(hex, trackBg)
     const vsPanel = contrastRatio(hex, '#fefdfb')
-    assert.ok(Number(vsTrack.toFixed(2)) >= 4.5, `Expected ${name} vs ${trackBg} >= 4.50:1, got ${vsTrack.toFixed(2)}:1`)
+    assert.ok(
+      Number(vsTrack.toFixed(2)) >= 4.5,
+      `Expected ${name} vs ${trackBg} >= 4.50:1, got ${vsTrack.toFixed(2)}:1`,
+    )
     assert.ok(vsPanel >= 5.3, `Expected ${name} vs #fefdfb >= 5.3:1, got ${vsPanel.toFixed(2)}:1`)
   }
 
   // Existing CATEGORY_COLORS and overspent #b33827 remain >= 4.0:1 against track fill
   for (const meta of CATEGORY_COLORS) {
     const ratio = contrastRatio(meta.accent, trackBg)
-    assert.ok(ratio >= 4.0, `Expected ${meta.token} (${meta.accent}) vs ${trackBg} >= 4.0:1, got ${ratio.toFixed(2)}:1`)
+    assert.ok(
+      ratio >= 4.0,
+      `Expected ${meta.token} (${meta.accent}) vs ${trackBg} >= 4.0:1, got ${ratio.toFixed(2)}:1`,
+    )
   }
   assert.ok(contrastRatio('#b33827', trackBg) >= 4.0)
 
@@ -154,9 +229,18 @@ test('ProgressBars.css tokens meet WCAG 2.2 SC 1.4.11 non-text contrast ratios',
 })
 
 test('PrivateLedger and CategoriesBudgetsSection use shared progress bar components without duplicated track styles', () => {
-  const privateLedgerTsx = readFileSync(new URL('../src/PrivateLedger.tsx', import.meta.url), 'utf8')
-  const privateLedgerCss = readFileSync(new URL('../src/PrivateLedger.css', import.meta.url), 'utf8')
-  const budgetSectionTsx = readFileSync(new URL('../src/CategoriesBudgetsSection.tsx', import.meta.url), 'utf8')
+  const privateLedgerTsx = readFileSync(
+    new URL('../src/PrivateLedger.tsx', import.meta.url),
+    'utf8',
+  )
+  const privateLedgerCss = readFileSync(
+    new URL('../src/PrivateLedger.css', import.meta.url),
+    'utf8',
+  )
+  const budgetSectionTsx = readFileSync(
+    new URL('../src/CategoriesBudgetsSection.tsx', import.meta.url),
+    'utf8',
+  )
   const progressBarsTsx = readFileSync(new URL('../src/ProgressBars.tsx', import.meta.url), 'utf8')
 
   // PrivateLedger uses <AllocationBar>, displays swatches + percentages, and does not rely on child title attributes

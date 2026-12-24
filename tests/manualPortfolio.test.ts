@@ -15,7 +15,11 @@ import { unlockVault } from '../src/ledgerVault.ts'
 import { initializeStorage } from '../src/vaultStorage.ts'
 
 test('cost-basis math computes gains, losses, and cash 1:1 parity', () => {
-  const gain = computeHoldingMetrics({ quantity: 10, average_cost_eur: 100, current_price_eur: 125 })
+  const gain = computeHoldingMetrics({
+    quantity: 10,
+    average_cost_eur: 100,
+    current_price_eur: 125,
+  })
   assert.equal(gain.market_value_eur, 1250)
   assert.equal(gain.cost_basis_eur, 1000)
   assert.equal(gain.unrealized_gain_eur, 250)
@@ -35,8 +39,22 @@ test('cost-basis math computes gains, losses, and cash 1:1 parity', () => {
     pac_frequency: 'monthly',
     pac_amount_eur: 250,
     holdings: [
-      { id: 'h1', symbol: 'VWCE', name: 'All-World', quantity: 10, average_cost_eur: 100, current_price_eur: 125 },
-      { id: 'h2', symbol: 'AGGH', name: 'Bonds', quantity: 4.5, average_cost_eur: 50, current_price_eur: 40 },
+      {
+        id: 'h1',
+        symbol: 'VWCE',
+        name: 'All-World',
+        quantity: 10,
+        average_cost_eur: 100,
+        current_price_eur: 125,
+      },
+      {
+        id: 'h2',
+        symbol: 'AGGH',
+        name: 'Bonds',
+        quantity: 4.5,
+        average_cost_eur: 50,
+        current_price_eur: 40,
+      },
     ],
   }
   const summary = computeManualAccountSummary(account)
@@ -59,7 +77,11 @@ test('zero-cost-basis edge cases compute unrealized gain without dividing by zer
   assert.equal(zeroBoth.unrealized_gain_eur, 0)
   assert.equal(zeroBoth.return_pct, undefined)
 
-  const giftedHolding = computeHoldingMetrics({ quantity: 5, average_cost_eur: 0, current_price_eur: 60 })
+  const giftedHolding = computeHoldingMetrics({
+    quantity: 5,
+    average_cost_eur: 0,
+    current_price_eur: 60,
+  })
   assert.equal(giftedHolding.market_value_eur, 300)
   assert.equal(giftedHolding.cost_basis_eur, 0)
   assert.equal(giftedHolding.unrealized_gain_eur, 300)
@@ -72,7 +94,16 @@ test('zero-cost-basis edge cases compute unrealized gain without dividing by zer
     cash_eur: 0,
     pac_frequency: 'none',
     pac_amount_eur: 0,
-    holdings: [{ id: 'h1', symbol: 'GIFT', name: '', quantity: 5, average_cost_eur: 0, current_price_eur: 60 }],
+    holdings: [
+      {
+        id: 'h1',
+        symbol: 'GIFT',
+        name: '',
+        quantity: 5,
+        average_cost_eur: 0,
+        current_price_eur: 60,
+      },
+    ],
   }
   const summary = computeManualAccountSummary(zeroCostAccount)
   assert.equal(summary.cost_basis_eur, 0)
@@ -137,8 +168,22 @@ test('manual portfolio CRUD syncs totals, P&L, and five-year scenarios while pre
     pac_frequency: 'monthly',
     pac_amount_eur: 100,
     holdings: [
-      { id: 'h1', symbol: 'VWCE', name: 'All-World', quantity: 10, average_cost_eur: 100, current_price_eur: 110 },
-      { id: 'h2', symbol: 'EIMI', name: 'EM', quantity: 20, average_cost_eur: 30, current_price_eur: 35 },
+      {
+        id: 'h1',
+        symbol: 'VWCE',
+        name: 'All-World',
+        quantity: 10,
+        average_cost_eur: 100,
+        current_price_eur: 110,
+      },
+      {
+        id: 'h2',
+        symbol: 'EIMI',
+        name: 'EM',
+        quantity: 20,
+        average_cost_eur: 30,
+        current_price_eur: 35,
+      },
     ],
   }
 
@@ -156,10 +201,7 @@ test('manual portfolio CRUD syncs totals, P&L, and five-year scenarios while pre
   // Edit holding updates value, cost basis, P&L, and scenario curves
   const editedAccount: ManualPortfolioAccount = {
     ...account,
-    holdings: [
-      { ...account.holdings[0], current_price_eur: 120 },
-      account.holdings[1],
-    ],
+    holdings: [{ ...account.holdings[0], current_price_eur: 120 }, account.holdings[1]],
   }
   const edited = syncManualPortfolioToReport([editedAccount], [id], created)
   assert.ok(edited)
@@ -228,7 +270,9 @@ test('parsePortfolioReport preserves legacy JSON compatibility and parses option
   assert.equal(parsedModern.config.accounts.fineco.return_pct, 0.2)
 
   // Reject negative cost_basis_eur
-  assert.throws(() => parsePortfolioReport(modernJson.replace('"cost_basis_eur":1000', '"cost_basis_eur":-10')))
+  assert.throws(() =>
+    parsePortfolioReport(modernJson.replace('"cost_basis_eur":1000', '"cost_basis_eur":-10')),
+  )
 })
 
 test('encrypted vault persists manualPortfolio and recalculated portfolio atomically', async () => {
@@ -238,25 +282,43 @@ test('encrypted vault persists manualPortfolio and recalculated portfolio atomic
     configurable: true,
     value: {
       getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => { store.set(key, value) },
-      removeItem: (key: string) => { store.delete(key) },
+      setItem: (key: string, value: string) => {
+        store.set(key, value)
+      },
+      removeItem: (key: string) => {
+        store.delete(key)
+      },
     },
   })
   try {
     await initializeStorage()
     const passphrase = 'synthetic-test-passphrase-123'
     const session = await unlockVault(passphrase)
-    const manualAccounts: ManualPortfolioAccount[] = [{
-      id: 'broker-demo',
-      name: 'Broker Demo',
-      as_of: '2026-11-06',
-      cash_eur: 100,
-      pac_frequency: 'monthly',
-      pac_amount_eur: 50,
-      holdings: [{ id: 'h1', symbol: 'DEMO', name: 'Demo ETF', quantity: 2, average_cost_eur: 50, current_price_eur: 75 }],
-    }]
+    const manualAccounts: ManualPortfolioAccount[] = [
+      {
+        id: 'broker-demo',
+        name: 'Broker Demo',
+        as_of: '2026-11-06',
+        cash_eur: 100,
+        pac_frequency: 'monthly',
+        pac_amount_eur: 50,
+        holdings: [
+          {
+            id: 'h1',
+            symbol: 'DEMO',
+            name: 'Demo ETF',
+            quantity: 2,
+            average_cost_eur: 50,
+            current_price_eur: 75,
+          },
+        ],
+      },
+    ]
     const portfolio = syncManualPortfolioToReport(manualAccounts, [])
-    await session.save({ ...session.ledger, manualPortfolio: manualAccounts, portfolio }, session.ledger)
+    await session.save(
+      { ...session.ledger, manualPortfolio: manualAccounts, portfolio },
+      session.ledger,
+    )
 
     const reopened = await unlockVault(passphrase)
     assert.equal(reopened.ledger.manualPortfolio?.length, 1)

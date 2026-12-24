@@ -40,7 +40,7 @@ export function LiveStatus({
 
     setSuppressedKey(announcementKey)
     const timer = window.setTimeout(() => {
-      setSuppressedKey(current => (current === announcementKey ? null : current))
+      setSuppressedKey((current) => (current === announcementKey ? null : current))
     }, REPEAT_ANNOUNCEMENT_DELAY_MS)
 
     return () => window.clearTimeout(timer)
@@ -52,12 +52,7 @@ export function LiveStatus({
   const resolvedClassName = visuallyHidden || !message ? 'sr-only' : className
 
   return (
-    <p
-      role={role}
-      aria-live={politeness}
-      aria-atomic="true"
-      className={resolvedClassName}
-    >
+    <p role={role} aria-live={politeness} aria-atomic="true" className={resolvedClassName}>
       {displayedMessage}
     </p>
   )

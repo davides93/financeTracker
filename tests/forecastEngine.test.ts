@@ -117,7 +117,8 @@ test('projectSavings matches forecasting/scenarios.py across compounding, inflat
         `${tc.name}[${i}]: totalEur mismatch (${ts.path[i].totalEur} vs ${py.path[i].total_eur})`,
       )
       assert.ok(
-        Math.abs(ts.path[i].capitalWithoutReturnsEur - py.path[i].capital_without_returns_eur) < 1e-7,
+        Math.abs(ts.path[i].capitalWithoutReturnsEur - py.path[i].capital_without_returns_eur) <
+          1e-7,
         `${tc.name}[${i}]: capitalWithoutReturnsEur mismatch`,
       )
       assert.ok(
@@ -165,22 +166,127 @@ test('projectSavings rejects out-of-bounds or non-finite numeric inputs', () => 
 test('deriveMonthlySavings averages recent income and expense rows while excluding transfers', () => {
   const movements: Movement[] = [
     // Older month (outside 6-month window)
-    { id: 'm0', account: 'a1', date: '2025-08-10', label: 'Stipendio vecchio', cents: 500000, kind: 'income' },
+    {
+      id: 'm0',
+      account: 'a1',
+      date: '2025-08-10',
+      label: 'Stipendio vecchio',
+      cents: 500000,
+      kind: 'income',
+    },
     // 6 recent months: 2026-01 .. 2026-06
-    { id: 'm1', account: 'a1', date: '2026-01-15', label: 'Stipendio', cents: 200000, kind: 'income' },
-    { id: 'm2', account: 'a1', date: '2026-01-20', label: 'Affitto', cents: -140000, kind: 'expense' },
-    { id: 'm3', account: 'a1', date: '2026-01-22', label: 'Giroconto', cents: -50000, kind: 'transfer' },
-    { id: 'm4', account: 'a2', date: '2026-01-22', label: 'Giroconto', cents: 50000, kind: 'transfer' },
-    { id: 'm5', account: 'a1', date: '2026-02-15', label: 'Stipendio', cents: 200000, kind: 'income' },
-    { id: 'm6', account: 'a1', date: '2026-02-20', label: 'Spese', cents: -120000, kind: 'expense' },
-    { id: 'm7', account: 'a1', date: '2026-03-15', label: 'Stipendio', cents: 200000, kind: 'income' },
-    { id: 'm8', account: 'a1', date: '2026-03-20', label: 'Spese', cents: -150000, kind: 'expense' },
-    { id: 'm9', account: 'a1', date: '2026-04-15', label: 'Stipendio', cents: 200000, kind: 'income' },
-    { id: 'm10', account: 'a1', date: '2026-04-20', label: 'Spese', cents: -130000, kind: 'expense' },
-    { id: 'm11', account: 'a1', date: '2026-05-15', label: 'Stipendio', cents: 200000, kind: 'income' },
-    { id: 'm12', account: 'a1', date: '2026-05-20', label: 'Spese', cents: -140000, kind: 'expense' },
-    { id: 'm13', account: 'a1', date: '2026-06-15', label: 'Stipendio', cents: 200000, kind: 'income' },
-    { id: 'm14', account: 'a1', date: '2026-06-20', label: 'Spese', cents: -130000, kind: 'expense' },
+    {
+      id: 'm1',
+      account: 'a1',
+      date: '2026-01-15',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income',
+    },
+    {
+      id: 'm2',
+      account: 'a1',
+      date: '2026-01-20',
+      label: 'Affitto',
+      cents: -140000,
+      kind: 'expense',
+    },
+    {
+      id: 'm3',
+      account: 'a1',
+      date: '2026-01-22',
+      label: 'Giroconto',
+      cents: -50000,
+      kind: 'transfer',
+    },
+    {
+      id: 'm4',
+      account: 'a2',
+      date: '2026-01-22',
+      label: 'Giroconto',
+      cents: 50000,
+      kind: 'transfer',
+    },
+    {
+      id: 'm5',
+      account: 'a1',
+      date: '2026-02-15',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income',
+    },
+    {
+      id: 'm6',
+      account: 'a1',
+      date: '2026-02-20',
+      label: 'Spese',
+      cents: -120000,
+      kind: 'expense',
+    },
+    {
+      id: 'm7',
+      account: 'a1',
+      date: '2026-03-15',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income',
+    },
+    {
+      id: 'm8',
+      account: 'a1',
+      date: '2026-03-20',
+      label: 'Spese',
+      cents: -150000,
+      kind: 'expense',
+    },
+    {
+      id: 'm9',
+      account: 'a1',
+      date: '2026-04-15',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income',
+    },
+    {
+      id: 'm10',
+      account: 'a1',
+      date: '2026-04-20',
+      label: 'Spese',
+      cents: -130000,
+      kind: 'expense',
+    },
+    {
+      id: 'm11',
+      account: 'a1',
+      date: '2026-05-15',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income',
+    },
+    {
+      id: 'm12',
+      account: 'a1',
+      date: '2026-05-20',
+      label: 'Spese',
+      cents: -140000,
+      kind: 'expense',
+    },
+    {
+      id: 'm13',
+      account: 'a1',
+      date: '2026-06-15',
+      label: 'Stipendio',
+      cents: 200000,
+      kind: 'income',
+    },
+    {
+      id: 'm14',
+      account: 'a1',
+      date: '2026-06-20',
+      label: 'Spese',
+      cents: -130000,
+      kind: 'expense',
+    },
   ]
   // Monthly nets over 2026-01..2026-06: 600, 800, 500, 700, 600, 700 -> avg = 650 EUR = 65000 cents
   const result = deriveMonthlySavings(movements, 6)
@@ -190,8 +296,22 @@ test('deriveMonthlySavings averages recent income and expense rows while excludi
 
   // Negative net cash flow clamps suggestedMonthlyCents to 0 while keeping raw average
   const deficit: Movement[] = [
-    { id: 'd1', account: 'a1', date: '2026-05-10', label: 'Stipendio', cents: 100000, kind: 'income' },
-    { id: 'd2', account: 'a1', date: '2026-05-15', label: 'Riparazione', cents: -150000, kind: 'expense' },
+    {
+      id: 'd1',
+      account: 'a1',
+      date: '2026-05-10',
+      label: 'Stipendio',
+      cents: 100000,
+      kind: 'income',
+    },
+    {
+      id: 'd2',
+      account: 'a1',
+      date: '2026-05-15',
+      label: 'Riparazione',
+      cents: -150000,
+      kind: 'expense',
+    },
   ]
   const negResult = deriveMonthlySavings(deficit, 6)
   assert.equal(negResult.rawAverageMonthlyCents, -50000)
@@ -199,9 +319,31 @@ test('deriveMonthlySavings averages recent income and expense rows while excludi
 
   // Foreign amounts use the saved rate, accounts without a rate are skipped, shared expenses count for the personal share
   const mixed: Movement[] = [
-    { id: 'x1', account: 'usd', date: '2026-05-10', label: 'Compenso', cents: 100000, kind: 'income' },
-    { id: 'x2', account: 'gbp', date: '2026-05-11', label: 'Senza cambio', cents: 700000, kind: 'income' },
-    { id: 'x3', account: 'eur', date: '2026-05-12', label: 'Cena divisa', cents: -10000, kind: 'expense', personalExpenseCents: 5000 },
+    {
+      id: 'x1',
+      account: 'usd',
+      date: '2026-05-10',
+      label: 'Compenso',
+      cents: 100000,
+      kind: 'income',
+    },
+    {
+      id: 'x2',
+      account: 'gbp',
+      date: '2026-05-11',
+      label: 'Senza cambio',
+      cents: 700000,
+      kind: 'income',
+    },
+    {
+      id: 'x3',
+      account: 'eur',
+      date: '2026-05-12',
+      label: 'Cena divisa',
+      cents: -10000,
+      kind: 'expense',
+      personalExpenseCents: 5000,
+    },
   ]
   const mixedResult = deriveMonthlySavings(mixed, 6, {
     accounts: [

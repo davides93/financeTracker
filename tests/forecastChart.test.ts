@@ -26,7 +26,7 @@ test('computeNiceYAxis handles zero, negative, and large million-EUR values safe
   const largeAxis = computeNiceYAxis(1_350_000)
   assert.ok(largeAxis.max >= 1_350_000)
   assert.ok(largeAxis.values.length >= 3 && largeAxis.values.length <= 6)
-  assert.ok(largeAxis.labels.every(label => label.includes('€')))
+  assert.ok(largeAxis.labels.every((label) => label.includes('€')))
 })
 
 test('computeXAxisTicks formats multi-year paths as YYYY and same-year paths as MM/YYYY', () => {
@@ -42,7 +42,10 @@ test('computeXAxisTicks formats multi-year paths as YYYY and same-year paths as 
 
   const ticks = computeXAxisTicks(multiYear, 80, 776)
   assert.equal(ticks.length, 6)
-  assert.deepEqual(ticks.map(t => t.label), ['2026', '2027', '2028', '2029', '2030', '2031'])
+  assert.deepEqual(
+    ticks.map((t) => t.label),
+    ['2026', '2027', '2028', '2029', '2030', '2031'],
+  )
   assert.equal(ticks[0].x, 80)
   assert.equal(ticks.at(-1)?.x, 776)
 
@@ -52,7 +55,10 @@ test('computeXAxisTicks formats multi-year paths as YYYY and same-year paths as 
     { date: '2026-07-31', total_eur: 1400, capital_without_returns_eur: 1300 },
   ]
   const sameYearTicks = computeXAxisTicks(sameYear, 80, 776)
-  assert.deepEqual(sameYearTicks.map(t => t.label), ['01/2026', '04/2026', '07/2026'])
+  assert.deepEqual(
+    sameYearTicks.map((t) => t.label),
+    ['01/2026', '04/2026', '07/2026'],
+  )
 })
 
 test('buildForecastChartGeometry keeps all coordinates inside viewBox and handles single-point paths', () => {

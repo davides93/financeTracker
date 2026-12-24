@@ -11,7 +11,9 @@ const repoRoot = new URL('../', import.meta.url)
 const configFile = fileURLToPath(new URL('./vite.config.ts', repoRoot))
 const outputsDir = fileURLToPath(new URL('./forecasting/outputs', repoRoot))
 const scenarioDir = fileURLToPath(new URL('./forecasting/outputs/combined-five-year', repoRoot))
-const scenarioPath = fileURLToPath(new URL('./forecasting/outputs/combined-five-year/scenarios.json', repoRoot))
+const scenarioPath = fileURLToPath(
+  new URL('./forecasting/outputs/combined-five-year/scenarios.json', repoRoot),
+)
 const canaryBody = JSON.stringify({ canary: 'portfolio-cors-regression-test' })
 
 async function pathExists(path: string): Promise<boolean> {
@@ -30,9 +32,9 @@ function sendRawRequest(
   headers: Record<string, string>,
 ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: string }> {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method, path, headers }, res => {
+    const req = http.request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
       const chunks: Buffer[] = []
-      res.on('data', chunk => chunks.push(chunk))
+      res.on('data', (chunk) => chunks.push(chunk))
       res.on('end', () => {
         resolve({
           status: res.statusCode ?? 0,
@@ -70,7 +72,10 @@ describe('Vite dev server /api/portfolio CORS and origin validation', () => {
     })
     await server.listen()
     const address = server.httpServer?.address() as AddressInfo | null
-    assert.ok(address && typeof address.port === 'number', 'Vite dev server should bind to a TCP port')
+    assert.ok(
+      address && typeof address.port === 'number',
+      'Vite dev server should bind to a TCP port',
+    )
     port = address.port
   })
 
@@ -264,7 +269,11 @@ describe('Vite dev server /api/portfolio CORS and origin validation', () => {
           }
         }
         const filePath = fileURLToPath(new URL(`./${item.relFile}`, repoRoot))
-        assert.equal(await pathExists(filePath), false, `canary path should not pre-exist: ${item.relFile}`)
+        assert.equal(
+          await pathExists(filePath),
+          false,
+          `canary path should not pre-exist: ${item.relFile}`,
+        )
         await writeFile(filePath, JSON.stringify({ canary: item.marker }), 'utf8')
         createdFiles.push(filePath)
       }
@@ -276,7 +285,11 @@ describe('Vite dev server /api/portfolio CORS and origin validation', () => {
         assert.equal(res.status, 403, `/${item.relFile} should be denied with 403`)
         assert.equal(res.headers.get('access-control-allow-origin'), null)
         const body = await res.text()
-        assert.equal(body.includes(item.marker), false, `/${item.relFile} response should omit canary marker`)
+        assert.equal(
+          body.includes(item.marker),
+          false,
+          `/${item.relFile} response should omit canary marker`,
+        )
       }
     } finally {
       for (const filePath of createdFiles) {

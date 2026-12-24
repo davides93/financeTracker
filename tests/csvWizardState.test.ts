@@ -23,13 +23,7 @@ const savedProfile: SavedImportProfile = {
 }
 
 test('applies saved profile when no manual overrides are active', () => {
-  const rows = parseCsvRows(
-    [
-      'Data;Descrizione;Importo',
-      '15/01/2026;Spesa;-45,20',
-    ].join('\n'),
-    ';',
-  )
+  const rows = parseCsvRows(['Data;Descrizione;Importo', '15/01/2026;Spesa;-45,20'].join('\n'), ';')
 
   const resolved = resolveRowSettings({
     rows,
@@ -50,11 +44,7 @@ test('applies saved profile when no manual overrides are active', () => {
 
 test('preserves manual column and format overrides when delimiter or header row changes even if saved profile exists', () => {
   const rows = parseCsvRows(
-    [
-      'Preambolo banca',
-      'ColA,ColB,ColC,ColD',
-      '01/15/2026,Note,Esselunga,-45.20',
-    ].join('\n'),
+    ['Preambolo banca', 'ColA,ColB,ColC,ColD', '01/15/2026,Note,Esselunga,-45.20'].join('\n'),
     ',',
   )
 
@@ -107,10 +97,7 @@ test('preserves manual column and format overrides when delimiter or header row 
 
 test('clamps out-of-range manual column override safely to -1 when delimiter change reduces column count', () => {
   const rows = parseCsvRows(
-    [
-      'Data;Descrizione;Importo',
-      '2026-01-15;Esselunga;-45,20',
-    ].join('\n'),
+    ['Data;Descrizione;Importo', '2026-01-15;Esselunga;-45,20'].join('\n'),
     ',',
   )
 

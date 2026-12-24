@@ -32,7 +32,9 @@ export function FormField({
   const errorId = useId()
   const hintId = useId()
   const controlId = id ?? generatedId
-  const describedBy = [error ? errorId : undefined, hint ? hintId : undefined].filter(Boolean).join(' ')
+  const describedBy = [error ? errorId : undefined, hint ? hintId : undefined]
+    .filter(Boolean)
+    .join(' ')
   const controlProps: FormFieldControlProps = {
     id: controlId,
     ...(error ? { 'aria-invalid': true as const } : {}),
@@ -95,12 +97,7 @@ export function FormErrorSummary({
   const count = entries.length
 
   return (
-    <div
-      ref={summaryRef}
-      role="alert"
-      tabIndex={-1}
-      className="form-error-summary"
-    >
+    <div ref={summaryRef} role="alert" tabIndex={-1} className="form-error-summary">
       <p className="form-error-summary-title">
         Controlla {count} {count === 1 ? 'campo' : 'campi'} prima di {actionLabel}:
       </p>
@@ -112,7 +109,7 @@ export function FormErrorSummary({
             <li key={field}>
               <a
                 href={`#${targetId}`}
-                onClick={event => {
+                onClick={(event) => {
                   event.preventDefault()
                   document.getElementById(targetId)?.focus()
                 }}

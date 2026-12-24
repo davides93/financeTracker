@@ -45,9 +45,7 @@ export type SpaceBalanceSummary = {
   simplifiedTransfers: SimplifiedTransfer[]
 }
 
-export type SplitResult =
-  | { ok: true; splits: ExpenseShare[] }
-  | { ok: false; error: string }
+export type SplitResult = { ok: true; splits: ExpenseShare[] } | { ok: false; error: string }
 
 export function todayIsoDate(): string {
   const now = new Date()
@@ -62,14 +60,15 @@ export function todayIsoDate(): string {
  * into a normalized multi-member space in memory without losing history.
  */
 export function normalizeSpace(space: Space): NormalizedSpace {
-  const rawParticipants = Array.isArray(space.participants) && space.participants.length > 0
-    ? space.participants
-    : [
-        { id: LOCAL_PARTICIPANT_ID, name: LOCAL_PARTICIPANT_NAME, isLocal: true },
-        ...(space.member && space.member.trim()
-          ? [{ id: LEGACY_OTHER_PARTICIPANT_ID, name: space.member.trim(), isLocal: false }]
-          : []),
-      ]
+  const rawParticipants =
+    Array.isArray(space.participants) && space.participants.length > 0
+      ? space.participants
+      : [
+          { id: LOCAL_PARTICIPANT_ID, name: LOCAL_PARTICIPANT_NAME, isLocal: true },
+          ...(space.member && space.member.trim()
+            ? [{ id: LEGACY_OTHER_PARTICIPANT_ID, name: space.member.trim(), isLocal: false }]
+            : []),
+        ]
 
   const seenIds = new Set<string>()
   const participants: SpaceParticipant[] = []
@@ -83,7 +82,7 @@ export function normalizeSpace(space: Space): NormalizedSpace {
     if (isLocal) hasLocal = true
     participants.push({
       id,
-      name: isLocal ? (p.name.trim() || LOCAL_PARTICIPANT_NAME) : p.name.trim(),
+      name: isLocal ? p.name.trim() || LOCAL_PARTICIPANT_NAME : p.name.trim(),
       isLocal,
     })
   }
@@ -94,7 +93,7 @@ export function normalizeSpace(space: Space): NormalizedSpace {
   }
 
   // Ensure every participant referenced by legacy expenses or settlements exists
-  const expenses = (space.expenses ?? []).map(expense => {
+  const expenses = (space.expenses ?? []).map((expense) => {
     const splitMode: SplitMode = expense.splitMode ?? 'equal'
     const splits = resolveExpenseSplits(expense, participants)
     return {
@@ -119,10 +118,12 @@ export function normalizeSpace(space: Space): NormalizedSpace {
  * Parses a comma/newline/semicolon-separated list of participant names,
  * trimming whitespace and rejecting duplicates (including the local user 'Io').
  */
-export function parseParticipantNames(rawInput: string): { ok: true; names: string[] } | { ok: false; error: string } {
+export function parseParticipantNames(
+  rawInput: string,
+): { ok: true; names: string[] } | { ok: false; error: string } {
   const tokens = rawInput
     .split(/[,;\n]+/)
-    .map(part => part.trim())
+    .map((part) => part.trim())
     .filter(Boolean)
 
   if (tokens.length === 0) {
@@ -139,9 +140,10 @@ export function parseParticipantNames(rawInput: string): { ok: true; names: stri
     if (seen.has(key)) {
       return {
         ok: false,
-        error: key === LOCAL_PARTICIPANT_NAME.toLowerCase()
-          ? '«Io» è già incluso automaticamente nello spazio.'
-          : `Partecipante duplicato: «${token}».`,
+        error:
+          key === LOCAL_PARTICIPANT_NAME.toLowerCase()
+            ? '«Io» è già incluso automaticamente nello spazio.'
+            : `Partecipante duplicato: «${token}».`,
       }
     }
     seen.add(key)
@@ -154,7 +156,7 @@ export function parseParticipantNames(rawInput: string): { ok: true; names: stri
 export function createSpace(name: string, otherParticipantNames: string[]): NormalizedSpace {
   const participants: SpaceParticipant[] = [
     { id: LOCAL_PARTICIPANT_ID, name: LOCAL_PARTICIPANT_NAME, isLocal: true },
-    ...otherParticipantNames.map(participantName => ({
+    ...otherParticipantNames.map((participantName) => ({
       id: crypto.randomUUID(),
       name: participantName.trim(),
       isLocal: false,
@@ -172,14 +174,17 @@ export function createSpace(name: string, otherParticipantNames: string[]): Norm
 export function addSpaceParticipant(
   space: Space,
   rawName: string,
-): { ok: true; space: NormalizedSpace; participant: SpaceParticipant } | { ok: false; error: string } {
+):
+  | { ok: true; space: NormalizedSpace; participant: SpaceParticipant }
+  | { ok: false; error: string } {
   const trimmed = rawName.trim()
   if (!trimmed) return { ok: false, error: 'Inserisci il nome del partecipante.' }
-  if (trimmed.length > 80) return { ok: false, error: 'Il nome può contenere al massimo 80 caratteri.' }
+  if (trimmed.length > 80)
+    return { ok: false, error: 'Il nome può contenere al massimo 80 caratteri.' }
 
   const normalized = normalizeSpace(space)
   const key = trimmed.toLowerCase()
-  if (normalized.participants.some(p => p.name.toLowerCase() === key)) {
+  if (normalized.participants.some((p) => p.name.toLowerCase() === key)) {
     return { ok: false, error: `«${trimmed}» partecipa già a questo spazio.` }
   }
 
@@ -235,7 +240,7 @@ export function calculateEqualSplits(
   const rotated = rotateFromPayer(uniqueIds, payerId)
   const extraSet = new Set(rotated.slice(0, remainder))
 
-  const splits: ExpenseShare[] = uniqueIds.map(participantId => ({
+  const splits: ExpenseShare[] = uniqueIds.map((participantId) => ({
     participantId,
     cents: base + (extraSet.has(participantId) ? 1 : 0),
   }))
@@ -271,9 +276,10 @@ export function validateExactSplits(
     const absEur = (Math.abs(diff) / 100).toFixed(2).replace('.', ',')
     return {
       ok: false,
-      error: diff > 0
-        ? `Le quote esatte sono inferiori al totale di ${absEur} €.`
-        : `Le quote esatte superano il totale di ${absEur} €.`,
+      error:
+        diff > 0
+          ? `Le quote esatte sono inferiori al totale di ${absEur} €.`
+          : `Le quote esatte superano il totale di ${absEur} €.`,
     }
   }
 
@@ -284,7 +290,9 @@ export function validateExactSplits(
  * Parses a percentage string (up to 2 decimal places, e.g. "33.33" or "33,33") into
  * integer basis points (`100.00%` === `10000`).
  */
-export function parsePercentageBps(value: string): { ok: true; value: number } | { ok: false; error: string } {
+export function parsePercentageBps(
+  value: string,
+): { ok: true; value: number } | { ok: false; error: string } {
   const normalized = value.trim().replace(',', '.')
   if (!/^\d{1,3}(\.\d{1,2})?$/.test(normalized)) {
     return { ok: false, error: 'Inserisci una percentuale valida (massimo due decimali).' }
@@ -314,7 +322,11 @@ export function calculatePercentageSplits(
 
   let totalBps = 0
   for (const entry of percentages) {
-    if (!Number.isInteger(entry.percentageBps) || entry.percentageBps < 0 || entry.percentageBps > PERCENTAGE_TOTAL_BPS) {
+    if (
+      !Number.isInteger(entry.percentageBps) ||
+      entry.percentageBps < 0 ||
+      entry.percentageBps > PERCENTAGE_TOTAL_BPS
+    ) {
       return { ok: false, error: 'Ogni percentuale deve essere compresa tra 0% e 100%.' }
     }
     totalBps += entry.percentageBps
@@ -324,20 +336,21 @@ export function calculatePercentageSplits(
     const diffPct = (Math.abs(PERCENTAGE_TOTAL_BPS - totalBps) / 100).toFixed(2).replace('.', ',')
     return {
       ok: false,
-      error: totalBps < PERCENTAGE_TOTAL_BPS
-        ? `La somma delle percentuali deve essere 100% (mancano ${diffPct}%).`
-        : `La somma delle percentuali deve essere 100% (eccesso di ${diffPct}%).`,
+      error:
+        totalBps < PERCENTAGE_TOTAL_BPS
+          ? `La somma delle percentuali deve essere 100% (mancano ${diffPct}%).`
+          : `La somma delle percentuali deve essere 100% (eccesso di ${diffPct}%).`,
     }
   }
 
   const rotatedOrder = rotateFromPayer(
-    percentages.map(p => p.participantId),
+    percentages.map((p) => p.participantId),
     payerId,
   )
   const tieRank = new Map<string, number>()
   rotatedOrder.forEach((id, index) => tieRank.set(id, index))
 
-  const provisional = percentages.map(entry => {
+  const provisional = percentages.map((entry) => {
     const numerator = totalCents * entry.percentageBps
     const floorCents = Math.floor(numerator / PERCENTAGE_TOTAL_BPS)
     const remainder = numerator % PERCENTAGE_TOTAL_BPS
@@ -357,9 +370,9 @@ export function calculatePercentageSplits(
     if (b.remainder !== a.remainder) return b.remainder - a.remainder
     return a.rank - b.rank
   })
-  const bonusIds = new Set(sortedForRemainder.slice(0, leftover).map(item => item.participantId))
+  const bonusIds = new Set(sortedForRemainder.slice(0, leftover).map((item) => item.participantId))
 
-  const splits: ExpenseShare[] = provisional.map(item => ({
+  const splits: ExpenseShare[] = provisional.map((item) => ({
     participantId: item.participantId,
     cents: item.floorCents + (bonusIds.has(item.participantId) ? 1 : 0),
     percentageBps: item.percentageBps,
@@ -379,7 +392,7 @@ export function resolveExpenseSplits(
   if (Array.isArray(expense.splits) && expense.splits.length > 0) {
     return expense.splits
   }
-  const participantIds = participants.map(p => p.id)
+  const participantIds = participants.map((p) => p.id)
   if (participantIds.length === 0) return []
   const computed = calculateEqualSplits(expense.cents, participantIds, expense.payer)
   return computed.ok ? computed.splits : []
@@ -390,14 +403,12 @@ export function resolveExpenseSplits(
  * Uses an exact-match pass first (eliminating pairs in 1 transfer) followed by
  * greedy largest-debtor to largest-creditor matching.
  */
-export function simplifySpaceDebts(
-  balances: readonly ParticipantBalance[],
-): SimplifiedTransfer[] {
+export function simplifySpaceDebts(balances: readonly ParticipantBalance[]): SimplifiedTransfer[] {
   const debtors = balances
-    .filter(b => b.cents < 0)
+    .filter((b) => b.cents < 0)
     .map((b, idx) => ({ participantId: b.participantId, name: b.name, amount: -b.cents, idx }))
   const creditors = balances
-    .filter(b => b.cents > 0)
+    .filter((b) => b.cents > 0)
     .map((b, idx) => ({ participantId: b.participantId, name: b.name, amount: b.cents, idx }))
 
   const transfers: SimplifiedTransfer[] = []
@@ -405,7 +416,7 @@ export function simplifySpaceDebts(
   // Exact-match pass: if a debtor owes the exact amount a creditor is owed, settle in one transfer.
   for (const debtor of debtors) {
     if (debtor.amount === 0) continue
-    const exactCreditor = creditors.find(c => c.amount === debtor.amount)
+    const exactCreditor = creditors.find((c) => c.amount === debtor.amount)
     if (exactCreditor) {
       transfers.push({
         fromParticipantId: debtor.participantId,
@@ -419,8 +430,8 @@ export function simplifySpaceDebts(
     }
   }
 
-  const remainingDebtors = debtors.filter(d => d.amount > 0)
-  const remainingCreditors = creditors.filter(c => c.amount > 0)
+  const remainingDebtors = debtors.filter((d) => d.amount > 0)
+  const remainingCreditors = creditors.filter((c) => c.amount > 0)
 
   while (remainingDebtors.length > 0 && remainingCreditors.length > 0) {
     remainingDebtors.sort((a, b) => (b.amount !== a.amount ? b.amount - a.amount : a.idx - b.idx))
@@ -469,11 +480,17 @@ export function computeSpaceBalances(space: Space): SpaceBalanceSummary {
 
   for (const settlement of normalized.settlements) {
     if (settlement.voidedAt) continue
-    totals.set(settlement.fromParticipantId, (totals.get(settlement.fromParticipantId) ?? 0) + settlement.cents)
-    totals.set(settlement.toParticipantId, (totals.get(settlement.toParticipantId) ?? 0) - settlement.cents)
+    totals.set(
+      settlement.fromParticipantId,
+      (totals.get(settlement.fromParticipantId) ?? 0) + settlement.cents,
+    )
+    totals.set(
+      settlement.toParticipantId,
+      (totals.get(settlement.toParticipantId) ?? 0) - settlement.cents,
+    )
   }
 
-  const balances: ParticipantBalance[] = normalized.participants.map(p => ({
+  const balances: ParticipantBalance[] = normalized.participants.map((p) => ({
     participantId: p.id,
     name: p.name,
     isLocal: p.id === LOCAL_PARTICIPANT_ID,
@@ -492,14 +509,14 @@ export function computeSpaceBalances(space: Space): SpaceBalanceSummary {
  */
 export function resolveSchedulePayer(space: Space, payer: string): SpaceParticipant | undefined {
   const { participants } = normalizeSpace(space)
-  const exact = participants.find(p => p.id === payer)
+  const exact = participants.find((p) => p.id === payer)
   if (exact || payer !== LEGACY_OTHER_PARTICIPANT_ID) return exact
-  const others = participants.filter(p => p.id !== LOCAL_PARTICIPANT_ID)
+  const others = participants.filter((p) => p.id !== LOCAL_PARTICIPANT_ID)
   return others.length === 1 ? others[0] : undefined
 }
 
 export function participantNameById(space: NormalizedSpace, participantId: string): string {
-  return space.participants.find(p => p.id === participantId)?.name ?? 'Partecipante'
+  return space.participants.find((p) => p.id === participantId)?.name ?? 'Partecipante'
 }
 
 export function updateSharedSpace(
@@ -507,19 +524,32 @@ export function updateSharedSpace(
   spaceId: string,
   input: { name: string; legacyMember?: string },
 ): Ledger {
-  const space = ledger.spaces.find(s => s.id === spaceId)
+  const space = ledger.spaces.find((s) => s.id === spaceId)
   if (!space) throw new Error('Spazio non trovato.')
   const name = input.name.trim()
   if (!name) throw new Error('Inserisci il nome dello spazio.')
   const normalized = normalizeSpace(space)
-  const participant = normalized.participants.find(p => p.id === LEGACY_OTHER_PARTICIPANT_ID)
+  const participant = normalized.participants.find((p) => p.id === LEGACY_OTHER_PARTICIPANT_ID)
   const legacyMember = input.legacyMember?.trim()
-  if (participant && input.legacyMember !== undefined && !legacyMember) throw new Error('Inserisci il nome del partecipante.')
-  if (legacyMember && normalized.participants.some(p => p !== participant && p.name.toLowerCase() === legacyMember.toLowerCase())) {
+  if (participant && input.legacyMember !== undefined && !legacyMember)
+    throw new Error('Inserisci il nome del partecipante.')
+  if (
+    legacyMember &&
+    normalized.participants.some(
+      (p) => p !== participant && p.name.toLowerCase() === legacyMember.toLowerCase(),
+    )
+  ) {
     throw new Error('Il nome è già usato da un altro partecipante.')
   }
-  const participants = normalized.participants.map(p => p === participant && legacyMember ? { ...p, name: legacyMember } : p)
-  return { ...ledger, spaces: ledger.spaces.map(s => s.id === spaceId ? { ...normalized, name, participants } : s) }
+  const participants = normalized.participants.map((p) =>
+    p === participant && legacyMember ? { ...p, name: legacyMember } : p,
+  )
+  return {
+    ...ledger,
+    spaces: ledger.spaces.map((s) =>
+      s.id === spaceId ? { ...normalized, name, participants } : s,
+    ),
+  }
 }
 
 export function recordSharedExpense(
@@ -536,18 +566,18 @@ export function recordSharedExpense(
     linkAccountId?: string
   },
 ): Ledger {
-  const targetSpace = ledger.spaces.find(s => s.id === params.spaceId)
+  const targetSpace = ledger.spaces.find((s) => s.id === params.spaceId)
   if (!targetSpace) return ledger
   const normalized = normalizeSpace(targetSpace)
-  const existing = normalized.expenses.find(e => e.id === params.expenseId)
+  const existing = normalized.expenses.find((e) => e.id === params.expenseId)
   if (params.expenseId && !existing) return ledger
-  const existingMovement = ledger.movements.find(m => m.id === existing?.linkedMovementId)
+  const existingMovement = ledger.movements.find((m) => m.id === existing?.linkedMovementId)
   // No date is allowed only for undated expenses with no movement in Spese.
   if (params.date !== undefined ? !isValidIsoDate(params.date) : Boolean(existingMovement)) {
     throw new Error('Inserisci una data valida.')
   }
   const accountId = existingMovement?.account ?? params.linkAccountId
-  const myShare = params.splits.find(s => s.participantId === LOCAL_PARTICIPANT_ID)?.cents ?? 0
+  const myShare = params.splits.find((s) => s.participantId === LOCAL_PARTICIPANT_ID)?.cents ?? 0
   const cashCents = params.payer === LOCAL_PARTICIPANT_ID ? -params.cents : 0
   let linkedMovement: Movement | undefined
   if (accountId && params.date && (existingMovement || cashCents !== 0 || myShare > 0)) {
@@ -571,12 +601,15 @@ export function recordSharedExpense(
     payer: params.payer,
     splitMode: params.splitMode,
     splits: params.splits,
-    ...(linkedMovement && { linkedMovementId: linkedMovement.id, linkedAccountId: linkedMovement.account }),
+    ...(linkedMovement && {
+      linkedMovementId: linkedMovement.id,
+      linkedAccountId: linkedMovement.account,
+    }),
     ...(existing?.scheduleId && { scheduleId: existing.scheduleId }),
     ...(existing?.scheduleCycleDate && { scheduleCycleDate: existing.scheduleCycleDate }),
   }
   const expenses = existing
-    ? normalized.expenses.map(e => e.id === existing.id ? expense : e)
+    ? normalized.expenses.map((e) => (e.id === existing.id ? expense : e))
     : [...normalized.expenses, expense]
   const updatedSpace = { ...normalized, expenses }
 
@@ -584,10 +617,14 @@ export function recordSharedExpense(
   if (linkedMovement) {
     const movement = linkedMovement
     movements = existingMovement
-      ? movements.map(m => m.id === movement.id ? movement : m)
+      ? movements.map((m) => (m.id === movement.id ? movement : m))
       : [...movements, movement]
   }
-  return { ...ledger, movements, spaces: ledger.spaces.map(s => s.id === params.spaceId ? updatedSpace : s) }
+  return {
+    ...ledger,
+    movements,
+    spaces: ledger.spaces.map((s) => (s.id === params.spaceId ? updatedSpace : s)),
+  }
 }
 
 export function deleteSharedExpense(
@@ -596,28 +633,28 @@ export function deleteSharedExpense(
   expenseId: string,
   removeLinkedMovement: boolean,
 ): Ledger {
-  const targetSpace = ledger.spaces.find(s => s.id === spaceId)
+  const targetSpace = ledger.spaces.find((s) => s.id === spaceId)
   if (!targetSpace) return ledger
   const normalized = normalizeSpace(targetSpace)
-  const expense = normalized.expenses.find(e => e.id === expenseId)
+  const expense = normalized.expenses.find((e) => e.id === expenseId)
   if (!expense) return ledger
 
   const updatedSpace: NormalizedSpace = {
     ...normalized,
-    expenses: normalized.expenses.filter(e => e.id !== expenseId),
+    expenses: normalized.expenses.filter((e) => e.id !== expenseId),
   }
 
   let movements = ledger.movements
   if (expense.linkedMovementId) {
     movements = removeLinkedMovement
-      ? movements.filter(m => m.id !== expense.linkedMovementId)
+      ? movements.filter((m) => m.id !== expense.linkedMovementId)
       : releaseSharedMovements(movements, new Set([expense.linkedMovementId]))
   }
 
   return {
     ...ledger,
     movements,
-    spaces: ledger.spaces.map(s => (s.id === spaceId ? updatedSpace : s)),
+    spaces: ledger.spaces.map((s) => (s.id === spaceId ? updatedSpace : s)),
   }
 }
 
@@ -633,7 +670,7 @@ export function recordSettlement(
     linkAccountId?: string
   },
 ): Ledger {
-  const targetSpace = ledger.spaces.find(s => s.id === params.spaceId)
+  const targetSpace = ledger.spaces.find((s) => s.id === params.spaceId)
   if (!targetSpace) return ledger
   if (params.fromParticipantId === params.toParticipantId || params.cents <= 0) return ledger
   if (!isValidIsoDate(params.date)) throw new Error('Inserisci una data valida.')
@@ -642,7 +679,8 @@ export function recordSettlement(
   let linkedMovement: Movement | undefined
   if (
     params.linkAccountId &&
-    (params.fromParticipantId === LOCAL_PARTICIPANT_ID || params.toParticipantId === LOCAL_PARTICIPANT_ID)
+    (params.fromParticipantId === LOCAL_PARTICIPANT_ID ||
+      params.toParticipantId === LOCAL_PARTICIPANT_ID)
   ) {
     const isReceiving = params.toParticipantId === LOCAL_PARTICIPANT_ID
     const counterpartyName = participantNameById(
@@ -683,7 +721,7 @@ export function recordSettlement(
   return {
     ...ledger,
     movements: linkedMovement ? [...ledger.movements, linkedMovement] : ledger.movements,
-    spaces: ledger.spaces.map(s => (s.id === params.spaceId ? updatedSpace : s)),
+    spaces: ledger.spaces.map((s) => (s.id === params.spaceId ? updatedSpace : s)),
   }
 }
 
@@ -694,15 +732,15 @@ export function voidSettlement(
   removeLinkedMovement: boolean,
   voidedAt: string = new Date().toISOString(),
 ): Ledger {
-  const targetSpace = ledger.spaces.find(s => s.id === spaceId)
+  const targetSpace = ledger.spaces.find((s) => s.id === spaceId)
   if (!targetSpace) return ledger
   const normalized = normalizeSpace(targetSpace)
-  const target = normalized.settlements.find(st => st.id === settlementId)
+  const target = normalized.settlements.find((st) => st.id === settlementId)
   if (!target || target.voidedAt) return ledger
 
   const updatedSpace: NormalizedSpace = {
     ...normalized,
-    settlements: normalized.settlements.map(st =>
+    settlements: normalized.settlements.map((st) =>
       st.id === settlementId ? { ...st, voidedAt } : st,
     ),
   }
@@ -710,14 +748,14 @@ export function voidSettlement(
   let movements = ledger.movements
   if (target.linkedMovementId) {
     movements = removeLinkedMovement
-      ? movements.filter(m => m.id !== target.linkedMovementId)
+      ? movements.filter((m) => m.id !== target.linkedMovementId)
       : releaseSharedMovements(movements, new Set([target.linkedMovementId]))
   }
 
   return {
     ...ledger,
     movements,
-    spaces: ledger.spaces.map(s => (s.id === spaceId ? updatedSpace : s)),
+    spaces: ledger.spaces.map((s) => (s.id === spaceId ? updatedSpace : s)),
   }
 }
 
@@ -745,11 +783,12 @@ function escapeCsvCell(value: string): string {
 function formatSplitDetails(space: NormalizedSpace, expense: SharedExpense): string {
   const splits = resolveExpenseSplits(expense, space.participants)
   return splits
-    .map(share => {
+    .map((share) => {
       const name = participantNameById(space, share.participantId)
-      const pct = share.percentageBps !== undefined
-        ? ` (${(share.percentageBps / 100).toFixed(2).replace(/\.00$/, '')}%)`
-        : ''
+      const pct =
+        share.percentageBps !== undefined
+          ? ` (${(share.percentageBps / 100).toFixed(2).replace(/\.00$/, '')}%)`
+          : ''
       return `${name}: ${formatCentsDecimal(share.cents)} EUR${pct}`
     })
     .join('; ')
@@ -762,7 +801,17 @@ export function exportSpaceCsv(space: Space): string {
   const normalized = normalizeSpace(space)
   const summary = computeSpaceBalances(normalized)
 
-  const header = ['Tipo', 'Data', 'Descrizione', 'Pagato da', 'Destinatario', 'Importo EUR', 'Modalita', 'Ripartizione', 'Stato']
+  const header = [
+    'Tipo',
+    'Data',
+    'Descrizione',
+    'Pagato da',
+    'Destinatario',
+    'Importo EUR',
+    'Modalita',
+    'Ripartizione',
+    'Stato',
+  ]
   const rows: string[][] = [header]
 
   for (const expense of normalized.expenses) {
@@ -797,11 +846,8 @@ export function exportSpaceCsv(space: Space): string {
   }
 
   for (const balance of summary.balances) {
-    const status = balance.cents === 0
-      ? 'In pari'
-      : balance.cents > 0
-        ? 'Deve ricevere'
-        : 'Deve dare'
+    const status =
+      balance.cents === 0 ? 'In pari' : balance.cents > 0 ? 'Deve ricevere' : 'Deve dare'
     rows.push([
       'Saldo',
       '',
@@ -829,7 +875,7 @@ export function exportSpaceCsv(space: Space): string {
     ])
   }
 
-  return rows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n')
+  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')
 }
 
 /**
@@ -842,10 +888,10 @@ export function exportSpaceText(space: Space, money: (cents: number) => string):
 
   const lines: string[] = [
     `Spazio condiviso: ${normalized.name}`,
-    `Partecipanti: ${normalized.participants.map(p => p.name).join(', ')}`,
+    `Partecipanti: ${normalized.participants.map((p) => p.name).join(', ')}`,
     '',
     'Saldi attuali:',
-    ...summary.balances.map(b => `- ${b.name}: ${signed(b.cents)}`),
+    ...summary.balances.map((b) => `- ${b.name}: ${signed(b.cents)}`),
   ]
 
   lines.push('', 'Pagamenti suggeriti:')
@@ -865,7 +911,9 @@ export function exportSpaceText(space: Space, money: (cents: number) => string):
       const datePrefix = expense.date ? `${expense.date} · ` : ''
       const mode = splitModeLabels[expense.splitMode ?? 'equal']
       const payerName = participantNameById(normalized, expense.payer)
-      lines.push(`- ${datePrefix}${expense.label} · ${money(expense.cents)} · pagato da ${payerName} (${mode}) [${formatSplitDetails(normalized, expense)}]`)
+      lines.push(
+        `- ${datePrefix}${expense.label} · ${money(expense.cents)} · pagato da ${payerName} (${mode}) [${formatSplitDetails(normalized, expense)}]`,
+      )
     }
   }
 
@@ -878,7 +926,9 @@ export function exportSpaceText(space: Space, money: (cents: number) => string):
       const toName = participantNameById(normalized, settlement.toParticipantId)
       const status = settlement.voidedAt ? ' [ANNULLATO]' : ''
       const note = settlement.note ? ` · ${settlement.note}` : ''
-      lines.push(`- ${settlement.date} · ${fromName} -> ${toName} · ${money(settlement.cents)}${note}${status}`)
+      lines.push(
+        `- ${settlement.date} · ${fromName} -> ${toName} · ${money(settlement.cents)}${note}${status}`,
+      )
     }
   }
 
@@ -895,35 +945,41 @@ export function buildSpaceCopilotSummary(space: Space, money: (cents: number) =>
 
   return {
     nome: normalized.name,
-    partecipanti: normalized.participants.map(p => p.name),
+    partecipanti: normalized.participants.map((p) => p.name),
     mioSaldoNetto: signed(summary.myNetCents),
-    saldi: summary.balances.map(b => ({
+    saldi: summary.balances.map((b) => ({
       partecipante: b.name,
       saldo: signed(b.cents),
     })),
-    pagamentiSuggeriti: summary.simplifiedTransfers.map(t => ({
+    pagamentiSuggeriti: summary.simplifiedTransfers.map((t) => ({
       da: t.fromName,
       a: t.toName,
       importo: money(t.cents),
     })),
-    speseRecenti: normalized.expenses.slice(-15).reverse().map(expense => ({
-      data: expense.date ?? null,
-      descrizione: expense.label,
-      pagatoDa: participantNameById(normalized, expense.payer),
-      importo: money(expense.cents),
-      modalita: splitModeLabels[expense.splitMode ?? 'equal'],
-      quote: resolveExpenseSplits(expense, normalized.participants).map(share => ({
-        partecipante: participantNameById(normalized, share.participantId),
-        importo: money(share.cents),
+    speseRecenti: normalized.expenses
+      .slice(-15)
+      .reverse()
+      .map((expense) => ({
+        data: expense.date ?? null,
+        descrizione: expense.label,
+        pagatoDa: participantNameById(normalized, expense.payer),
+        importo: money(expense.cents),
+        modalita: splitModeLabels[expense.splitMode ?? 'equal'],
+        quote: resolveExpenseSplits(expense, normalized.participants).map((share) => ({
+          partecipante: participantNameById(normalized, share.participantId),
+          importo: money(share.cents),
+        })),
       })),
-    })),
-    regolamenti: normalized.settlements.slice(-10).reverse().map(settlement => ({
-      data: settlement.date,
-      da: participantNameById(normalized, settlement.fromParticipantId),
-      a: participantNameById(normalized, settlement.toParticipantId),
-      importo: money(settlement.cents),
-      stato: settlement.voidedAt ? 'annullato' : 'attivo',
-      ...(settlement.note && { note: settlement.note }),
-    })),
+    regolamenti: normalized.settlements
+      .slice(-10)
+      .reverse()
+      .map((settlement) => ({
+        data: settlement.date,
+        da: participantNameById(normalized, settlement.fromParticipantId),
+        a: participantNameById(normalized, settlement.toParticipantId),
+        importo: money(settlement.cents),
+        stato: settlement.voidedAt ? 'annullato' : 'attivo',
+        ...(settlement.note && { note: settlement.note }),
+      })),
   }
 }
