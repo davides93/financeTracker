@@ -221,6 +221,7 @@ export function updateMovement(
     amount: number
     kind: Movement['kind']
     targetAccount?: string
+    categoryId?: string
   },
   ids?: { paired?: string; transferGroup?: string },
 ): Ledger {
@@ -256,6 +257,7 @@ export function updateMovement(
 
   if (input.kind === 'transfer') {
     const target = input.targetAccount ?? ''
+    const { categoryId: _removedCategory, ...existingWithoutCategory } = existing
     if (target) {
       if (target === input.account || !ledger.accounts.some(a => a.id === target)) {
         throw new Error('Scegli un conto di destinazione diverso.')
@@ -263,7 +265,7 @@ export function updateMovement(
       const transferGroup = ids?.transferGroup ?? crypto.randomUUID()
       const pairedId = ids?.paired ?? crypto.randomUUID()
       const updatedOutgoing: Movement = {
-        ...existing,
+        ...existingWithoutCategory,
         account: input.account,
         date: input.date,
         label,
@@ -290,7 +292,7 @@ export function updateMovement(
       ...ledger,
       movements: ledger.movements.map(m =>
         m.id === movementId
-          ? { ...m, account: input.account, date: input.date, label, kind: 'transfer', cents: existing.cents < 0 ? -input.amount : input.amount }
+          ? { ...existingWithoutCategory, account: input.account, date: input.date, label, kind: 'transfer', cents: existing.cents < 0 ? -input.amount : input.amount }
           : m,
       ),
     }
@@ -298,11 +300,22 @@ export function updateMovement(
 
   return {
     ...ledger,
-    movements: ledger.movements.map(m =>
-      m.id === movementId
-        ? { ...m, account: input.account, date: input.date, label, kind: input.kind, cents: input.kind === 'income' ? input.amount : -input.amount }
-        : m,
-    ),
+    movements: ledger.movements.map(m => {
+      if (m.id !== movementId) return m
+      const next: Movement = {
+        ...m,
+        account: input.account,
+        date: input.date,
+        label,
+        kind: input.kind,
+        cents: input.kind === 'income' ? input.amount : -input.amount,
+      }
+      if ('categoryId' in input) {
+        if (input.categoryId) next.categoryId = input.categoryId
+        else delete next.categoryId
+      }
+      return next
+    }),
   }
 }
 
@@ -343,9 +356,11 @@ export function linkMovementsAsTransfer(
   }
   return {
     ...ledger,
-    movements: ledger.movements.map(m =>
-      m.id === idA || m.id === idB ? { ...m, kind: 'transfer', transferGroup } : m,
-    ),
+    movements: ledger.movements.map(m => {
+      if (m.id !== idA && m.id !== idB) return m
+      const { categoryId: _removedCategory, ...rest } = m
+      return { ...rest, kind: 'transfer', transferGroup }
+    }),
   }
 }
 

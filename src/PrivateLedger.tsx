@@ -310,7 +310,6 @@ export function PrivateLedger({
 
   const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null)
   const [editingExpenseKey, setEditingExpenseKey] = useState<string | null>(null)
-
   const accountErrors = useFieldErrors()
   const movementErrors = useFieldErrors()
   const spaceErrors = useFieldErrors()
@@ -397,7 +396,7 @@ export function PrivateLedger({
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
 
-  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}`, DEFAULT_PAGE_SIZE)
+  const { visibleCount, showMore } = useIncrementalPagination(`${page}|${from}|${through}|${searchQuery}|${accountFilter}|${kindFilter}|${effectiveCategoryFilter}`, DEFAULT_PAGE_SIZE)
   const movementPage = paginateItems(sortedPeriod, visibleCount)
 
   const visibleSelectedIds = selectedMovementIds.filter(id => period.some(m => m.id === id))
@@ -509,7 +508,6 @@ export function PrivateLedger({
       if (next !== vault.ledger) await onCommit(next, noticeMessage)
     })
   }
-
   return <div className="investment private-ledger">
     <header className="topbar">
       <div>
@@ -838,7 +836,6 @@ export function PrivateLedger({
         onTogglePause={handleTogglePauseSchedule}
         onDelete={handleDeleteSchedule}
       />}
-
       {(page === 'Spese' || page === 'Panoramica') && monthlyBreakdown && (
         <MonthlyBudgetPanel
           breakdown={monthlyBreakdown}
@@ -1131,6 +1128,7 @@ export function PrivateLedger({
           <ul className="ledger-list">
             {movementPage.items.map(m => {
               const pair = findTransferPair(ledger.movements, m)
+              const cat = m.categoryId ? categoryMap.get(m.categoryId) : undefined
               const isEditing = editingMovementId === m.id
               const isSelected = visibleSelectedIds.includes(m.id)
               const sourceAccount = pair ? (m.cents < 0 ? m.account : pair.account) : m.account
@@ -1139,14 +1137,20 @@ export function PrivateLedger({
                 {isEditing ? <form className="inline-edit-form" onSubmit={e => submitInline(
                   e,
                   pair ? 'Trasferimento collegato aggiornato.' : 'Movimento aggiornato.',
-                  (d, current) => updateMovement(current, m.id, {
-                    account: field(d, 'account'),
-                    date: field(d, 'date'),
-                    label: field(d, 'label'),
-                    amount: parseCents(field(d, 'amount')),
-                    kind: pair ? 'transfer' : (field(d, 'kind') as Movement['kind']),
-                    targetAccount: field(d, 'target') || undefined,
-                  }),
+                  (d, current) => {
+                    const nextKind = pair ? 'transfer' : (field(d, 'kind') as Movement['kind'])
+                    const rawCat = field(d, 'categoryId')
+                    const nextCategoryId = nextKind !== 'transfer' && rawCat && validCategoryIds.has(rawCat) ? rawCat : undefined
+                    return updateMovement(current, m.id, {
+                      account: field(d, 'account'),
+                      date: field(d, 'date'),
+                      label: field(d, 'label'),
+                      amount: parseCents(field(d, 'amount')),
+                      kind: nextKind,
+                      targetAccount: field(d, 'target') || undefined,
+                      categoryId: nextCategoryId,
+                    })
+                  },
                   () => setEditingMovementId(null),
                 )}>
                   <label>Data<input name="date" type="date" defaultValue={m.date} required /></label>
@@ -1174,6 +1178,14 @@ export function PrivateLedger({
                         {ledger.accounts.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
                       </select>
                     </label>}
+                    {editMovementKind !== 'transfer' && categories.length > 0 && <label>Categoria
+                      <select name="categoryId" defaultValue={cat ? cat.id : ''}>
+                        <option value="">Senza categoria</option>
+                        {categories.map(option => (
+                          <option key={option.id} value={option.id}>{option.name}</option>
+                        ))}
+                      </select>
+                    </label>}
                   </>}
                   <label>Importo in EUR<input name="amount" defaultValue={formatCentsInput(Math.abs(m.cents))} required inputMode="decimal" /></label>
                   <div className="inline-actions">
@@ -1191,13 +1203,14 @@ export function PrivateLedger({
                     <span className="ledger-row-text">
                       {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
                       {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
+                      {!pair && m.kind === 'transfer' && <span className="category-pill transfer-tag">Trasferimento</span>}
                       {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}
                       {m.kind !== 'transfer' && (page === 'Spese' && categories.length > 0 ? (
                         <select
                           className="movement-category-select"
                           aria-label={`Categoria per ${m.label} del ${m.date}`}
                           disabled={busy}
-                          value={m.categoryId && categoryMap.has(m.categoryId) ? m.categoryId : ''}
+                          value={cat ? cat.id : ''}
                           onChange={e => {
                             const nextCategoryId = e.target.value || undefined
                             void updateLedgerDirect(
@@ -1209,7 +1222,7 @@ export function PrivateLedger({
                           <option value="">Senza categoria</option>
                           {categories.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
                         </select>
-                      ) : m.categoryId && categoryMap.get(m.categoryId) ? <CategoryBadge category={categoryMap.get(m.categoryId)!} /> : null)}
+                      ) : cat ? <CategoryBadge category={cat} /> : null)}
                     </span>
                   </div>
                   <div className="inline-actions">
