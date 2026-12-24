@@ -9,10 +9,22 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
+from ._yfinance_cli import (
+    DEFAULT_CACHE_DIR,
+    DEFAULT_WORKERS,
+    add_yfinance_cli_args,
+    configure_yfinance_cache,
+    validate_workers,
+)
 from .core import max_abs_log_return, read_series, save_json, write_price_series_csv
 
-DEFAULT_WORKERS = 5
-DEFAULT_CACHE_DIR = Path(__file__).resolve().parent / ".cache" / "yfinance-tz"
+__all__ = [
+    "DEFAULT_CACHE_DIR",
+    "DEFAULT_WORKERS",
+    "download",
+    "main",
+    "read_portfolio",
+]
 
 
 def read_portfolio(path):
@@ -120,30 +132,17 @@ def main():
     parser.add_argument(
         "--output", required=True, help="New directory, never overwritten"
     )
-    parser.add_argument(
-        "--workers",
-        type=int,
-        default=DEFAULT_WORKERS,
-        help="Maximum concurrent Yahoo Finance downloads (default: 5)",
-    )
-    parser.add_argument(
-        "--cache-dir",
-        default=str(DEFAULT_CACHE_DIR),
-        help="Persistent yfinance timezone cache directory",
+    add_yfinance_cli_args(
+        parser, "Maximum concurrent Yahoo Finance downloads (default: 5)"
     )
     args = parser.parse_args()
-    if args.workers < 1:
-        parser.error("--workers must be at least 1")
+    validate_workers(parser, args.workers)
     if date.fromisoformat(args.start) >= date.fromisoformat(args.end):
         parser.error("start must precede end")
     positions = read_portfolio(args.portfolio)
     root = Path(args.output)
     root.mkdir(parents=True, exist_ok=False)
-    cache_dir = Path(args.cache_dir)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    import yfinance as yf
-
-    yf.set_tz_cache_location(str(cache_dir))
+    configure_yfinance_cache(args.cache_dir)
     tasks = []
     for index, position in enumerate(positions):
         folder = root / f"{index:03d}-{position['ticker']}"
