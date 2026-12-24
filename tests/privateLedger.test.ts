@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import type { Category, Ledger, Movement } from '../src/ledgerVault.ts'
 import { buildCategoryMap } from '../src/categoriesBudgets.ts'
@@ -403,5 +404,130 @@ test('buildAccountMovementStats lookup outperforms per-account movements.filter 
   assert.ok(
     precomputedMs < baselineMs * 0.2,
     `Expected precomputed accountMovementCounts lookup (${precomputedMs.toFixed(3)} ms over ${iterations} runs) to be at least 80% faster than per-account movements.filter (${baselineMs.toFixed(3)} ms)`,
+  )
+})
+
+function extractCssRuleKeys(css: string): Array<{ mediaContext: string; selector: string }> {
+  const results: Array<{ mediaContext: string; selector: string }> = []
+  const atRuleStack: string[] = []
+  const normalize = (value: string) => value.replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ').trim()
+
+  let i = 0
+  let buffer = ''
+  let quote: '"' | "'" | null = null
+
+  const skipDeclarationBlock = () => {
+    let depth = 1
+    let innerQuote: '"' | "'" | null = null
+    while (i < css.length && depth > 0) {
+      const ch = css[i]
+      if (innerQuote) {
+        if (ch === '\\') {
+          i += 2
+          continue
+        }
+        if (ch === innerQuote) innerQuote = null
+        i += 1
+        continue
+      }
+      if (ch === '/' && css[i + 1] === '*') {
+        const end = css.indexOf('*/', i + 2)
+        i = end === -1 ? css.length : end + 2
+        continue
+      }
+      if (ch === '"' || ch === "'") {
+        innerQuote = ch
+      } else if (ch === '{') {
+        depth += 1
+      } else if (ch === '}') {
+        depth -= 1
+      }
+      i += 1
+    }
+  }
+
+  while (i < css.length) {
+    const ch = css[i]
+    if (quote) {
+      buffer += ch
+      if (ch === '\\' && i + 1 < css.length) {
+        buffer += css[i + 1]
+        i += 2
+        continue
+      }
+      if (ch === quote) quote = null
+      i += 1
+      continue
+    }
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      i = end === -1 ? css.length : end + 2
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      buffer += ch
+      i += 1
+      continue
+    }
+    if (ch === ';') {
+      buffer = ''
+      i += 1
+      continue
+    }
+    if (ch === '{') {
+      const prelude = normalize(buffer)
+      buffer = ''
+      i += 1
+      if (prelude.startsWith('@')) {
+        if (/^@(?:media|supports|layer|container)\b/i.test(prelude)) {
+          atRuleStack.push(prelude)
+        } else {
+          skipDeclarationBlock()
+        }
+      } else if (prelude) {
+        results.push({
+          mediaContext: atRuleStack.join(' > '),
+          selector: prelude,
+        })
+        skipDeclarationBlock()
+      } else {
+        skipDeclarationBlock()
+      }
+      continue
+    }
+    if (ch === '}') {
+      buffer = ''
+      if (atRuleStack.length > 0) atRuleStack.pop()
+      i += 1
+      continue
+    }
+    buffer += ch
+    i += 1
+  }
+
+  return results
+}
+
+test('PrivateLedger.css contains no duplicate (mediaContext, selector) rules', () => {
+  const css = readFileSync(new URL('../src/PrivateLedger.css', import.meta.url), 'utf8')
+  const rules = extractCssRuleKeys(css)
+  assert.ok(rules.length > 0, 'Expected PrivateLedger.css to contain parsed CSS rules')
+
+  const seen = new Set<string>()
+  const duplicates: string[] = []
+  for (const { mediaContext, selector } of rules) {
+    const key = `${mediaContext}::${selector}`
+    if (seen.has(key)) {
+      duplicates.push(mediaContext ? `${mediaContext} -> ${selector}` : selector)
+    } else {
+      seen.add(key)
+    }
+  }
+
+  assert.deepEqual(
+    duplicates,
+    [],
+    `Found duplicate CSS selectors in src/PrivateLedger.css:\n${duplicates.join('\n')}`,
   )
 })
