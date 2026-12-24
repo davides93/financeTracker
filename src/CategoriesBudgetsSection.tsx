@@ -22,6 +22,7 @@ import type { MonthlyCategoryBreakdown } from './categoriesBudgets'
 import { countUncategorizedMovements } from './privateLedgerDerivations'
 import { FormErrorSummary, FormField } from './FormField'
 import { ScrollableTableRegion } from './ScrollableTableRegion'
+import { BudgetProgressBar } from './ProgressBars'
 import { useFieldErrors } from './useFieldErrors'
 import type { FieldErrors } from './useFieldErrors'
 
@@ -181,25 +182,12 @@ export function MonthlyBudgetPanel({
                       </td>
                       <td>
                         {row.hasBudget ? (
-                          <div className="budget-progress-wrap">
-                            <div
-                              className="budget-progress-track"
-                              role="progressbar"
-                              aria-label={`Avanzamento budget ${row.category.name}`}
-                              aria-valuenow={pct}
-                              aria-valuemin={0}
-                              aria-valuemax={100}
-                            >
-                              <div
-                                className={`budget-progress-fill${overspent ? ' overspent' : ''}`}
-                                style={{
-                                  width: `${pct}%`,
-                                  backgroundColor: overspent ? '#b33827' : colorMeta.accent,
-                                }}
-                              />
-                            </div>
-                            <span className="budget-progress-pct">{pct}%</span>
-                          </div>
+                          <BudgetProgressBar
+                            label={`Avanzamento budget ${row.category.name}`}
+                            pct={pct}
+                            fillColor={overspent ? '#b33827' : colorMeta.accent}
+                            overspent={overspent}
+                          />
                         ) : (
                           <span className="budget-no-limit">Senza limite</span>
                         )}

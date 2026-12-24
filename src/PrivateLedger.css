@@ -204,17 +204,22 @@
 .net-worth-total { display: block; margin-top: 6px; font: 500 clamp(30px, 4.5vw, 44px)/1.08 'DM Serif Display', Georgia, serif; font-variant-numeric: tabular-nums; letter-spacing: -0.9px; color: var(--ink); }
 .net-worth-header .net-worth-subtitle { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 
-.net-worth-bar { height: 10px; width: 100%; border-radius: 999px; overflow: hidden; display: flex; gap: 2px; margin-top: 20px; background: #edeae2; }
-.net-worth-segment { height: 100%; min-width: 4px; transition: width 0.25s ease; }
-.net-worth-segment-bank { background: #1e3a2f; }
-.net-worth-segment-investments { background: #7aa38a; }
-.net-worth-segment-shared { background: #d9c5a0; }
+.net-worth-card .net-worth-bar { margin-top: 20px; }
 
 .net-worth-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
 .net-worth-pillar { min-width: 0; }
 .net-worth-pillar:not(:last-child) { padding-right: 20px; }
 .net-worth-pillar + .net-worth-pillar { border-left: 1px solid var(--line); padding-left: 20px; }
-.net-worth-pillar h3 { margin: 0; font: 500 13px/1.2 'DM Sans', sans-serif; color: var(--muted); }
+.net-worth-pillar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.net-worth-pillar h3 { margin: 0; display: inline-flex; align-items: center; gap: 7px; font: 500 13px/1.2 'DM Sans', sans-serif; color: var(--muted); min-width: 0; }
+.net-worth-swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.net-worth-swatch-bank { background: var(--bar-seg-bank); }
+.net-worth-swatch-investments { background: var(--bar-seg-investments); }
+.net-worth-swatch-shared { background: var(--bar-seg-shared); }
+.net-worth-pillar-pct { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); flex: none; }
+@media (forced-colors: active) {
+  .net-worth-swatch { border: 1px solid CanvasText; }
+}
 .net-worth-pillar-value { display: block; margin-top: 4px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
 .net-worth-pillar .net-worth-pillar-detail { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
 
@@ -387,10 +392,6 @@
   background: #edf5ef; color: #244b39; border: 1px solid #c9decb;
   font-size: 11px; font-weight: 600; white-space: nowrap;
 }
-.budget-progress-wrap { display: flex; align-items: center; gap: 8px; min-width: 120px; }
-.budget-progress-track { flex: 1; height: 8px; border-radius: 999px; background: #edeae2; overflow: hidden; }
-.budget-progress-fill { height: 100%; border-radius: 999px; transition: width 0.2s ease; }
-.budget-progress-pct { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); min-width: 34px; text-align: right; }
 .budget-no-limit { font-size: 12px; color: var(--muted); }
 .budget-uncategorized-row td { background: #faf9f5; }
 
