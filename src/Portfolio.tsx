@@ -112,7 +112,7 @@ export function Portfolio({
           }
           await save(next)
           setPreview(undefined)
-          reportErrors.clearAll()
+          reportErrors.clearErrors()
         })
       }}>
         <FormErrorSummary

@@ -14,12 +14,28 @@ def load(relative):
     return json.loads((ROOT / relative).read_text())
 
 
+def load_config(output_dir=None):
+    base = (
+        Path(output_dir)
+        if output_dir is not None
+        else ROOT / "outputs/combined-five-year"
+    )
+    config_path = base / "config.json"
+    scenarios_path = base / "scenarios.json"
+    if config_path.is_file() and (
+        not scenarios_path.is_file()
+        or config_path.stat().st_mtime_ns >= scenarios_path.stat().st_mtime_ns
+    ):
+        return json.loads(config_path.read_text())
+    return json.loads(scenarios_path.read_text())["config"]
+
+
 def main():
     text = sys.stdin.buffer.read(2_000_001)
     if not text or len(text) > 2_000_000:
         raise ValueError("Invalid upload size")
     imported = parse_text(text.decode("utf-8-sig"))
-    config = load("outputs/combined-five-year/scenarios.json")["config"]
+    config = load_config()
     revolut = load("outputs/revolut-calibration-v1/portfolio-summary.json")
     # Legacy snapshots may have a date in their filename; keep local compatibility.
     snapshots = sorted((ROOT / "data/directa").glob("holdings*.json"))
