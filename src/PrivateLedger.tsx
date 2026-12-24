@@ -13,6 +13,7 @@ import { FormErrorSummary, FormField } from './FormField'
 import { Icon } from './Icon'
 import { LocalCopilot } from './LocalCopilot'
 import { formatCents, formatIsoDateIt, isValidIsoDate } from './formatters'
+import { formatItalianDate, formatItalianDateTime } from './formatDate'
 import { applyImportBatch, rollbackImportBatch } from './historyImport'
 import {
   addAccount,
@@ -72,12 +73,6 @@ import './PrivateLedger.css'
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 const money = formatCents
 const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
-const formatTimestamp = (iso: string) => {
-  const date = new Date(iso)
-  return Number.isFinite(+date)
-    ? new Intl.DateTimeFormat('it-IT', { dateStyle: 'short', timeStyle: 'short' }).format(date)
-    : iso
-}
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 const PROVIDERS = ['ING', 'Revolut', 'American Express', 'Altro']
 
@@ -820,7 +815,7 @@ export function PrivateLedger({
               <div className="batch-meta">
                 <strong>{batch.fileName}</strong>
                 <span>
-                  {accountName(batch.account)} · {formatTimestamp(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
+                  {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
                 </span>
               </div>
               <button
@@ -1145,7 +1140,6 @@ export function PrivateLedger({
         </div>}
 
         {ledger.movements.length === 0 && <p>Nessun movimento registrato.</p>}
-
         {movementPage.total > 0 && <>
           <p>Mostrati {movementPage.shown} di {movementPage.total} movimenti</p>
           <ul className="ledger-list">
@@ -1224,7 +1218,7 @@ export function PrivateLedger({
                       onChange={() => toggleMovementSelection(m.id)}
                     />
                     <span className="ledger-row-text">
-                      {m.date} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
+                      {formatItalianDate(m.date)} · <strong>{m.label}</strong> · {accountName(m.account)} · <span className={m.cents < 0 ? 'negative' : 'positive'}>{money(m.cents)}</span>
                       {pair && <span className="ledger-badge">Trasferimento ↔ {accountName(pair.account)}</span>}
                       {!pair && m.kind === 'transfer' && <span className="category-pill transfer-tag">Trasferimento</span>}
                       {m.importBatchId && <span className="ledger-badge ledger-badge-muted">CSV</span>}

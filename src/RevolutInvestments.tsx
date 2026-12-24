@@ -1,6 +1,7 @@
 import { nativeStorage } from './vaultStorage'
 import { useState } from 'react'
 import { PaginatedList } from './PaginatedList'
+import { formatItalianDate } from './formatDate'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
 import { useFieldErrors } from './useFieldErrors'
@@ -113,20 +114,20 @@ export function RevolutInvestments({ snapshot, save }: {
     {error && <p role="alert" className="operational-alert">{error}</p>}
     {visible && <>
       <p>{preview ? 'Anteprima' : 'Storico salvato'} · {visible.transaction_count} movimenti · {visible.positions.filter(p => p.open).length} posizioni aperte · {visible.realized_pnl_lots} lotti venduti riconciliati</p>
-      <p>Dal {visible.first_transaction.slice(0, 10)} al {visible.last_transaction.slice(0, 10)} · cassa ricostruita {Object.entries(visible.cash).map(([currency, amount]) => `${amount} ${currency}`).join(', ') || '—'}</p>
+      <p>Dal {formatItalianDate(visible.first_transaction)} al {formatItalianDate(visible.last_transaction)} · cassa ricostruita {Object.entries(visible.cash).map(([currency, amount]) => `${amount} ${currency}`).join(', ') || '—'}</p>
       {visible.warnings.length > 0 && <p>{visible.warnings.length} variazioni di prezzo anomale da verificare, ad esempio per frazionamenti.</p>}
       <details onToggle={event => setPositionsOpen(event.currentTarget.open)}><summary>Posizioni aperte</summary>{positionsOpen && <ul>{visible.positions.filter(p => p.open).map(p => <li key={`${p.broker_ticker}-${p.currency}`}>{p.broker_ticker} · {p.quantity} quote · {p.currency}</li>)}</ul>}</details>
       <details onToggle={event => setMovementsOpen(event.currentTarget.open)}><summary>Movimenti Revolut Investimenti</summary>{movementsOpen && <PaginatedList
         items={visible.movements}
         resetKey={visible}
         getKey={(_, index) => index}
-        renderItem={m => <>{m.date.slice(0, 10)} · {m.type} {m.ticker} · {m.amount} {m.currency}</>}
+        renderItem={m => <>{formatItalianDate(m.date)} · {m.type} {m.ticker} · {m.amount} {m.currency}</>}
       />}</details>
       <p>Questo import salva lo storico Trading separatamente. Per aggiornare il rapporto e gli scenari usa “Valorizza le posizioni Revolut” e conferma l’anteprima delle quotazioni.</p>
     </>}
-    {preview && <>
-      <button className="connect" disabled={busy} onClick={() => void run(async () => { await save(preview); setPreview(undefined) })}>Salva storico Revolut</button>
-      <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
-    </>}
+    {preview && <div className="button-group">
+      <button type="button" className="connect" disabled={busy} onClick={() => void run(async () => { await save(preview); setPreview(undefined) })}>Salva storico Revolut</button>
+      <button type="button" className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta anteprima</button>
+    </div>}
   </article>
 }

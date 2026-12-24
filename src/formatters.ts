@@ -1,3 +1,5 @@
+import { formatItalianDate } from './formatDate.ts'
+
 const eurFormatter = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' })
 
 export function formatEur(amount: number): string {
@@ -20,7 +22,7 @@ export function isValidIsoDate(value: unknown): value is string {
 }
 
 export function formatIsoDateIt(iso: string): string {
-  return iso.split('-').reverse().join('/')
+  return formatItalianDate(iso)
 }
 
 export function formatPac(plan: { monthly_eur?: number; weekly_eur?: number }): string {

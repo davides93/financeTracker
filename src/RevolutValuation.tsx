@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { RevolutSnapshot } from './RevolutInvestments'
 import type { Report } from './portfolioReport'
 import { formatEur } from './formatters'
+import { formatItalianDate, formatItalianDateTime } from './formatDate'
 import { applyValuation, createSavedValuation, getPreviousInitialEur, parseQuotes, valueRevolut } from './revolutPricing'
 import type { SavedValuation, SnapshotSummary, Valuation } from './revolutPricing'
 import { FormErrorSummary, FormField } from './FormField'
@@ -69,7 +70,7 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
     </form>}
     {error && <p role="alert" className="operational-alert">{error}</p>}
     {preview && <>
-      <h3>Anteprima · {preview.value.as_of}</h3>
+      <h3>Anteprima · {formatItalianDate(preview.value.as_of)}</h3>
       <p>Copertura {preview.value.rows.length}/{preview.snapshot.positions.filter(p => p.open).length} posizioni · cassa {formatEur(preview.value.cash_eur)} · {preview.value.blockers.length ? 'Subtotale coperto' : 'Totale'} {formatEur(preview.value.total_eur)}</p>
       <p>Stima attuale: {formatEur(preview.report.config.accounts.revolut?.initial_eur ?? 0)}. Confermando, gli scenari ripartono dalla data delle quotazioni per cinque anni, con i PAC e tassi del rapporto. Gli altri conti mantengono le ultime valorizzazioni disponibili.</p>
       <ul>{preview.value.rows.map(row => <li key={`${row.broker_ticker}:${row.currency}`}>{row.broker_ticker} → {row.isin} · {row.ticker} / {row.market} · {row.quantity} × {formatEur(row.price)} = {formatEur(row.value_eur)} · <a href={row.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
@@ -77,18 +78,20 @@ export function RevolutValuation({ snapshot, report, saved, save }: {
       <ul>{preview.value.blockers.map((b, i) => <li key={i}>{b}</li>)}</ul>
       {stale && <p role="alert">Storico o rapporto cambiato: genera una nuova anteprima.</p>}
       <label><input type="checkbox" checked={checked} onChange={e => setChecked(e.target.checked)} /> Ho verificato fonti, codice ISIN, codice di borsa, quantità, cassa ed eventi societari (come frazionamenti o dividendi). Lo storico è completo fino alla data delle quotazioni, con posizioni e cassa iniziali a zero.</label>
-      <button className="connect" disabled={busy || !checked || !!stale || !!preview.value.blockers.length} onClick={() => {
-        void run(async () => {
-          // Compute only after explicit confirmation; persist report and evidence atomically.
-          const next = applyValuation(preview.report, preview.value)
-          await save(next, createSavedValuation(preview.value, preview.report, preview.snapshot))
-          setPreview(undefined); setChecked(false)
-        })
-      }}>Conferma valorizzazione e ricalcola scenari</button>
-      <button className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
+      <div className="button-group">
+        <button type="button" className="connect" disabled={busy || !checked || !!stale || !!preview.value.blockers.length} onClick={() => {
+          void run(async () => {
+            // Compute only after explicit confirmation; persist report and evidence atomically.
+            const next = applyValuation(preview.report, preview.value)
+            await save(next, createSavedValuation(preview.value, preview.report, preview.snapshot))
+            setPreview(undefined); setChecked(false)
+          })
+        }}>Conferma valorizzazione e ricalcola scenari</button>
+        <button type="button" className="quiet-button" disabled={busy} onClick={() => setPreview(undefined)}>Scarta valorizzazione</button>
+      </div>
     </>}
-    {saved && <details><summary>Ultima valorizzazione confermata · {saved.value.as_of} · {formatEur(saved.value.total_eur)}</summary>
-      <p>Confermata il {saved.confirmedAt}. Stima precedente conservata: {formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
+    {saved && <details><summary>Ultima valorizzazione confermata · {formatItalianDate(saved.value.as_of)} · {formatEur(saved.value.total_eur)}</summary>
+      <p>Confermata il {formatItalianDateTime(saved.confirmedAt)}. Stima precedente conservata: {formatEur(getPreviousInitialEur(saved))}. L’evidenza si riferisce allo storico presente alla conferma; import successivi richiedono una nuova valorizzazione.</p>
       <ul>{saved.value.rows.map(r => <li key={`${r.broker_ticker}:${r.currency}`}>{r.isin} · {r.market} · {r.quantity} quote · {formatEur(r.price)} · <a href={r.source} target="_blank" rel="noreferrer">Fonte dichiarata</a></li>)}</ul>
     </details>}
   </article>
