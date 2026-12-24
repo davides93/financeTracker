@@ -23,5 +23,5 @@ export function demoVault() {
       id: String(i), account: 'demo', kind: 'expense', cents: -cents, label, categoryId, date: month + '-01',
     })),
   }
-  return { ledger, save: async () => {} }
+  return { ledger, save: async () => {}, changePassphrase: async () => {} }
 }

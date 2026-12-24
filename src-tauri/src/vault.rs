@@ -148,6 +148,19 @@ mod tests {
         clear(&mut conn, Some("encrypted-2".into())).unwrap();
         assert_eq!(read(&conn).unwrap(), None);
     }
+    #[test]
+    fn clears_vault_with_optimistic_concurrency() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE vault (id INTEGER PRIMARY KEY, envelope TEXT NOT NULL)")
+            .unwrap();
+        clear(&mut conn, None).unwrap();
+        write(&mut conn, None, "encrypted-1".into()).unwrap();
+        assert!(clear(&mut conn, None).is_err());
+        assert!(clear(&mut conn, Some("stale".into())).is_err());
+        assert_eq!(read(&conn).unwrap().as_deref(), Some("encrypted-1"));
+        clear(&mut conn, Some("encrypted-1".into())).unwrap();
+        assert_eq!(read(&conn).unwrap(), None);
+    }
 
     #[test]
     fn rejects_oversized_payload_without_overwriting() {

@@ -97,7 +97,7 @@ function App() {
       }
       currentLedger = next
     }
-    const demoVault: Vault = { ledger: initialLedger, save }
+    const demoVault: Vault = { ledger: initialLedger, save, changePassphrase: async () => {} }
     const cleared = emptyHistory()
     vaultRef.current = demoVault
     historyRef.current = cleared
@@ -414,7 +414,6 @@ function App() {
             onLock={handleLock}
             onExitDemo={exitDemo}
             onNavigate={navigateTo}
-            onNotify={notify}
             onCommit={commitLedger}
             canUndo={history.past.length > 0}
             canRedo={history.future.length > 0}

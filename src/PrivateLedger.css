@@ -1,5 +1,17 @@
 .private-ledger form > label { font-size: 13px; }
 .private-ledger li { margin-block: 7px; overflow-wrap: anywhere; }
+.vault-stack { display: grid; gap: 16px; }
+.vault-warning { margin: 12px 0; padding: 11px 13px; border-radius: 8px; background: #fbf4e6; border: 1px solid #e6cfa1; color: #6e4e14; font-size: 12.5px; line-height: 1.45; }
+.vault-tip { margin: 10px 0 0; padding: 10px 13px; border-radius: 8px; background: #eef4ee; border: 1px solid #cfe0d0; color: #2b4c3d; font-size: 12.5px; line-height: 1.45; }
+.vault-export-plain h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; color: var(--ink); }
+.vault-export-plain { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
+.vault-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+.vault-confirm-box { margin-top: 12px; padding: 13px 14px; border-radius: 9px; background: #fdf4f2; border: 1px solid #e7beb7; }
+.vault-confirm-box p { margin: 0; font-size: 13px; color: #5b261f; }
+.danger-button:not(.quiet-button) { height: 40px; padding: 0 14px; border-radius: 8px; border: 1px solid #b53f30; background: #c54837; color: white; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.danger-button:not(.quiet-button):hover:not(:disabled) { background: #ab3b2c; }
+.danger-button:not(.quiet-button):disabled { opacity: 0.5; cursor: not-allowed; }
+
 .private-ledger .period-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
@@ -189,8 +201,8 @@
 .inline-edit-form .form-field-compact { flex: 0 1 auto; }
 .inline-edit-form .operational-alert { flex: 1 0 100%; width: 100%; }
 .inline-edit-form .inline-edit-note { flex: 1 0 100%; margin: 0; font-size: 12.5px; color: #4a504d; line-height: 1.4; }
-.danger-button { color: #9c3428; border-color: #e2b8b2; }
-.danger-button:hover:not(:disabled) { background: #fbecea; }
+.quiet-button.danger-button { color: #9c3428; border-color: #e2b8b2; }
+.quiet-button.danger-button:hover:not(:disabled) { background: #fbecea; }
 .quiet-button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .danger-box { margin-top: 12px; padding: 12px; border-radius: 8px; background: #fdf3f1; border: 1px solid #ebc2bc; display: grid; gap: 10px; font-size: 13px; }
