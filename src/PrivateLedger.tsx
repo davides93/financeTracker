@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   assignMovementCategory,
   buildCategoryMap,
@@ -40,9 +40,27 @@ import {
   updateSpace,
 } from './ledgerOperations'
 import { encryptedBackup } from './ledgerVault'
-import type { Ledger, Movement, RecurringFrequency, RecurringSchedule, Space, WeekendShift, unlockVault } from './ledgerVault'
-import { computeNetWorth, spaceNetBalanceCents } from './netWorth'
-import type { InvestmentAccountSummary } from './netWorth'
+import type {
+  Account,
+  AccountClassification,
+  AccountSubtype,
+  Ledger,
+  Movement,
+  RecurringFrequency,
+  RecurringSchedule,
+  Space,
+  WeekendShift,
+  unlockVault,
+} from './ledgerVault'
+import {
+  ACCOUNT_CLASSIFICATION_LABELS,
+  ACCOUNT_SUBTYPE_LABELS,
+  computeNetWorth,
+  defaultClassificationForProvider,
+  getAccountClassification,
+  spaceNetBalanceCents,
+} from './netWorth'
+import type { InvestmentAccountSummary, NetWorthSummary, NetWorthTrendPoint } from './netWorth'
 import { DEFAULT_PAGE_SIZE, paginateItems, useIncrementalPagination } from './pagination'
 import { AllocationBar } from './ProgressBars'
 import { formatAllocationPct } from './progressBarFormat'
@@ -95,6 +113,13 @@ import './PrivateLedger.css'
 type Vault = Awaited<ReturnType<typeof unlockVault>>
 const money = formatCents
 const signedMoney = (cents: number) => (cents > 0 ? `+${money(cents)}` : money(cents))
+const pctFormatter = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+const signedPct = (pct: number) => {
+  const formatted = pctFormatter.format(Math.abs(pct))
+  if (pct > 0) return `+${formatted}%`
+  if (pct < 0) return `-${formatted}%`
+  return `${formatted}%`
+}
 const field = (data: FormData, key: string) => String(data.get(key) ?? '').trim()
 const PROVIDERS = ['ING', 'Revolut', 'American Express', 'Altro']
 
@@ -115,6 +140,112 @@ function formatInvestmentDetails(accounts: InvestmentAccountSummary[]): string {
     return `${names} · al ${formatIsoDateIt(accounts[0].asOf)}`
   }
   return accounts.map(a => `${a.label} al ${formatIsoDateIt(a.asOf)}`).join(' · ')
+}
+function formatTrendProvenance(netWorth: NetWorthSummary): string {
+  const notes: string[] = []
+  if (netWorth.trend.hasConstantInvestments) notes.push('investimenti')
+  if (netWorth.trend.hasConstantSharedSpaces) notes.push('spazi condivisi')
+  if (notes.length === 0) return 'Calcolato da movimenti registrati'
+  return `Calcolato da movimenti registrati · ${notes.join(' e ')} al valore attuale`
+}
+function formatLiabilityDetail(netWorth: NetWorthSummary, accounts: readonly Account[]): string {
+  const parts: string[] = []
+  if (netWorth.liabilityAccountCount > 0) {
+    const liabilityAccounts = accounts.filter(a => getAccountClassification(a) === 'liability')
+    const allCards = liabilityAccounts.length > 0 && liabilityAccounts.every(a => a.subtype === 'credit_card')
+    const noun = allCards
+      ? (netWorth.liabilityAccountCount === 1 ? 'carta' : 'carte')
+      : (netWorth.liabilityAccountCount === 1 ? 'conto' : 'conti')
+    const providers = netWorth.liabilityAccountProviders.length > 0
+      ? ` · ${netWorth.liabilityAccountProviders.join(', ')}`
+      : ''
+    parts.push(`${netWorth.liabilityAccountCount} ${noun}${providers}`)
+  }
+  if (netWorth.overdraftAccountCount > 0) {
+    parts.push(
+      netWorth.overdraftAccountCount === 1
+        ? '1 conto in scoperto'
+        : `${netWorth.overdraftAccountCount} conti in scoperto`,
+    )
+  }
+  if (netWorth.negativeSharedSpaceCount > 0) {
+    parts.push(
+      netWorth.negativeSharedSpaceCount === 1
+        ? '1 spazio condiviso da saldare'
+        : `${netWorth.negativeSharedSpaceCount} spazi condivisi da saldare`,
+    )
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Nessuna passività registrata'
+}
+function buildSparklineGeometry(points: readonly NetWorthTrendPoint[]) {
+  const padX = 8
+  const width = 260
+  const topY = 8
+  const bottomY = 58
+  const baselineY = 64
+  const spanX = width - padX * 2
+  const values = points.map(p => p.netWorthCents)
+  const minVal = Math.min(...values)
+  const maxVal = Math.max(...values)
+  const range = maxVal - minVal
+  const coords = points.map((p, idx) => {
+    const x = points.length > 1 ? padX + (idx / (points.length - 1)) * spanX : width / 2
+    const y = range === 0
+      ? (topY + bottomY) / 2
+      : bottomY - ((p.netWorthCents - minVal) / range) * (bottomY - topY)
+    return { x: Number(x.toFixed(2)), y: Number(y.toFixed(2)) }
+  })
+  let linePath = `M ${coords[0].x} ${coords[0].y}`
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[Math.max(0, i - 1)]
+    const p1 = coords[i]
+    const p2 = coords[i + 1]
+    const p3 = coords[Math.min(coords.length - 1, i + 2)]
+    const cp1x = Number((p1.x + (p2.x - p0.x) / 6).toFixed(2))
+    const cp1y = Number(Math.min(bottomY + 2, Math.max(topY - 2, p1.y + (p2.y - p0.y) / 6)).toFixed(2))
+    const cp2x = Number((p2.x - (p3.x - p1.x) / 6).toFixed(2))
+    const cp2y = Number(Math.min(bottomY + 2, Math.max(topY - 2, p2.y - (p3.y - p1.y) / 6)).toFixed(2))
+    linePath += ` C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p2.x} ${p2.y}`
+  }
+  const first = coords[0]
+  const last = coords[coords.length - 1]
+  const areaPath = `${linePath} L ${last.x} ${baselineY} L ${first.x} ${baselineY} Z`
+  return { linePath, areaPath, last }
+}
+function NetWorthSparkline({ points }: { points: readonly NetWorthTrendPoint[] }) {
+  const gradientId = useId()
+  if (points.length < 2) {
+    return (
+      <div className="net-worth-trend-empty" aria-label="Andamento patrimonio non ancora disponibile">
+        <strong>Andamento mensile</strong>
+        <span>Registra movimenti in almeno 2 mesi per visualizzare la tendenza.</span>
+      </div>
+    )
+  }
+  const { linePath, areaPath, last } = buildSparklineGeometry(points)
+  return (
+    <div className="net-worth-sparkline">
+      <svg
+        className="net-worth-sparkline-svg"
+        viewBox="0 0 260 72"
+        role="img"
+        aria-label={`Andamento patrimonio ultimi ${points.length} mesi`}
+      >
+        <defs>
+          <linearGradient id={gradientId} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="#7BA08A" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#7BA08A" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        <path d={areaPath} fill={`url(#${gradientId})`} />
+        <path d={linePath} fill="none" stroke="#1F4D36" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={last.x} cy={last.y} r="3" fill="#1F4D36" />
+      </svg>
+      <div className="net-worth-sparkline-months" aria-hidden="true">
+        {points.map(point => <span key={point.month}>{point.label}</span>)}
+      </div>
+    </div>
+  )
 }
 
 function parseCentsField(value: string): { ok: true; value: number } | { ok: false; error: string } {
@@ -380,6 +511,11 @@ export function PrivateLedger({
   const [reconcileBalanceTyped, setReconcileBalanceTyped] = useState(false)
   const [reconcileError, setReconcileError] = useState('')
   const setFilters = onFiltersChange ?? setInternalFilters
+  const [newProvider, setNewProvider] = useState('ING')
+  const [newClassification, setNewClassification] = useState<AccountClassification>('asset')
+  const [newSubtype, setNewSubtype] = useState<AccountSubtype>('checking')
+  const [editClassification, setEditClassification] = useState<AccountClassification>('asset')
+  const [editSubtype, setEditSubtype] = useState<AccountSubtype>('checking')
   const today = todayIsoDate()
   const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
   const [movementRecurring, setMovementRecurring] = useState(false)
@@ -546,6 +682,7 @@ export function PrivateLedger({
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(() => computeNetWorth(ledger, accountMovementTotals), [ledger, accountMovementTotals])
+  const hasTrend = netWorth.trend.points.length >= 2 && netWorth.trend.momChangeCents !== null
 
   const movementResetKey = `${page}|${filters.from}|${filters.through}|${filters.query}|${filters.account}|${filters.kind}|${effectiveCategoryFilter}|${effectiveSelectedTags.join(',')}`
   const { visibleCount: visibleMovements, showMore: showMoreMovements } = useIncrementalPagination(movementResetKey, DEFAULT_PAGE_SIZE)
@@ -578,6 +715,39 @@ export function PrivateLedger({
       onSuccess?.()
     })
   }
+  function handleProviderChange(provider: string) {
+    setNewProvider(provider)
+    const defaults = defaultClassificationForProvider(provider)
+    setNewClassification(defaults.classification)
+    setNewSubtype(defaults.subtype)
+  }
+
+  function handleNewClassificationChange(classification: AccountClassification) {
+    setNewClassification(classification)
+    if (classification === 'liability' && (newSubtype === 'checking' || newSubtype === 'savings')) {
+      setNewSubtype('credit_card')
+    } else if (classification === 'asset' && (newSubtype === 'credit_card' || newSubtype === 'loan')) {
+      setNewSubtype('checking')
+    }
+  }
+
+  function startEditAccount(account: Account) {
+    const classification = getAccountClassification(account)
+    setDeletingAccountId(null)
+    setEditingAccountId(account.id)
+    setEditClassification(classification)
+    setEditSubtype(account.subtype ?? (classification === 'liability' ? 'credit_card' : 'checking'))
+  }
+
+  function handleEditClassificationChange(classification: AccountClassification) {
+    setEditClassification(classification)
+    if (classification === 'liability' && (editSubtype === 'checking' || editSubtype === 'savings')) {
+      setEditSubtype('credit_card')
+    } else if (classification === 'asset' && (editSubtype === 'credit_card' || editSubtype === 'loan')) {
+      setEditSubtype('checking')
+    }
+  }
+
   function handlePostSchedule(schedule: RecurringSchedule, amountCents: number, updateDefault: boolean) {
     void run(async () => {
       const result = postDueSchedule(vault.ledger, schedule.id, {
@@ -781,13 +951,32 @@ export function PrivateLedger({
 
     <>
       {page === 'Panoramica' && <section className="panel investment-panel net-worth-card" aria-label="Patrimonio netto totale">
-        <div className="net-worth-header">
-          <h2 className="net-worth-label">Patrimonio netto totale</h2>
-          <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
-          <p className="net-worth-subtitle">Aggiornato da conti, investimenti e spazi condivisi</p>
+        <div className="net-worth-top">
+          <div className="net-worth-header">
+            <h2 className="net-worth-label">Patrimonio netto totale</h2>
+            <strong className="net-worth-total">{money(netWorth.totalNetWorthCents)}</strong>
+            {hasTrend && netWorth.trend.momChangeCents !== null && (
+              <p className={`net-worth-delta${netWorth.trend.momChangeCents > 0 ? ' positive' : netWorth.trend.momChangeCents < 0 ? ' negative' : ''}`}>
+                <span>
+                  {signedMoney(netWorth.trend.momChangeCents)}
+                  {netWorth.trend.momChangePct !== null ? ` (${signedPct(netWorth.trend.momChangePct)})` : ''}
+                </span>
+                <span className="net-worth-delta-period">rispetto al mese scorso</span>
+              </p>
+            )}
+            <p className="net-worth-subtitle">
+              {hasTrend
+                ? formatTrendProvenance(netWorth)
+                : 'Aggiornato da conti, investimenti e spazi condivisi'}
+            </p>
+          </div>
+          <div className="net-worth-sparkline-wrap">
+            <NetWorthSparkline points={netWorth.trend.points} />
+          </div>
         </div>
         <AllocationBar
           className="net-worth-bar"
+          labelPrefix={netWorth.allocation.liabilitiesPct > 0 ? 'Ripartizione attività e passività' : undefined}
           segments={[
             {
               id: 'bank',
@@ -809,59 +998,81 @@ export function PrivateLedger({
               id: 'shared',
               label: 'Spazi condivisi',
               pct: netWorth.allocation.sharedPct,
-              formattedAmount: signedMoney(netWorth.sharedNetCents),
+              formattedAmount: signedMoney(netWorth.sharedAssetsCents),
               color: 'var(--bar-seg-shared)',
               className: 'net-worth-segment-shared',
             },
+            {
+              id: 'liabilities',
+              label: 'Passività',
+              pct: netWorth.allocation.liabilitiesPct,
+              formattedAmount: money(-netWorth.liabilitiesCents),
+              color: 'var(--bar-seg-liabilities)',
+              className: 'net-worth-segment-liabilities',
+            },
           ]}
         />
-        <div className="net-worth-pillars">
-          <div className="net-worth-pillar">
-            <div className="net-worth-pillar-head">
-              <h3>
-                <span className="net-worth-swatch net-worth-swatch-bank" aria-hidden="true" />
-                <span>Liquidità conti</span>
-              </h3>
-              <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.bankPct)}</span>
+        <div className="net-worth-breakdown">
+          <div className="net-worth-assets-zone">
+            <p className="net-worth-zone-label">Attività · {money(netWorth.totalAssetsCents)}</p>
+            <div className="net-worth-assets-grid">
+              <div className="net-worth-pillar">
+                <div className="net-worth-pillar-head">
+                  <h3>
+                    <span className="net-worth-swatch net-worth-swatch-bank" aria-hidden="true" />
+                    <span>Liquidità conti</span>
+                  </h3>
+                  <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.bankPct)}</span>
+                </div>
+                <strong className="net-worth-pillar-value">{money(netWorth.bankCashCents)}</strong>
+                <p className="net-worth-pillar-detail">
+                  {netWorth.assetAccountCount > 0
+                    ? `${netWorth.assetAccountCount} ${netWorth.assetAccountCount === 1 ? 'conto' : 'conti'}${netWorth.assetAccountProviders.length > 0 ? ` · ${netWorth.assetAccountProviders.join(', ')}` : ''}`
+                    : <>Nessun conto attivo · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Conti')}>Aggiungi in Conti</button> : 'aggiungi in Conti'}</>}
+                </p>
+              </div>
+              <div className="net-worth-pillar">
+                <div className="net-worth-pillar-head">
+                  <h3>
+                    <span className="net-worth-swatch net-worth-swatch-investments" aria-hidden="true" />
+                    <span>Investimenti</span>
+                  </h3>
+                  <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.investmentsPct)}</span>
+                </div>
+                <strong className="net-worth-pillar-value">{money(netWorth.investmentsCents)}</strong>
+                <p className="net-worth-pillar-detail">
+                  {netWorth.hasPortfolio
+                    ? formatInvestmentDetails(netWorth.investmentAccounts)
+                    : <>Nessun rapporto importato · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Portafoglio')}>Importa in Portafoglio</button> : 'importa in Portafoglio'}</>}
+                </p>
+              </div>
+              <div className="net-worth-pillar">
+                <div className="net-worth-pillar-head">
+                  <h3>
+                    <span className="net-worth-swatch net-worth-swatch-shared" aria-hidden="true" />
+                    <span>Spazi condivisi</span>
+                  </h3>
+                  <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.sharedPct)}</span>
+                </div>
+                <strong className={`net-worth-pillar-value${netWorth.sharedAssetsCents > 0 ? ' positive' : ''}`}>
+                  {netWorth.sharedAssetsCents > 0 ? `+${money(netWorth.sharedAssetsCents)}` : money(0)}
+                </strong>
+                <p className="net-worth-pillar-detail">
+                  {netWorth.sharedSpaceCount > 0
+                    ? `${netWorth.sharedSpaceCount} ${netWorth.sharedSpaceCount === 1 ? 'spazio attivo' : 'spazi attivi'}${netWorth.sharedLiabilitiesCents > 0 ? ' · saldo negativo in Passività' : ''}`
+                    : <>Nessuno spazio attivo · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Condivisi')}>Crea in Condivisi</button> : 'crea in Condivisi'}</>}
+                </p>
+              </div>
             </div>
-            <strong className="net-worth-pillar-value">{money(netWorth.bankCashCents)}</strong>
-            <p className="net-worth-pillar-detail">
-              {netWorth.bankAccountCount > 0
-                ? `${netWorth.bankAccountCount} ${netWorth.bankAccountCount === 1 ? 'conto registrato' : 'conti registrati'}`
-                : <>Nessun conto registrato · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Conti')}>Aggiungi in Conti</button> : 'aggiungi in Conti'}</>}
-            </p>
           </div>
-          <div className="net-worth-pillar">
-            <div className="net-worth-pillar-head">
-              <h3>
-                <span className="net-worth-swatch net-worth-swatch-investments" aria-hidden="true" />
-                <span>Investimenti</span>
-              </h3>
-              <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.investmentsPct)}</span>
+          <div className="net-worth-liabilities-zone">
+            <div className={`net-worth-liabilities-box${netWorth.liabilitiesCents === 0 ? ' is-zero' : ''}`}>
+              <h3><span className="net-worth-swatch net-worth-swatch-liabilities" aria-hidden="true" />Passività</h3>
+              <strong className="net-worth-liabilities-value">
+                {netWorth.liabilitiesCents > 0 ? money(-netWorth.liabilitiesCents) : money(0)}
+              </strong>
+              <p className="net-worth-pillar-detail">{formatLiabilityDetail(netWorth, ledger.accounts)}</p>
             </div>
-            <strong className="net-worth-pillar-value">{money(netWorth.investmentsCents)}</strong>
-            <p className="net-worth-pillar-detail">
-              {netWorth.hasPortfolio
-                ? formatInvestmentDetails(netWorth.investmentAccounts)
-                : <>Nessun rapporto importato · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Portafoglio')}>Importa in Portafoglio</button> : 'importa in Portafoglio'}</>}
-            </p>
-          </div>
-          <div className="net-worth-pillar">
-            <div className="net-worth-pillar-head">
-              <h3>
-                <span className="net-worth-swatch net-worth-swatch-shared" aria-hidden="true" />
-                <span>Spazi condivisi</span>
-              </h3>
-              <span className="net-worth-pillar-pct">{formatAllocationPct(netWorth.allocation.sharedPct)}</span>
-            </div>
-            <strong className={`net-worth-pillar-value${netWorth.sharedNetCents > 0 ? ' positive' : netWorth.sharedNetCents < 0 ? ' negative' : ''}`}>
-              {signedMoney(netWorth.sharedNetCents)}
-            </strong>
-            <p className="net-worth-pillar-detail">
-              {netWorth.sharedSpaceCount > 0
-                ? `${netWorth.sharedSpaceCount} ${netWorth.sharedSpaceCount === 1 ? 'spazio attivo' : 'spazi attivi'}${netWorth.sharedNetCents < 0 ? ' · saldo da saldare' : ''}`
-                : <>Nessuno spazio attivo · {onNavigate ? <button type="button" className="inline-nav-link" onClick={() => onNavigate('Condivisi')}>Crea in Condivisi</button> : 'crea in Condivisi'}</>}
-            </p>
           </div>
         </div>
       </section>}
@@ -887,6 +1098,8 @@ export function PrivateLedger({
       {(page === 'Conti' || page === 'Panoramica') && <div className="investment-accounts">
         {ledger.accounts.map(a => {
           const currentBalance = balance(a.id, a.opening)
+          const classification = getAccountClassification(a)
+          const isLiability = classification === 'liability'
           const movementCount = accountMovementCounts.get(a.id) ?? 0
           const otherAccounts = ledger.accounts.filter(other => other.id !== a.id)
           const isEditing = editingAccountId === a.id
@@ -924,6 +1137,8 @@ export function PrivateLedger({
                   name,
                   provider: field(d, 'provider'),
                   opening,
+                  classification: editClassification,
+                  subtype: editSubtype,
                 }),
                 () => {
                   editAccountErrors.clearAll()
@@ -937,6 +1152,35 @@ export function PrivateLedger({
                 {props => (
                   <select {...props} name="provider" defaultValue={a.provider}>
                     {providerOptions.map(p => <option key={p} value={p}>{p}</option>)}
+                  </select>
+                )}
+              </FormField>
+              <FormField compact label="Classificazione" id={editAccountErrors.fieldId('classification')}>
+                {props => (
+                  <select
+                    {...props}
+                    name="classification"
+                    value={editClassification}
+                    onChange={e => handleEditClassificationChange(e.target.value as AccountClassification)}
+                  >
+                    <option value="asset">Attività</option>
+                    <option value="liability">Passività</option>
+                  </select>
+                )}
+              </FormField>
+              <FormField compact label="Tipo" id={editAccountErrors.fieldId('subtype')}>
+                {props => (
+                  <select
+                    {...props}
+                    name="subtype"
+                    value={editSubtype}
+                    onChange={e => setEditSubtype(e.target.value as AccountSubtype)}
+                  >
+                    <option value="checking">Conto corrente</option>
+                    <option value="savings">Conto deposito</option>
+                    <option value="credit_card">Carta di credito</option>
+                    <option value="loan">Prestito / Mutuo</option>
+                    <option value="other">Altro</option>
                   </select>
                 )}
               </FormField>
@@ -1002,10 +1246,9 @@ export function PrivateLedger({
                     disabled={busy}
                     onClick={() => {
                       editAccountErrors.clearAll()
-                      setDeletingAccountId(null)
                       setReconcilingAccountId(null)
                       setReconcileError('')
-                      setEditingAccountId(a.id)
+                      startEditAccount(a)
                     }}
                   >Modifica</button>
                   <button
@@ -1027,9 +1270,9 @@ export function PrivateLedger({
                   >Elimina</button>
                 </div>
               </div>
-              <strong className="investment-total">{money(currentBalance)}</strong>
-              <p className="account-card-meta">
-                {a.provider} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale {money(a.opening)}
+              <strong className={`investment-total${isLiability || currentBalance < 0 ? ' negative' : ''}`}>{money(currentBalance)}</strong>
+              <p className={`account-card-meta${isLiability ? ' account-meta-liability' : ''}`}>
+                {a.provider}{a.subtype ? ` · ${ACCOUNT_SUBTYPE_LABELS[a.subtype]}` : ''} · {ACCOUNT_CLASSIFICATION_LABELS[classification]} · {movementCount} {movementCount === 1 ? 'movimento' : 'movimenti'} · saldo iniziale {money(a.opening)}
                 {a.lastReconciledAt && (
                   <> · <span className="reconcile-verified">Verificato il {formatIsoDateIt(a.lastReconciledAt)}</span></>
                 )}
@@ -1200,12 +1443,20 @@ export function PrivateLedger({
             return
           }
           const opening = parsedOpening.ok ? parsedOpening.value : 0
+          const provider = newProvider
+          const classification = newClassification
+          const subtype = newSubtype
           accountErrors.clearErrors()
           saveLedger(
             form,
             'Conto aggiunto.',
-            current => addAccount(current, { name, provider: field(d, 'provider'), opening }),
-            () => accountErrors.clearErrors(),
+            current => addAccount(current, { name, provider, opening, classification, subtype }),
+            () => {
+              accountErrors.clearErrors()
+              setNewProvider('ING')
+              setNewClassification('asset')
+              setNewSubtype('checking')
+            },
           )
         }}>
           <FormErrorSummary
@@ -1216,8 +1467,42 @@ export function PrivateLedger({
           />
           <FormField label="Istituto" id={accountErrors.fieldId('provider')}>
             {props => (
-              <select {...props} name="provider">
+              <select
+                {...props}
+                name="provider"
+                value={newProvider}
+                onChange={e => handleProviderChange(e.target.value)}
+              >
                 {PROVIDERS.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            )}
+          </FormField>
+          <FormField label="Classificazione" id={accountErrors.fieldId('classification')}>
+            {props => (
+              <select
+                {...props}
+                name="classification"
+                value={newClassification}
+                onChange={e => handleNewClassificationChange(e.target.value as AccountClassification)}
+              >
+                <option value="asset">Attività</option>
+                <option value="liability">Passività</option>
+              </select>
+            )}
+          </FormField>
+          <FormField label="Tipo" id={accountErrors.fieldId('subtype')}>
+            {props => (
+              <select
+                {...props}
+                name="subtype"
+                value={newSubtype}
+                onChange={e => setNewSubtype(e.target.value as AccountSubtype)}
+              >
+                <option value="checking">Conto corrente</option>
+                <option value="savings">Conto deposito</option>
+                <option value="credit_card">Carta di credito</option>
+                <option value="loan">Prestito / Mutuo</option>
+                <option value="other">Altro</option>
               </select>
             )}
           </FormField>
@@ -1234,6 +1519,7 @@ export function PrivateLedger({
           </FormField>
           <FormField label="Saldo iniziale in EUR" id={accountErrors.fieldId('opening')} error={accountErrors.errors.opening}>
             {props => (
+              <>
               <input
                 {...props}
                 name="opening"
@@ -1242,6 +1528,10 @@ export function PrivateLedger({
                 inputMode="decimal"
                 onChange={() => accountErrors.clearField('opening')}
               />
+              {newClassification === 'liability' && (
+                <p className="account-opening-hint">Per un debito esistente inserisci un valore negativo (es. -1920).</p>
+              )}
+              </>
             )}
           </FormField>
           <div className="form-submit-slot">

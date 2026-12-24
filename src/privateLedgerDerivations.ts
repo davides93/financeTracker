@@ -1,5 +1,7 @@
 import type { Account, Category, Ledger, Movement } from './ledgerVault.ts'
+import { isValidIsoDate } from './formatters.ts'
 import type { NetWorthSummary } from './netWorth.ts'
+import { registerAccountMonthlyDeltas } from './netWorth.ts'
 import {
   buildCategoryMap,
   computeMonthlyCategoryBreakdown,
@@ -67,9 +69,26 @@ export function buildAccountNames(accounts: readonly Account[] = []): Map<string
 
 export function buildAccountMovementTotals(movements: readonly Movement[] = []): Map<string, number> {
   const totals = new Map<string, number>()
+  const monthlyByAccount = new Map<string, Map<string, number>>()
+  // Many movements share a date, so each distinct date is validated once.
+  const monthByDate = new Map<string, string | null>()
   for (const movement of movements) {
     totals.set(movement.account, (totals.get(movement.account) ?? 0) + movement.cents)
+    let ym = monthByDate.get(movement.date)
+    if (ym === undefined) {
+      ym = isValidIsoDate(movement.date) ? movement.date.slice(0, 7) : null
+      monthByDate.set(movement.date, ym)
+    }
+    if (ym !== null) {
+      let byMonth = monthlyByAccount.get(movement.account)
+      if (!byMonth) {
+        byMonth = new Map<string, number>()
+        monthlyByAccount.set(movement.account, byMonth)
+      }
+      byMonth.set(ym, (byMonth.get(ym) ?? 0) + movement.cents)
+    }
   }
+  registerAccountMonthlyDeltas(totals, monthlyByAccount)
   return totals
 }
 
@@ -454,9 +473,14 @@ export function buildPrivateLedgerCopilotContext({
       ...(page === 'Panoramica' && netWorth && {
         patrimonioNetto: {
           totale: money(netWorth.totalNetWorthCents),
+          attivita: money(netWorth.totalAssetsCents),
+          passivita: netWorth.liabilitiesCents > 0 ? money(-netWorth.liabilitiesCents) : money(0),
           liquiditaConti: money(netWorth.bankCashCents),
           investimenti: money(netWorth.investmentsCents),
           spaziCondivisi: netWorth.sharedNetCents > 0 ? `+${money(netWorth.sharedNetCents)}` : money(netWorth.sharedNetCents),
+          variazioneMensile: netWorth.trend.momChangeCents !== null
+            ? (netWorth.trend.momChangeCents > 0 ? `+${money(netWorth.trend.momChangeCents)}` : money(netWorth.trend.momChangeCents))
+            : null,
           contiInvestimento: netWorth.investmentAccounts.map(a => ({
             nome: a.label,
             valore: money(a.cents),

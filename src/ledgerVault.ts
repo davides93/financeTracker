@@ -86,6 +86,8 @@ export type SharedRecurringSchedule = RecurringScheduleBase & {
   payer: 'me' | 'other'
 }
 export type RecurringSchedule = PersonalRecurringSchedule | SharedRecurringSchedule
+export type AccountClassification = 'asset' | 'liability'
+export type AccountSubtype = 'checking' | 'savings' | 'credit_card' | 'loan' | 'other'
 export type Account = {
   id: string
   name: string
@@ -93,6 +95,8 @@ export type Account = {
   opening: number
   lastReconciledAt?: string
   lastReconciledBalanceCents?: number
+  classification?: AccountClassification
+  subtype?: AccountSubtype
 }
 export type Movement = {
   id: string

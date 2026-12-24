@@ -114,6 +114,7 @@ test('ProgressBars.css tokens meet WCAG 2.2 SC 1.4.11 non-text contrast ratios',
   const segBank = readCssToken(css, '--bar-seg-bank')
   const segInvestments = readCssToken(css, '--bar-seg-investments')
   const segShared = readCssToken(css, '--bar-seg-shared')
+  const segLiabilities = readCssToken(css, '--bar-seg-liabilities')
 
   assert.equal(trackBg.toLowerCase(), '#edeae2')
   assert.equal(trackBorder.toLowerCase(), '#858176')
@@ -126,11 +127,12 @@ test('ProgressBars.css tokens meet WCAG 2.2 SC 1.4.11 non-text contrast ratios',
   assert.ok(contrastRatio(trackBorder, '#fefdfb') >= 3.0)
   assert.ok(contrastRatio(trackBorder, trackBg) >= 3.0)
 
-  // All three net-worth segments >= 4.50:1 against track fill (#edeae2) and >= 5.32:1 against .panel (#fefdfb)
+  // All net-worth segments >= 4.50:1 against track fill (#edeae2) and >= 5.32:1 against .panel (#fefdfb)
   for (const [name, hex] of [
     ['bank', segBank],
     ['investments', segInvestments],
     ['shared', segShared],
+    ['liabilities', segLiabilities],
   ] as const) {
     const vsTrack = contrastRatio(hex, trackBg)
     const vsPanel = contrastRatio(hex, '#fefdfb')
@@ -162,6 +164,7 @@ test('PrivateLedger and CategoriesBudgetsSection use shared progress bar compone
   assert.match(privateLedgerTsx, /net-worth-swatch-bank/)
   assert.match(privateLedgerTsx, /net-worth-swatch-investments/)
   assert.match(privateLedgerTsx, /net-worth-swatch-shared/)
+  assert.match(privateLedgerTsx, /net-worth-swatch-liabilities/)
   assert.match(privateLedgerTsx, /formatAllocationPct\(netWorth\.allocation\.bankPct\)/)
   assert.match(privateLedgerTsx, /formatAllocationPct\(netWorth\.allocation\.investmentsPct\)/)
   assert.match(privateLedgerTsx, /formatAllocationPct\(netWorth\.allocation\.sharedPct\)/)

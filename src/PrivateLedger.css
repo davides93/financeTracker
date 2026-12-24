@@ -298,29 +298,55 @@
 .vault-reset-link:hover:not(:disabled) { color: #be123c; }
 .vault-reset-link:disabled { opacity: 0.45; cursor: not-allowed; }
 
-.net-worth-card { padding: 24px; }
-.net-worth-header .net-worth-label { margin: 0; font: 500 14px/1.2 'DM Sans', sans-serif; color: var(--muted); letter-spacing: 0; }
-.net-worth-total { display: block; margin-top: 6px; font: 500 clamp(30px, 4.5vw, 44px)/1.08 'DM Serif Display', Georgia, serif; font-variant-numeric: tabular-nums; letter-spacing: -0.9px; color: var(--ink); }
-.net-worth-header .net-worth-subtitle { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.net-worth-card { padding: 24px; background: #ffffff; }
+.net-worth-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+.net-worth-header { min-width: 0; }
+.net-worth-header .net-worth-label { margin: 0; font: 500 13px/1.2 'DM Sans', sans-serif; color: var(--muted); letter-spacing: 0; }
+.net-worth-total { display: block; margin-top: 6px; font: 500 clamp(30px, 4.5vw, 42px)/1.05 'DM Serif Display', Georgia, serif; font-variant-numeric: tabular-nums; letter-spacing: -0.9px; color: var(--ink); }
+.net-worth-delta { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 8px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.net-worth-delta.positive { color: #1f4d36; }
+.net-worth-delta.negative { color: var(--bar-seg-liabilities); }
+.net-worth-delta-period { font-weight: 400; color: #56605a; }
+.net-worth-header .net-worth-subtitle { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
 
 .net-worth-card .net-worth-bar { margin-top: 20px; }
+.net-worth-sparkline-wrap { width: 270px; flex: 0 0 270px; padding-top: 4px; }
+.net-worth-sparkline-svg { display: block; width: 100%; height: auto; aspect-ratio: 260 / 72; overflow: visible; }
+.net-worth-sparkline-months { display: flex; justify-content: space-between; padding: 0 4px; margin-top: 4px; font-size: 11px; color: #8a8f8b; }
+.net-worth-trend-empty { padding: 12px 14px; border: 1px dashed #d8d5cc; border-radius: 10px; background: #faf9f5; display: grid; gap: 4px; }
+.net-worth-trend-empty strong { font-size: 12px; font-weight: 600; color: var(--ink); }
+.net-worth-trend-empty span { font-size: 11.5px; line-height: 1.4; color: var(--muted); }
 
-.net-worth-pillars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.net-worth-breakdown { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.net-worth-assets-zone { min-width: 0; padding-right: 22px; }
+.net-worth-card .net-worth-zone-label { margin: 0 0 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #787d79; font-variant-numeric: tabular-nums; }
+.net-worth-assets-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .net-worth-pillar { min-width: 0; }
-.net-worth-pillar:not(:last-child) { padding-right: 20px; }
-.net-worth-pillar + .net-worth-pillar { border-left: 1px solid var(--line); padding-left: 20px; }
 .net-worth-pillar-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.net-worth-pillar h3 { margin: 0; display: inline-flex; align-items: center; gap: 7px; font: 500 13px/1.2 'DM Sans', sans-serif; color: var(--muted); min-width: 0; }
+.net-worth-pillar h3 { margin: 0; display: inline-flex; align-items: center; gap: 7px; font: 500 12.5px/1.2 'DM Sans', sans-serif; color: var(--muted); min-width: 0; }
 .net-worth-swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .net-worth-swatch-bank { background: var(--bar-seg-bank); }
 .net-worth-swatch-investments { background: var(--bar-seg-investments); }
 .net-worth-swatch-shared { background: var(--bar-seg-shared); }
+.net-worth-swatch-liabilities { background: var(--bar-seg-liabilities); }
 .net-worth-pillar-pct { font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); flex: none; }
 @media (forced-colors: active) {
   .net-worth-swatch { border: 1px solid CanvasText; }
 }
-.net-worth-pillar-value { display: block; margin-top: 4px; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
-.net-worth-pillar .net-worth-pillar-detail { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.net-worth-pillar-value { display: block; margin-top: 5px; font: 600 19px/1.2 'DM Serif Display', Georgia, serif; font-variant-numeric: tabular-nums; color: var(--ink); }
+.net-worth-pillar .net-worth-pillar-detail { margin: 4px 0 0; font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+
+.net-worth-liabilities-zone { min-width: 0; border-left: 1px solid var(--line); padding-left: 22px; display: flex; }
+.net-worth-liabilities-box { width: 100%; border-radius: 10px; background: #fdf6f5; padding: 14px 16px; display: flex; flex-direction: column; justify-content: center; }
+.net-worth-liabilities-box.is-zero { background: #f8f7f3; }
+.net-worth-liabilities-box h3 { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: #787d79; }
+.net-worth-liabilities-value { display: block; margin-top: 6px; font: 600 20px/1.2 'DM Serif Display', Georgia, serif; font-variant-numeric: tabular-nums; color: var(--bar-seg-liabilities); }
+.net-worth-liabilities-box.is-zero .net-worth-liabilities-value { color: var(--ink); }
+.net-worth-liabilities-box .net-worth-pillar-detail { margin: 4px 0 0; font-size: 11.5px; line-height: 1.4; color: #8e6a66; }
+.net-worth-liabilities-box.is-zero .net-worth-pillar-detail { color: var(--muted); }
+
+p.account-card-meta.account-meta-liability { color: var(--bar-seg-liabilities); font-size: 12.5px; }
+.account-opening-hint { margin: 4px 0 0; font-size: 11.5px; color: #8e6a66; }
 
 .csv-wizard { display: grid; gap: 16px; }
 .csv-wizard-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
@@ -494,14 +520,20 @@
   background: #eaf1ed; border-color: rgba(30, 86, 65, 0.25); color: #1e5641; font-weight: 600;
 }
 
+@media (max-width: 960px) {
+  .net-worth-top { flex-direction: column; gap: 16px; }
+  .net-worth-sparkline-wrap { width: 100%; flex: 1 1 auto; }
+  .net-worth-breakdown { grid-template-columns: 1fr; gap: 18px; }
+  .net-worth-assets-zone { padding-right: 0; }
+  .net-worth-liabilities-zone { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: 16px; }
+}
+
 @media (max-width: 760px) {
   .vault-gate-card { padding: 20px; }
   .vault-fields-grid { grid-template-columns: 1fr; }
   .vault-demo-row { flex-direction: column; align-items: flex-start; gap: 14px; }
   .net-worth-card { padding: 18px; }
-  .net-worth-pillars { grid-template-columns: 1fr; }
-  .net-worth-pillar:not(:last-child) { padding-right: 0; padding-bottom: 14px; }
-  .net-worth-pillar + .net-worth-pillar { border-left: 0; border-top: 1px solid var(--line); padding-left: 0; padding-top: 14px; }
+  .net-worth-assets-grid { grid-template-columns: 1fr; gap: 14px; }
   .csv-steps { grid-template-columns: 1fr; }
   .csv-actions { flex-direction: column; align-items: stretch; }
   .csv-actions .connect {

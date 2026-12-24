@@ -1,5 +1,5 @@
 import { parseEurCents } from './formatters.ts'
-import type { Account, Ledger, Movement, SharedExpense, Space } from './ledgerVault.ts'
+import type { Account, AccountClassification, AccountSubtype, Ledger, Movement, SharedExpense, Space } from './ledgerVault.ts'
 import { normalizeMovementNotes } from './transactionTags.ts'
 
 export const MAX_HISTORY = 30
@@ -117,20 +117,39 @@ function cleanupOrphanTransfers(movements: Movement[]): Movement[] {
 
 export function addAccount(
   ledger: Ledger,
-  input: { name: string; provider: string; opening: number },
+  input: {
+    name: string
+    provider: string
+    opening: number
+    classification?: AccountClassification
+    subtype?: AccountSubtype
+  },
   id: string = crypto.randomUUID(),
 ): Ledger {
   const name = input.name.trim()
   const provider = input.provider.trim()
   if (!name) throw new Error('Inserisci un nome.')
-  const account: Account = { id, name, provider: provider || 'Altro', opening: input.opening }
+  const account: Account = {
+    id,
+    name,
+    provider: provider || 'Altro',
+    opening: input.opening,
+    ...(input.classification ? { classification: input.classification } : {}),
+    ...(input.subtype ? { subtype: input.subtype } : {}),
+  }
   return { ...ledger, accounts: [...ledger.accounts, account] }
 }
 
 export function updateAccount(
   ledger: Ledger,
   accountId: string,
-  input: { name: string; provider: string; opening: number },
+  input: {
+    name: string
+    provider: string
+    opening: number
+    classification?: AccountClassification
+    subtype?: AccountSubtype
+  },
 ): Ledger {
   const name = input.name.trim()
   const provider = input.provider.trim()
@@ -139,7 +158,16 @@ export function updateAccount(
   return {
     ...ledger,
     accounts: ledger.accounts.map(a =>
-      a.id === accountId ? { ...a, name, provider: provider || a.provider, opening: input.opening } : a,
+      a.id === accountId
+        ? {
+            ...a,
+            name,
+            provider: provider || a.provider,
+            opening: input.opening,
+            ...(input.classification !== undefined ? { classification: input.classification } : {}),
+            ...(input.subtype !== undefined ? { subtype: input.subtype } : {}),
+          }
+        : a,
     ),
   }
 }
