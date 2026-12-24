@@ -310,6 +310,7 @@ export function PrivateLedger({
   const [through, setThrough] = useState('')
   const [filterChangeCount, setFilterChangeCount] = useState(0)
   const [filterAnnouncement, setFilterAnnouncement] = useState({ text: '', seq: 0 })
+  const [confirmingRollbackId, setConfirmingRollbackId] = useState<string | null>(null)
   const today = todayIsoDate()
   const [windowDays, setWindowDays] = useState<UpcomingWindowDays>(14)
   const [movementRecurring, setMovementRecurring] = useState(false)
@@ -344,6 +345,7 @@ export function PrivateLedger({
   if (prevPage !== page) {
     setPrevPage(page)
     clearError()
+    setConfirmingRollbackId(null)
     setEditingAccountId(null)
     setDeletingAccountId(null)
     setEditingMovementId(null)
@@ -437,9 +439,9 @@ export function PrivateLedger({
   const allVisibleSelected = sortedPeriod.length > 0 && visibleSelectedIds.length === sortedPeriod.length
   const canLinkSelected = canLinkAsTransfer(ledger.movements, visibleSelectedIds)
 
-  async function run(action: () => Promise<void>) {
-    if (saving) return
-    await guardRun(action)
+  async function run(action: () => Promise<void>): Promise<boolean> {
+    if (saving) return false
+    return guardRun(action)
   }
 
   function saveLedger(
@@ -557,8 +559,8 @@ export function PrivateLedger({
   const displayError = error || statusError || ''
   const displayNotice = statusNotice || ''
 
-  function updateLedgerDirect(update: (current: Ledger) => Ledger, noticeMessage: string) {
-    return run(async () => {
+  async function updateLedgerDirect(update: (current: Ledger) => Ledger, noticeMessage: string): Promise<void> {
+    await run(async () => {
       const next = update(vault.ledger)
       if (next !== vault.ledger) {
         await onCommit(next, noticeMessage)
@@ -895,29 +897,60 @@ export function PrivateLedger({
 
       {page === 'Conti' && (ledger.importBatches?.length ?? 0) > 0 && <article className="panel investment-panel">
         <h2>Importazioni recenti</h2>
-        <p>Ogni importazione CSV è tracciata come batch cifrato. Puoi annullare un batch in un clic per rimuovere tutti i suoi movimenti e ripristinare il saldo precedente.</p>
+        <p>Ogni importazione CSV è tracciata come batch cifrato. Seleziona «Annulla importazione» e conferma la rimozione per eliminare tutti i movimenti del batch e ripristinare il saldo precedente.</p>
         <ul className="batch-list">
-          {(ledger.importBatches ?? []).map(batch => (
-            <li key={batch.id} className="batch-item">
-              <div className="batch-meta">
-                <strong>{batch.fileName}</strong>
-                <span>
-                  {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {batch.rowCount} movimenti · variazione {money(batch.netCents)}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="rollback-button"
-                disabled={busy}
-                onClick={() => mutate(
-                  `Importazione "${batch.fileName}" annullata (${batch.rowCount} movimenti rimossi).`,
-                  current => rollbackImportBatch(current, batch.id),
+          {(ledger.importBatches ?? []).map(batch => {
+            const isConfirming = confirmingRollbackId === batch.id
+            const movementLabel = batch.rowCount === 1 ? 'movimento' : 'movimenti'
+            return (
+              <li key={batch.id} className={isConfirming ? 'batch-item batch-item-confirming' : 'batch-item'}>
+                <div className="batch-meta">
+                  <strong>{batch.fileName}</strong>
+                  <span>
+                    {accountName(batch.account)} · {formatItalianDateTime(batch.importedAt)} · {batch.rowCount} {movementLabel} · variazione {money(batch.netCents)}
+                  </span>
+                </div>
+                {isConfirming ? (
+                  <div className="batch-confirm-panel" role="group" aria-label={`Conferma rimozione ${batch.fileName}`}>
+                    <p className="batch-confirm-prompt">
+                      Rimuovere {batch.rowCount} {movementLabel} da {batch.fileName} e ripristinare il saldo?
+                    </p>
+                    <div className="batch-confirm-actions">
+                      <button
+                        type="button"
+                        className="rollback-confirm-button"
+                        disabled={busy}
+                        onClick={() => mutate(
+                          `Importazione "${batch.fileName}" annullata (${batch.rowCount} ${movementLabel} rimossi).`,
+                          current => rollbackImportBatch(current, batch.id),
+                          () => setConfirmingRollbackId(null),
+                        )}
+                      >
+                        Conferma rimozione
+                      </button>
+                      <button
+                        type="button"
+                        className="quiet-button"
+                        disabled={busy}
+                        onClick={() => setConfirmingRollbackId(null)}
+                      >
+                        Mantieni importazione
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="rollback-button"
+                    disabled={busy}
+                    onClick={() => setConfirmingRollbackId(batch.id)}
+                  >
+                    Annulla importazione
+                  </button>
                 )}
-              >
-                Annulla importazione
-              </button>
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       </article>}
       {page === 'Spese' && <UpcomingSchedulesPanel

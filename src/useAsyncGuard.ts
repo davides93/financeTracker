@@ -23,8 +23,8 @@ export function useAsyncGuard(
   }, [])
 
   const run = useCallback(
-    async (action: () => Promise<void>, runOptions?: RunAsyncOptions) => {
-      if (locked.current) return
+    async (action: () => Promise<void>, runOptions?: RunAsyncOptions): Promise<boolean> => {
+      if (locked.current) return false
       locked.current = true
       setBusy(true)
       setErrorState(prev => ({ text: '', seq: prev.seq }))
@@ -32,10 +32,12 @@ export function useAsyncGuard(
         onStart?.()
         runOptions?.onStart?.()
         await action()
+        return true
       } catch (err) {
         const fallback = runOptions?.fallbackError ?? defaultFallbackError
         const nextMessage = err instanceof Error ? err.message : fallback
         setErrorState(prev => ({ text: nextMessage, seq: nextMessage ? prev.seq + 1 : prev.seq }))
+        return false
       } finally {
         locked.current = false
         setBusy(false)
