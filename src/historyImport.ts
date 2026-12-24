@@ -10,7 +10,7 @@ import type {
   PayeeRule,
   SavedImportProfile,
 } from './ledgerVault'
-import { matchPayeeRule } from './categoriesBudgets.ts'
+import { matchPreparedPayeeRule, preparePayeeRules } from './categoriesBudgets.ts'
 import { MAX_MOVEMENT_NOTES_LENGTH } from './transactionTags.ts'
 
 export type RawCsvRow = {
@@ -591,7 +591,7 @@ export async function prepareHistoryWithOptions(
   const validCategoryIds = options.categories
     ? new Set(options.categories.map(c => c.id))
     : undefined
-  const activeRules = options.payeeRules ?? []
+  const preparedRules = preparePayeeRules(options.payeeRules ?? [], validCategoryIds)
   const categoryByName = new Map((options.categories ?? []).map(category => [category.name.trim().toLowerCase(), category]))
   const newCategories: Category[] = []
   const occurrences = new Map<string, number>()
@@ -800,7 +800,7 @@ export async function prepareHistoryWithOptions(
       }
     }
     known.add(id)
-    let categoryId = activeRules.length > 0 ? matchPayeeRule(label, activeRules, validCategoryIds) : undefined
+    let categoryId = preparedRules.length > 0 ? matchPreparedPayeeRule(label, preparedRules) : undefined
     if (category && category.length <= 60) {
       const key = category.toLowerCase()
       let match = categoryByName.get(key)
@@ -844,10 +844,6 @@ export async function prepareHistoryWithOptions(
     netCents,
     dateRange,
   }
-}
-
-export async function prepareHistory(text: string, account: string, existing: Movement[]) {
-  return prepareHistoryWithOptions(text, account, existing)
 }
 
 export function applyImportBatch(
