@@ -43,7 +43,8 @@ ai centesimi alla fine. I calcoli usano numeri JavaScript, non un registro
 contabile a precisione decimale arbitraria. Le quotazioni inutilizzate non
 contribuiscono al totale. Il subtotale parziale non sostituisce la stima.
 
-Solo dopo conferma si ricalcolano cinque anni dalla data quotazioni, con
+Solo dopo conferma si ricalcolano gli scenari dalla data quotazioni, per la stessa
+durata del rapporto corrente (cinque anni se non c'è), con
 PAC e tassi del rapporto corrente, ACT/365.25 e versamenti a fine giornata.
 Gli altri conti conservano saldo e data precedenti: non vengono rivalutati.
 La data quotazioni non può precedere la data di un altro conto. Rapporto,

@@ -22,7 +22,12 @@ import {
   validateManualHoldingInput,
 } from './manualPortfolio'
 import type { ManualHolding, ManualPortfolioAccount, PacFrequency } from './manualPortfolio'
-import { computeCostBasisMetrics, roundCents } from './revolutPricing'
+import {
+  computeCostBasisMetrics,
+  formatScenarioYears,
+  roundCents,
+  scenarioYears,
+} from './revolutPricing'
 import { DestructiveConfirm } from './DestructiveConfirm'
 import { FormErrorSummary, FormField } from './FormField'
 import { useAsyncGuard } from './useAsyncGuard'
@@ -1535,7 +1540,9 @@ export function Portfolio({
             <article className="panel investment-panel forecast-card">
               <div className="panel-heading forecast-card-header">
                 <div>
-                  <h2>Scenari a cinque anni</h2>
+                  <h2>
+                    Scenari a {formatScenarioYears(scenarioYears({ [scenarioKey]: scenario }))}
+                  </h2>
                   <p>Ipotesi di rendimento con i PAC configurati</p>
                 </div>
                 <label className="forecast-scenario-select">

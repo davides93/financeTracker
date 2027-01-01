@@ -31,6 +31,7 @@ import {
 import { formatItalianDate, formatItalianDateTime } from './formatDate'
 import { applyImportBatch, confirmImportRollback, describeImportRollbacks } from './historyImport'
 import {
+  accountCurrencyChange,
   addAccount,
   addMovement,
   bulkDeleteMovements,
@@ -49,6 +50,7 @@ import {
   updateAccount,
   updateMovement,
 } from './ledgerOperations'
+import type { AccountCurrencyChange } from './ledgerOperations'
 import { indexMovementLinks, linkedMovementMessage } from './movementLinks'
 import { exportAccountsCsv, exportMovementsCsv, exportReadableJson } from './ledgerExport'
 import { encryptedBackup, MIN_PASSPHRASE_LENGTH } from './ledgerVault'
@@ -154,6 +156,18 @@ const plainExportLabels: Record<PlainExportKind, string> = {
   json: 'JSON leggibile',
 }
 const PROVIDERS = ['ING', 'Revolut', 'American Express', 'Altro']
+
+function currencyChangeNote(change: AccountCurrencyChange): string {
+  const parts: string[] = []
+  if (change.openingCents) parts.push('il saldo iniziale')
+  if (change.movementCount)
+    parts.push(change.movementCount === 1 ? '1 movimento' : `${change.movementCount} movimenti`)
+  if (change.scheduleCount)
+    parts.push(change.scheduleCount === 1 ? '1 ricorrenza' : `${change.scheduleCount} ricorrenze`)
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} e ${parts.at(-1)}` : parts[0]
+  const example = (currency: string) => formatCents(10_000, currency)
+  return `Gli importi non vengono convertiti: ${list} di questo conto restano con le stesse cifre nella nuova valuta. Per esempio ${example(change.from)} diventano ${example(change.to)}.`
+}
 
 function laterCheckNote({ date, balanceCents, effect }: LaterCheck, currency: string): string {
   const day = formatIsoDateIt(date)
@@ -481,6 +495,9 @@ export function PrivateLedger({
   const [createNotes, setCreateNotes] = useState('')
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null)
   const [editAccountCurrency, setEditAccountCurrency] = useState<string>(DEFAULT_CURRENCY)
+  const [pendingCurrencyChange, setPendingCurrencyChange] = useState<AccountCurrencyChange>()
+  const editAccountFormRef = useRef<HTMLFormElement>(null)
+  const currencyConfirmedRef = useRef(false)
   const [newAccountCurrency, setNewAccountCurrency] = useState<string>(DEFAULT_CURRENCY)
   const [fxRateDrafts, setFxRateDrafts] = useState<Record<string, string>>({})
   const [fxRateError, setFxRateError] = useState('')
@@ -814,6 +831,7 @@ export function PrivateLedger({
     setEditingAccountId(account.id)
     setEditClassification(classification)
     setEditAccountCurrency(accountCurrency(account))
+    setPendingCurrencyChange(undefined)
     setEditSubtype(account.subtype ?? (classification === 'liability' ? 'credit_card' : 'checking'))
   }
 
@@ -1544,8 +1562,11 @@ export function PrivateLedger({
                     <form
                       noValidate
                       className="inline-edit-form"
+                      ref={editAccountFormRef}
                       onSubmit={(event) => {
                         event.preventDefault()
+                        const currencyConfirmed = currencyConfirmedRef.current
+                        currencyConfirmedRef.current = false
                         const d = new FormData(event.currentTarget)
                         const name = field(d, 'name')
                         const parsedOpening = parseCentsField(field(d, 'opening'))
@@ -1560,6 +1581,18 @@ export function PrivateLedger({
                         }
                         const opening = parsedOpening.ok ? parsedOpening.value : 0
                         editAccountErrors.clearAll()
+                        if (!currencyConfirmed) {
+                          try {
+                            const change = accountCurrencyChange(ledger, a.id, editAccountCurrency)
+                            setPendingCurrencyChange(change)
+                            if (change) return
+                          } catch (err) {
+                            editAccountErrors.setOperationalError(
+                              err instanceof Error ? err.message : 'Operazione non riuscita',
+                            )
+                            return
+                          }
+                        }
                         commitInline(
                           `Conto "${a.name}" aggiornato.`,
                           (current) =>
@@ -1642,7 +1675,10 @@ export function PrivateLedger({
                             {...props}
                             name="currency"
                             value={editAccountCurrency}
-                            onChange={(e) => setEditAccountCurrency(e.target.value)}
+                            onChange={(e) => {
+                              setEditAccountCurrency(e.target.value)
+                              setPendingCurrencyChange(undefined)
+                            }}
                           >
                             {currencyOptionsFor(editAccountCurrency).map((opt) => (
                               <option key={opt.code} value={opt.code}>
@@ -1693,22 +1729,40 @@ export function PrivateLedger({
                           </>
                         )}
                       </FormField>
-                      <div className="inline-actions">
-                        <button className="connect" disabled={busy}>
-                          Salva
-                        </button>
-                        <button
-                          type="button"
-                          className="quiet-button"
-                          disabled={busy}
-                          onClick={() => {
-                            editAccountErrors.clearAll()
-                            setEditingAccountId(null)
+                      {pendingCurrencyChange ? (
+                        <DestructiveConfirm
+                          title={`Cambiare la valuta da ${pendingCurrencyChange.from} a ${pendingCurrencyChange.to}?`}
+                          description={<p>{currencyChangeNote(pendingCurrencyChange)}</p>}
+                          confirmLabel={`Cambia in ${pendingCurrencyChange.to}`}
+                          cancelLabel={`Mantieni ${pendingCurrencyChange.from}`}
+                          busy={busy}
+                          onCancel={() => {
+                            setEditAccountCurrency(pendingCurrencyChange.from)
+                            setPendingCurrencyChange(undefined)
                           }}
-                        >
-                          Annulla
-                        </button>
-                      </div>
+                          onConfirm={() => {
+                            currencyConfirmedRef.current = true
+                            editAccountFormRef.current?.requestSubmit()
+                          }}
+                        />
+                      ) : (
+                        <div className="inline-actions">
+                          <button className="connect" disabled={busy}>
+                            Salva
+                          </button>
+                          <button
+                            type="button"
+                            className="quiet-button"
+                            disabled={busy}
+                            onClick={() => {
+                              editAccountErrors.clearAll()
+                              setEditingAccountId(null)
+                            }}
+                          >
+                            Annulla
+                          </button>
+                        </div>
+                      )}
                     </form>
                   ) : (
                     <>

@@ -800,3 +800,34 @@ test('a tab left open cannot overwrite an archive created after a reset, whateve
   const reopened = await unlockVault('passphrase-nuova-dopo-reset')
   assert.equal(reopened.ledger.accounts.length, 3)
 })
+
+test('a save and a passphrase change started together both succeed in the same session', async () => {
+  const vault = await unlockVault('initial-passphrase-1234')
+  const next: Ledger = {
+    ...vault.ledger,
+    accounts: [{ id: 'acc-1', name: 'Conto Demo', provider: 'ING', opening: 1000 }],
+  }
+  const last: Ledger = {
+    ...next,
+    spaces: [{ id: 'sp', name: 'Casa', member: 'Alex', expenses: [] }],
+  }
+  await Promise.all([
+    vault.save(next, vault.ledger),
+    vault.changePassphrase(
+      'initial-passphrase-1234',
+      'rotated-passphrase-5678',
+      'rotated-passphrase-5678',
+    ),
+    vault.save(last, next),
+  ])
+  await assertVaultError(unlockVault('initial-passphrase-1234'), 'wrong-passphrase')
+  assert.deepEqual((await unlockVault('rotated-passphrase-5678')).ledger, last)
+
+  // A failed write does not block the next one.
+  await assertVaultError(
+    vault.changePassphrase('wrong-passphrase-0000', 'x'.repeat(12), 'x'.repeat(12)),
+    'wrong-passphrase',
+  )
+  await vault.save(next, last)
+  assert.deepEqual((await unlockVault('rotated-passphrase-5678')).ledger, next)
+})

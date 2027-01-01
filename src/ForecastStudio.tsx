@@ -156,6 +156,8 @@ export function ForecastStudio({
 
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
   const [saveError, setSaveError] = useState('')
+  const [settingsSaveFailed, setSettingsSaveFailed] = useState(false)
+  const [settingsSaveAttempt, setSettingsSaveAttempt] = useState(0)
   const [goalFormOpen, setGoalFormOpen] = useState(false)
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null)
   const [goalTitle, setGoalTitle] = useState('')
@@ -207,17 +209,26 @@ export function ForecastStudio({
     const timer = setTimeout(() => {
       lastSavedSettingsJson.current = serialized
       void save((latest) => ({ ...latest, forecastSettings: currentSettings }))
-        .then(() => setSaveError(''))
-        .catch((err) =>
+        .then(() => {
+          // An older save must not hide the failure of a newer one.
+          if (lastSavedSettingsJson.current !== serialized) return
+          setSettingsSaveFailed(false)
+          setSaveError('')
+        })
+        .catch((err) => {
+          // A newer change is already on its way and will save everything.
+          if (lastSavedSettingsJson.current !== serialized) return
+          lastSavedSettingsJson.current = ''
+          setSettingsSaveFailed(true)
           setSaveError(
             err instanceof Error
               ? err.message
               : 'Impossibile salvare le impostazioni di previsione.',
-          ),
-        )
+          )
+        })
     }, 450)
     return () => clearTimeout(timer)
-  }, [currentSettings, save])
+  }, [currentSettings, save, settingsSaveAttempt])
 
   const projection = useMemo(
     () =>
@@ -629,6 +640,19 @@ export function ForecastStudio({
         </div>
       )}
       <LiveStatus politeness="assertive" message={saveError} className="operational-alert" />
+      {settingsSaveFailed && (
+        <div className="forecast-save-retry">
+          <span>Le impostazioni di questa pagina non sono salvate.</span>
+          <button
+            type="button"
+            className="quiet-button"
+            disabled={saving}
+            onClick={() => setSettingsSaveAttempt((attempt) => attempt + 1)}
+          >
+            Riprova a salvare
+          </button>
+        </div>
+      )}
 
       <section aria-labelledby="projection-heading" className="forecast-card">
         <div className="forecast-card-header">

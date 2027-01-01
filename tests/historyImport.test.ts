@@ -764,3 +764,52 @@ test('handles empty header-only CSV, single-row CSV, and multi-chunk boundaries 
   assert.equal(crossChunk.duplicates, 1)
   assert.equal(crossChunk.movements[0].label, 'First Winner')
 })
+
+test('a memo equal to the payee of another saved movement does not hide a new row', async () => {
+  const header = 'Date,Payee,Memo,Amount'
+  const first = '2026-12-01,PayPal,abbonamento,-9.99'
+  const saved = (await prepareHistoryWithOptions([header, first].join('\n'), 'acc-memo', []))
+    .movements
+  assert.equal(saved.length, 1)
+
+  const second = '2026-12-01,Edicola,PayPal,-9.99'
+  for (const rows of [[second], [first, second], [second, first]]) {
+    const result = await prepareHistoryWithOptions([header, ...rows].join('\n'), 'acc-memo', saved)
+    assert.deepEqual(
+      result.movements.map((m) => m.label),
+      ['Edicola'],
+    )
+    assert.equal(result.duplicates, rows.length - 1)
+  }
+})
+
+test('amounts with a currency code or kr are read on the right account and refused on another', async () => {
+  const run = (amount: string, expectedCurrency: string, numberFormat: '1.234,56' | '1,234.56') =>
+    prepareHistoryWithOptions(
+      `Data;Descrizione;Importo\n2026-12-01;Esempio;${amount}`,
+      `acc-${expectedCurrency}`,
+      [],
+      { delimiter: ';', headerRow: 0, dateFormat: 'YYYY-MM-DD', numberFormat, expectedCurrency },
+    )
+  for (const [amount, currency, format, cents] of [
+    ['CHF -12.50', 'CHF', '1,234.56', -1250],
+    ['-12,50 kr', 'SEK', '1.234,56', -1250],
+    ['-12,50 kr.', 'DKK', '1.234,56', -1250],
+    ['￥1200', 'JPY', '1,234.56', 120_000],
+    ['-1.234,56 EUR', 'EUR', '1.234,56', -123_456],
+  ] as const) {
+    const read = await run(amount, currency, format)
+    assert.deepEqual(
+      read.movements.map((m) => m.cents),
+      [cents],
+      amount,
+    )
+    const refused = await run(amount, 'USD', format)
+    assert.equal(refused.movements.length, 0, amount)
+    assert.equal(refused.errors[0].kind, 'non_eur', amount)
+  }
+  // Letters that are not a currency still make the amount invalid.
+  assert.ok(Number.isNaN(parseFormattedMoney('12,50 krona', '1.234,56')))
+  assert.ok(Number.isNaN(parseFormattedMoney('XCHF 12.50', '1,234.56')))
+  assert.equal(detectNumberFormat(['CHF 1,234.50', 'CHF 10.00']), '1,234.56')
+})

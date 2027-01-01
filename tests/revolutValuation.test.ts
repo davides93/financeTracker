@@ -6,10 +6,13 @@ import {
   applyValuation,
   buildQuoteTemplate,
   createSavedValuation,
+  formatScenarioYears,
   getPreviousInitialEur,
   normalizeSavedValuation,
   parsePositiveNumber,
   parseQuotes,
+  recalculateScenarios,
+  scenarioYears,
   validateHttpsSource,
   validateQuote,
   valueRevolut,
@@ -741,3 +744,40 @@ test('applyValuation explains corporate events in plain Italian when warnings ex
     /eventi societari \(come frazionamenti o dividendi\)/i,
   )
 })
+
+test('a ten-year report keeps its length after a valuation', () => {
+  const tenYears = recalculateScenarios(
+    {
+      revolut: { initial_eur: 0, as_of: '2026-11-01' },
+      directa: { initial_eur: 1000, as_of: '2026-11-01', monthly_eur: 10 },
+    },
+    '2026-11-01',
+    { invariato: { ...report.results.invariato, path: scenarioPath('2026-11-01', '2036-11-01') } },
+  )
+  assert.equal(tenYears.invariato.final.date, '2036-11-01')
+  assert.equal(tenYears.invariato.final.total_eur, 1000 + 120 * 10)
+  assert.equal(scenarioYears(tenYears), 10)
+
+  const valued = applyValuation(
+    { ...report, results: tenYears },
+    valueRevolut(snapshot, quotes, '2026-11-06'),
+  )
+  assert.equal(valued.results.invariato.final.date, '2036-11-06')
+  assert.equal(scenarioYears(valued.results), 10)
+})
+
+test('scenario length is in whole years, five by default and never over fifty', () => {
+  const years = (from: string, to: string) =>
+    scenarioYears({ invariato: { ...report.results.invariato, path: scenarioPath(from, to) } })
+  assert.equal(scenarioYears(undefined), 5)
+  assert.equal(scenarioYears(report.results), 5)
+  assert.equal(years('2026-11-01', '2026-12-01'), 5)
+  assert.equal(years('2026-11-01', '2027-11-01'), 1)
+  assert.equal(years('2028-02-29', '2031-02-28'), 3)
+  assert.equal(years('2026-11-01', '2126-11-01'), 50)
+  assert.deepEqual([1, 5, 10].map(formatScenarioYears), ['un anno', 'cinque anni', '10 anni'])
+})
+
+function scenarioPath(from: string, to: string) {
+  return [from, to].map((date) => ({ date, total_eur: 0, capital_without_returns_eur: 0 }))
+}

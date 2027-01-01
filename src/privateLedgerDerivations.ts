@@ -540,6 +540,9 @@ export function buildPrivateLedgerCopilotContext({
   const periodCategorySpending = hasCategoriesOrBudgets
     ? computePeriodCategorySpending(sortedPeriod, categories, ledger)
     : undefined
+  // With a filter on one foreign account the period is in its currency, but categories are always in EUR.
+  const categoriesWithoutRate =
+    periodExpensesCurrency !== DEFAULT_CURRENCY && !ledger.fxRatesToEur?.[periodExpensesCurrency]
   const currencies = new Map(ledger.accounts.map((a) => [a.id, accountCurrency(a)]))
   // `money` formats EUR; amounts that belong to a foreign account keep their own currency.
   const inCurrency = (cents: number, currency = DEFAULT_CURRENCY) =>
@@ -634,6 +637,9 @@ export function buildPrivateLedgerCopilotContext({
                   categoria: entry.name,
                   speso: money(entry.spentCents),
                 })),
+                ...(categoriesWithoutRate && {
+                  notaCategoriePeriodo: `Spese per categoria non disponibili: manca il tasso di cambio ${periodExpensesCurrency}/EUR.`,
+                }),
               }),
             ...(hasCategoriesOrBudgets &&
               monthlyBreakdown && {

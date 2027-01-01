@@ -5,6 +5,7 @@ import { accountBalanceCents, spaceNetBalanceCents } from '../src/netWorth.ts'
 import { derivePeriodMovements } from '../src/privateLedgerDerivations.ts'
 import {
   MAX_HISTORY,
+  accountCurrencyChange,
   addAccount,
   addMovement,
   addSharedExpense,
@@ -986,4 +987,28 @@ test('deleteAccount with reassign keeps the total: the opening balance moves too
     () => deleteAccount(ledger, 'old', { mode: 'reassign', targetAccountId: 'usd' }),
     /stessa valuta/,
   )
+})
+
+test('accountCurrencyChange tells what keeps its figures and stays silent on an empty account', () => {
+  const account = { name: 'Conto', provider: 'ING', opening: 0 }
+  const unused = addAccount(empty, account, 'acc')
+  assert.equal(accountCurrencyChange(unused, 'acc', 'USD'), undefined)
+  assert.throws(() => accountCurrencyChange(unused, 'missing', 'USD'), /Conto non trovato/)
+
+  const opened = addAccount(empty, { ...account, opening: 10_000 }, 'acc')
+  const used = addMovement(opened, {
+    account: 'acc',
+    date: '2026-12-01',
+    label: 'Spesa',
+    amount: 500,
+    kind: 'expense',
+  })
+  assert.equal(accountCurrencyChange(used, 'acc', 'EUR'), undefined)
+  assert.deepEqual(accountCurrencyChange(used, 'acc', 'USD'), {
+    from: 'EUR',
+    to: 'USD',
+    openingCents: 10_000,
+    movementCount: 1,
+    scheduleCount: 0,
+  })
 })

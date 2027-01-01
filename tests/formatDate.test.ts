@@ -13,6 +13,9 @@ test('formatItalianDate extracts DD/MM/YYYY from valid ISO timestamps', () => {
   assert.equal(formatItalianDate('2025-03-14T10:00:00Z'), '14/03/2025')
   assert.equal(formatItalianDate('2026-07-01T00:00:00.000Z'), '01/07/2026')
   assert.equal(formatItalianDate('2026-07-01 09:45:12'), '01/07/2026')
+  // East or west of Greenwich, a timestamp without a time zone keeps the day that is written.
+  assert.equal(formatItalianDate('2026-07-01 00:10:00'), '01/07/2026')
+  assert.equal(formatItalianDate('2026-07-01T23:50'), '01/07/2026')
 })
 
 test('formatItalianDateTime formats valid ISO timestamps as DD/MM/YYYY, HH:mm', () => {

@@ -56,6 +56,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.forecast-studio .forecast-save-retry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
 .forecast-studio .forecast-segmented {
   display: inline-flex;
   align-items: center;
