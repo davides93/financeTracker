@@ -212,6 +212,22 @@ function App() {
     return task
   }, [])
 
+  const notify = useCallback((message: string) => {
+    toastSeqRef.current += 1
+    setToast({ id: toastSeqRef.current, message })
+  }, [])
+
+  // Previsioni and Portafoglio have no ledger notice bar, so undo and redo answer with a toast.
+  const hasNoticeBar = activeNav !== 'Previsioni' && activeNav !== 'Portafoglio'
+  const reportHistoryStep = useCallback(
+    (message: string, failed = false) => {
+      if (!hasNoticeBar) notify(message)
+      else if (failed) setStatusError(message)
+      else setStatusNotice(message)
+    },
+    [hasNoticeBar, notify],
+  )
+
   const handleUndo = useCallback(async () => {
     const currentVault = vaultRef.current
     if (!currentVault || busyRef.current) return
@@ -228,14 +244,14 @@ function App() {
       historyRef.current = step.history
       setVault(updatedVault)
       setHistory(step.history)
-      setStatusNotice(`Annullato: ${step.target.label}`)
+      reportHistoryStep(`Annullato: ${step.target.label}`)
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Annullamento non riuscito')
+      reportHistoryStep(err instanceof Error ? err.message : 'Annullamento non riuscito', true)
     } finally {
       busyRef.current = false
       setSaving(false)
     }
-  }, [])
+  }, [reportHistoryStep])
 
   const handleRedo = useCallback(async () => {
     const currentVault = vaultRef.current
@@ -253,14 +269,14 @@ function App() {
       historyRef.current = step.history
       setVault(updatedVault)
       setHistory(step.history)
-      setStatusNotice(`Ripristinato: ${step.target.label}`)
+      reportHistoryStep(`Ripristinato: ${step.target.label}`)
     } catch (err) {
-      setStatusError(err instanceof Error ? err.message : 'Ripristino non riuscito')
+      reportHistoryStep(err instanceof Error ? err.message : 'Ripristino non riuscito', true)
     } finally {
       busyRef.current = false
       setSaving(false)
     }
-  }, [])
+  }, [reportHistoryStep])
 
   useEffect(() => {
     if (!vault) return
@@ -290,11 +306,6 @@ function App() {
     const timer = window.setTimeout(() => setToast(null), TOAST_DURATION_MS)
     return () => window.clearTimeout(timer)
   }, [toast])
-
-  const notify = useCallback((message: string) => {
-    toastSeqRef.current += 1
-    setToast({ id: toastSeqRef.current, message })
-  }, [])
 
   useEffect(() => {
     if (nativeStorage) return

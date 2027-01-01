@@ -83,8 +83,8 @@ test('account CRUD and protected deletion (empty, reassign, cascade)', () => {
   assert.equal(reassigned.movements.length, 3)
   assert.ok(reassigned.movements.every((m) => m.account === 'acc-2'))
   assert.ok(reassigned.movements.every((m) => m.transferGroup === undefined))
-  // Opening of acc-2 (50) - 25 - 40 + 40 = 25
-  assert.equal(accountBalanceCents(reassigned, 'acc-2'), 25_00)
+  // Same total as before the move: 185 + 90, opening balance of acc-1 included
+  assert.equal(accountBalanceCents(reassigned, 'acc-2'), 275_00)
 
   // Cascade removes acc-1 movements and unlinks surviving paired leg on acc-2
   const cascaded = deleteAccount(ledger, 'acc-1', { mode: 'cascade' })
@@ -956,4 +956,34 @@ test('saving a goal that an undo removed puts it back, with its undo step', () =
 
   const other = { ...goal, id: 'g-2' }
   assert.deepEqual(saveGoal({ ...empty, goals: [goal, other] }, edited).goals, [edited, other])
+})
+
+test('deleteAccount with reassign keeps the total: the opening balance moves too', () => {
+  const ledger: Ledger = {
+    accounts: [
+      { id: 'old', name: 'Vecchio', provider: 'ING', opening: 100_000 },
+      { id: 'new', name: 'Nuovo', provider: 'ING', opening: 5_000 },
+      { id: 'usd', name: 'Dollari', provider: 'Revolut', opening: 0, currency: 'USD' },
+    ],
+    movements: [
+      {
+        id: 'm-1',
+        account: 'old',
+        date: '2026-12-01',
+        label: 'Spesa',
+        kind: 'expense',
+        cents: -2_000,
+      },
+    ],
+    spaces: [],
+  }
+  const moved = deleteAccount(ledger, 'old', { mode: 'reassign', targetAccountId: 'new' })
+  assert.equal(moved.accounts.find((a) => a.id === 'new')?.opening, 105_000)
+  assert.equal(accountBalanceCents(moved, 'new'), 103_000)
+  assert.equal(moved.accounts.find((a) => a.id === 'usd')?.opening, 0)
+
+  assert.throws(
+    () => deleteAccount(ledger, 'old', { mode: 'reassign', targetAccountId: 'usd' }),
+    /stessa valuta/,
+  )
 })

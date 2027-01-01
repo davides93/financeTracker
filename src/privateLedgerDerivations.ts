@@ -362,6 +362,16 @@ export function accountBalanceAt(ledger: Ledger, accountId: string, date: string
   )
 }
 
+// True when movements or the opening balance changed after the check, so the balance the user
+// verified is no longer the one the ledger gives for that day. Old checks stored no balance.
+export function isVerifiedBalanceOutdated(ledger: Ledger, account: Account): boolean {
+  if (!account.lastReconciledAt || account.lastReconciledBalanceCents === undefined) return false
+  return (
+    accountBalanceAt(ledger, account.id, account.lastReconciledAt) !==
+    account.lastReconciledBalanceCents
+  )
+}
+
 export type LaterCheck = {
   date: string
   balanceCents: number

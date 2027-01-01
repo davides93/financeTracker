@@ -129,3 +129,11 @@ test('exports readable JSON containing full decrypted ledger and metadata', () =
   assert.equal(parsed.exportedAt, '2026-11-06T10:00:00.000Z')
   assert.deepEqual(parsed.ledger, sampleLedger)
 })
+
+test('neutralizes formulas that a semicolon or a line break would move to a new cell', () => {
+  assert.equal(sanitizeCsvText('Bolletta;=1+1'), "Bolletta;'=1+1")
+  assert.equal(sanitizeCsvText('Bolletta; @SUM(A1)'), "Bolletta; '@SUM(A1)")
+  assert.equal(sanitizeCsvText('Bolletta\n-1+2'), "Bolletta\n'-1+2")
+  assert.equal(sanitizeCsvText('Luce; gas - casa'), 'Luce; gas - casa')
+  assert.equal(escapeCsvField('a;b'), '"a;b"')
+})

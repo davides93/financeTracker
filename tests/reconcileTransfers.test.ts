@@ -347,3 +347,21 @@ test('editing a linked pair keeps the date and text that belong to the other ban
     ],
   )
 })
+
+test('a verified balance is flagged when the ledger changes before its date', () => {
+  const checked = derivations.reconcileAccountBalance(
+    ledgerWith(row('1', 'a', '2026-12-01', -10_000, 'expense')),
+    { accountId: 'a', statementBalanceCents: 90_000, statementDate: '2026-12-10' },
+  ).ledger
+  const outdated = (ledger: Ledger) =>
+    derivations.isVerifiedBalanceOutdated(ledger, ledger.accounts[0])
+  assert.equal(outdated(checked), false)
+  assert.equal(outdated(ledgerWith()), false)
+
+  const add = (date: string) => ({
+    ...checked,
+    movements: [...checked.movements, row('2', 'a', date, -500, 'expense')],
+  })
+  assert.equal(outdated(add('2026-12-11')), false)
+  assert.equal(outdated(add('2026-12-09')), true)
+})

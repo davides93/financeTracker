@@ -49,7 +49,7 @@ import {
   updateAccount,
   updateMovement,
 } from './ledgerOperations'
-import { indexMovementLinks } from './movementLinks'
+import { indexMovementLinks, linkedMovementMessage } from './movementLinks'
 import { exportAccountsCsv, exportMovementsCsv, exportReadableJson } from './ledgerExport'
 import { encryptedBackup, MIN_PASSPHRASE_LENGTH } from './ledgerVault'
 import type {
@@ -78,6 +78,7 @@ import { formatAllocationPct } from './progressBarFormat'
 import {
   EMPTY_MOVEMENT_FILTERS,
   accountBalanceAt,
+  isVerifiedBalanceOutdated,
   applyBulkKindChange,
   buildAccountMovementStats,
   buildAccountNames,
@@ -722,8 +723,8 @@ export function PrivateLedger({
   const accountName = (id: string) => accountNames.get(id) ?? 'Conto'
   const balance = (id: string, opening: number) => opening + (accountMovementTotals.get(id) ?? 0)
   const netWorth = useMemo(
-    () => computeNetWorth(ledger, accountMovementTotals),
-    [ledger, accountMovementTotals],
+    () => computeNetWorth(ledger, accountMovementTotals, today),
+    [ledger, accountMovementTotals, today],
   )
   const hasTrend = netWorth.trend.points.length >= 2 && netWorth.trend.momChangeCents !== null
 
@@ -1491,7 +1492,9 @@ export function PrivateLedger({
                   : null
               const movementCount = accountMovementCounts.get(a.id) ?? 0
               const scheduleCount = accountScheduleCounts.get(a.id) ?? 0
-              const otherAccounts = ledger.accounts.filter((other) => other.id !== a.id)
+              const otherAccounts = ledger.accounts.filter(
+                (other) => other.id !== a.id && accountCurrency(other) === accountCurrency(a),
+              )
               const isEditing = editingAccountId === a.id
               const isDeleting = deletingAccountId === a.id
               const isReconciling = page === 'Conti' && reconcilingAccountId === a.id
@@ -1673,14 +1676,21 @@ export function PrivateLedger({
                         error={editAccountErrors.errors.opening}
                       >
                         {(props) => (
-                          <input
-                            {...props}
-                            name="opening"
-                            defaultValue={formatCentsInput(a.opening)}
-                            required
-                            inputMode="decimal"
-                            onChange={() => editAccountErrors.clearField('opening')}
-                          />
+                          <>
+                            <input
+                              {...props}
+                              name="opening"
+                              defaultValue={formatCentsInput(a.opening)}
+                              required
+                              inputMode="decimal"
+                              onChange={() => editAccountErrors.clearField('opening')}
+                            />
+                            {editClassification === 'liability' && (
+                              <p className="account-opening-hint">
+                                Per un debito esistente inserisci un valore negativo (es. -1920).
+                              </p>
+                            )}
+                          </>
                         )}
                       </FormField>
                       <div className="inline-actions">
@@ -1802,6 +1812,9 @@ export function PrivateLedger({
                             ·{' '}
                             <span className="reconcile-verified">
                               Verificato il {formatIsoDateIt(a.lastReconciledAt)}
+                              {isVerifiedBalanceOutdated(ledger, a)
+                                ? ' · poi modificato, da ricontrollare'
+                                : ''}
                             </span>
                           </>
                         )}
@@ -1921,6 +1934,12 @@ export function PrivateLedger({
                           <p>
                             Questo conto ha {linkedSummaryParts.join(' e ')}. Scegli come procedere:
                           </p>
+                          {otherAccounts.length > 0 && a.opening !== 0 && (
+                            <p>
+                              Spostando, anche il saldo iniziale di {money(a.opening, cur)} passa al
+                              conto scelto.
+                            </p>
+                          )}
                           {otherAccounts.length > 0 && (
                             <div className="danger-row">
                               <label>
@@ -3249,8 +3268,8 @@ export function PrivateLedger({
                                     <p className="inline-edit-note">
                                       Importo (
                                       {money(Math.abs(m.cents), accountCurrencyById(sourceAccount))}
-                                      ), conto ({accountName(sourceAccount)}) e tipo si modificano
-                                      nello spazio condiviso «{link.spaceName}».
+                                      ), conto ({accountName(sourceAccount)}).{' '}
+                                      {linkedMovementMessage(link)}
                                     </p>
                                   )}
                                   {!link && (
