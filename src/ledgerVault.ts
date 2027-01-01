@@ -462,7 +462,7 @@ export async function unlockVault(password: string, backup?: string, options?: U
     )
   }
   if (fromBackup && encoder.encode(backup).byteLength > MAX_BACKUP_BYTES) {
-    throw new VaultError('backup-too-large', 'Il file di backup supera il limite di 10 MB.')
+    throw new VaultError('backup-too-large', 'Il file di backup supera il limite di 50 MB.')
   }
   const source = fromBackup ? backup : raw
   if (!source && password.length < MIN_PASSPHRASE_LENGTH) {
@@ -491,7 +491,28 @@ export async function unlockVault(password: string, backup?: string, options?: U
 
   let currentLedger = ledger
 
-  async function save(next: Ledger, previous: Ledger = currentLedger) {
+  // Writes of this session wait for each other. Otherwise the later one finds a stored value it does
+  // not expect and blames another tab for a change made here.
+  let lastWrite: Promise<unknown> = Promise.resolve()
+  function inTurn<T>(write: () => Promise<T>): Promise<T> {
+    const result = lastWrite.then(write)
+    lastWrite = result.catch(() => {})
+    return result
+  }
+
+  function save(next: Ledger, previous: Ledger = currentLedger) {
+    return inTurn(() => writeLedger(next, previous))
+  }
+
+  function changePassphrase(
+    currentPassword: string,
+    nextPassword: string,
+    confirmNextPassword?: string,
+  ) {
+    return inTurn(() => rotatePassphrase(currentPassword, nextPassword, confirmNextPassword))
+  }
+
+  async function writeLedger(next: Ledger, previous: Ledger) {
     if (previous !== currentLedger) {
       throw new VaultError(
         'concurrent-modification',
@@ -518,7 +539,7 @@ export async function unlockVault(password: string, backup?: string, options?: U
     currentLedger = next
   }
 
-  async function changePassphrase(
+  async function rotatePassphrase(
     currentPassword: string,
     nextPassword: string,
     confirmNextPassword?: string,

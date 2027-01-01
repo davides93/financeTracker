@@ -42,12 +42,14 @@ export type VaultGateAction =
   | { type: 'setConfirmReplace'; checked: boolean }
   | { type: 'requestReset' }
   | { type: 'cancelReset' }
+  | { type: 'vaultMissing' }
   | { type: 'setFieldErrors'; errors: VaultFieldErrors }
   | { type: 'startOperation'; op: Exclude<VaultOperation, null> }
   | { type: 'operationSucceeded'; clearVaultExists?: boolean; notice?: string }
   | { type: 'operationFailed'; op: Exclude<VaultOperation, null>; message: string }
 
-export const MAX_BACKUP_BYTES = 10_000_000
+// The desktop database accepts archives up to this size (src-tauri/src/vault.rs).
+export const MAX_BACKUP_BYTES = 50_000_000
 export const MIN_PASSPHRASE_LENGTH = 12
 
 export function createInitialVaultGateState(
@@ -101,6 +103,10 @@ export function vaultGateReducer(state: VaultGateState, action: VaultGateAction)
       return {
         ...state,
         mode: action.mode,
+        // The file field starts empty again, so the copy and its passphrase must not stay behind it.
+        backupFile: null,
+        backupPassphrase: '',
+        showBackupPassphrase: false,
         confirmReplace: false,
         confirmResetOpen: false,
         error: '',
@@ -158,6 +164,17 @@ export function vaultGateReducer(state: VaultGateState, action: VaultGateAction)
     case 'cancelReset':
       if (state.activeOp !== null) return state
       return { ...state, confirmResetOpen: false, error: '' }
+    case 'vaultMissing':
+      return {
+        ...withClearedInputs(state),
+        vaultExists: false,
+        mode: 'access',
+        confirmResetOpen: false,
+        fieldErrors: {},
+        error:
+          'L’archivio non è più su questo dispositivo: forse è stato azzerato in un’altra scheda. Puoi ripristinare una copia cifrata o creare un nuovo archivio.',
+        notice: '',
+      }
     case 'setFieldErrors':
       return {
         ...state,
@@ -221,7 +238,7 @@ export function validateRestoreSubmission(
   if (!state.backupFile) {
     errors.backupFile = 'Seleziona un file di backup .json prima di procedere.'
   } else if (state.backupFile.size > MAX_BACKUP_BYTES) {
-    errors.backupFile = 'Il file di backup supera il limite di 10 MB.'
+    errors.backupFile = 'Il file di backup supera il limite di 50 MB.'
   }
   if (state.backupPassphrase.length < MIN_PASSPHRASE_LENGTH) {
     errors.backupPassphrase = 'Inserisci la passphrase della copia cifrata (almeno 12 caratteri).'
@@ -265,6 +282,8 @@ export type VaultGateRunContext<TVault> = {
   setLocked: (value: boolean) => void
   unlockVault: VaultUnlockFn<TVault>
   resetVault: VaultResetFn
+  /** Whether an archive is stored right now: another tab may have reset it. */
+  hasVault?: () => boolean
   onUnlock: (vault: TVault) => void
   onInputsCleared?: () => void
 }
@@ -295,6 +314,11 @@ export async function submitAccessWorkflow<TVault>(ctx: VaultGateRunContext<TVau
   const errors = validateAccessSubmission(state)
   if (Object.keys(errors).length > 0) {
     ctx.dispatch({ type: 'setFieldErrors', errors })
+    return
+  }
+  // Without this, unlocking an archive that is gone would quietly create an empty one.
+  if (state.vaultExists && ctx.hasVault && !ctx.hasVault()) {
+    ctx.dispatch({ type: 'vaultMissing' })
     return
   }
   const op = state.vaultExists ? 'unlock' : 'create'

@@ -503,6 +503,7 @@ export function VaultGate({
       lockedRef.current = value
     },
     unlockVault,
+    hasVault,
     resetVault: async () => {
       await resetVault()
       headingFocusHandoff.arm()

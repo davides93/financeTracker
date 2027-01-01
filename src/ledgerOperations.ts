@@ -215,6 +215,52 @@ export function addAccount(
   return { ...ledger, accounts: [...ledger.accounts, account] }
 }
 
+export type AccountCurrencyChange = {
+  from: string
+  to: string
+  openingCents: number
+  movementCount: number
+  scheduleCount: number
+}
+
+/**
+ * What keeps its figures when an account changes currency: nothing is converted, so 100 EUR become 100 USD.
+ * Undefined when there is nothing to misread. Throws when the change is not possible.
+ */
+export function accountCurrencyChange(
+  ledger: Ledger,
+  accountId: string,
+  currency: string,
+): AccountCurrencyChange | undefined {
+  const account = ledger.accounts.find((a) => a.id === accountId)
+  if (!account) throw new Error('Conto non trovato.')
+  const from = accountCurrency(account)
+  const to = normalizeCurrency(currency)
+  if (to === from) return undefined
+  const movements = ledger.movements.filter((m) => m.account === accountId)
+  const hasCrossCurrencyTransfer = movements.some((m) => {
+    if (!m.transferGroup) return false
+    const pair = findTransferPair(ledger.movements, m)
+    return Boolean(pair && currencyForAccount(ledger.accounts, pair.account) !== to)
+  })
+  if (hasCrossCurrencyTransfer) {
+    throw new Error(
+      'Impossibile cambiare la valuta di un conto con trasferimenti collegati in un’altra valuta. Scollega prima i trasferimenti.',
+    )
+  }
+  const scheduleCount = (ledger.recurringSchedules ?? []).filter(
+    (s) => s.scope === 'personal' && s.account === accountId,
+  ).length
+  if (!account.opening && !movements.length && !scheduleCount) return undefined
+  return {
+    from,
+    to,
+    openingCents: account.opening,
+    movementCount: movements.length,
+    scheduleCount,
+  }
+}
+
 export function updateAccount(
   ledger: Ledger,
   accountId: string,
@@ -234,18 +280,7 @@ export function updateAccount(
   if (!existing) throw new Error('Conto non trovato.')
   const nextCurrency =
     input.currency !== undefined ? normalizeCurrency(input.currency) : accountCurrency(existing)
-  if (nextCurrency !== accountCurrency(existing)) {
-    const hasCrossCurrencyTransfer = ledger.movements.some((m) => {
-      if (m.account !== accountId || !m.transferGroup) return false
-      const pair = findTransferPair(ledger.movements, m)
-      return Boolean(pair && currencyForAccount(ledger.accounts, pair.account) !== nextCurrency)
-    })
-    if (hasCrossCurrencyTransfer) {
-      throw new Error(
-        'Impossibile cambiare la valuta di un conto con trasferimenti collegati in un’altra valuta. Scollega prima i trasferimenti.',
-      )
-    }
-  }
+  accountCurrencyChange(ledger, accountId, nextCurrency)
   return {
     ...ledger,
     accounts: ledger.accounts.map((a) =>

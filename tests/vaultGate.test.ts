@@ -176,6 +176,37 @@ describe('VaultGate modes, forms, guards, and busy feedback', async () => {
     assert.equal(freshRestoreHtml.includes('Azzera archivio locale'), false)
   })
 
+  test('leaving the restore tab forgets the chosen copy and its passphrase', () => {
+    const harness = createHarness(true)
+    harness.dispatch({ type: 'switchMode', mode: 'restore' })
+    harness.dispatch({ type: 'setBackupFile', file: makeBackupFile('{"v":2}') })
+    harness.dispatch({ type: 'setBackupPassphrase', value: 'passphrase-backup-valida' })
+    harness.dispatch({ type: 'switchMode', mode: 'access' })
+    harness.dispatch({ type: 'switchMode', mode: 'restore' })
+    assert.equal(harness.state.backupFile, null)
+    assert.equal(harness.state.backupPassphrase, '')
+  })
+
+  test('unlocking an archive that another tab has reset does not create an empty one', async () => {
+    const harness = createHarness(true)
+    let stored = false
+    harness.ctx.hasVault = () => stored
+    harness.dispatch({ type: 'setPassphrase', value: 'passphrase-locale-valida' })
+    await submitAccessWorkflow(harness.ctx)
+    assert.equal(harness.unlockCalls.length, 0)
+    assert.equal(harness.state.vaultExists, false)
+    assert.equal(harness.state.passphrase, '')
+    assert.match(harness.state.error, /non è più su questo dispositivo/)
+    assert.ok(harness.render().includes('Crea archivio'))
+
+    const present = createHarness(true)
+    stored = true
+    present.ctx.hasVault = () => stored
+    present.dispatch({ type: 'setPassphrase', value: 'passphrase-locale-valida' })
+    await submitAccessWorkflow(present.ctx)
+    assert.equal(present.unlockCalls.length, 1)
+  })
+
   test('restore mode form submission calls unlockVault with backup text and never creates an empty vault when !vaultExists', async () => {
     const harness = createHarness(false)
     harness.dispatch({ type: 'switchMode', mode: 'restore' })

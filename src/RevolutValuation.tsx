@@ -6,9 +6,11 @@ import { formatItalianDate, formatItalianDateTime } from './formatDate'
 import {
   buildQuoteTemplate,
   createSavedValuation,
+  formatScenarioYears,
   getPreviousInitialEur,
   parsePositiveNumber,
   parseQuotes,
+  scenarioYears,
   validateQuote,
   valueRevolut,
 } from './revolutPricing'
@@ -412,9 +414,9 @@ export function RevolutValuation({
           {preview.report ? (
             <p>
               Stima attuale: {formatEur(preview.report.config.accounts.revolut?.initial_eur ?? 0)}.
-              Confermando, gli scenari ripartono dalla data delle quotazioni per cinque anni, con i
-              PAC e tassi del rapporto. Gli altri conti mantengono le ultime valorizzazioni
-              disponibili.
+              Confermando, gli scenari ripartono dalla data delle quotazioni per{' '}
+              {formatScenarioYears(scenarioYears(preview.report.results))}, con i PAC e tassi del
+              rapporto. Gli altri conti mantengono le ultime valorizzazioni disponibili.
             </p>
           ) : (
             <p>

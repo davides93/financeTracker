@@ -1,6 +1,7 @@
 const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
 const ISO_DATETIME_RE =
   /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
+const HAS_TIME_ZONE_RE = /(?:Z|[+-]\d{2}:?\d{2})$/
 
 const italianDateFormatter = new Intl.DateTimeFormat('it-IT', {
   day: '2-digit',
@@ -54,7 +55,9 @@ export function formatItalianDate(value: string): string {
     )
     if (!validCalendarDate) return trimmed
     const parsed = new Date(trimmed)
-    return Number.isFinite(+parsed) ? italianDateFormatter.format(parsed) : trimmed
+    if (!Number.isFinite(+parsed)) return trimmed
+    // Without a time zone the day is the written one, whatever the time zone of the device.
+    return italianDateFormatter.format(HAS_TIME_ZONE_RE.test(trimmed) ? parsed : validCalendarDate)
   }
 
   return trimmed

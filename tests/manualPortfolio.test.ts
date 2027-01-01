@@ -209,6 +209,23 @@ test('manual portfolio CRUD syncs totals, P&L, and five-year scenarios while pre
   assert.equal(edited.config.accounts[id].unrealized_gain_eur, 300)
   assert.equal(edited.results.invariato.final.total_eur, 2100 + 60 * 100)
 
+  // A longer imported horizon stays as it was
+  const point = { total_eur: 0, capital_without_returns_eur: 0 }
+  const tenYears = syncManualPortfolioToReport([account], [id], {
+    ...created,
+    results: {
+      invariato: {
+        ...created.results.invariato,
+        path: [
+          { ...point, date: '2026-11-06' },
+          { ...point, date: '2036-11-06' },
+        ],
+      },
+    },
+  })
+  assert.equal(tenYears?.results.invariato.final.date, '2036-11-06')
+  assert.equal(tenYears?.results.invariato.final.total_eur, 2000 + 120 * 100)
+
   // Delete last manual account returns undefined when no imported accounts exist
   const cleared = syncManualPortfolioToReport([], [id], edited)
   assert.equal(cleared, undefined)

@@ -1429,3 +1429,53 @@ test('derivePeriodMovements searches notes, filters by #tag chips, and exposes n
   assert.equal(spesa?.note, undefined)
   assert.equal(spesa?.tag, undefined)
 })
+
+test('the copilot context says why category spending is missing for a foreign account without a rate', () => {
+  const ledger: Ledger = {
+    accounts: [{ id: 'usd', name: 'Conto USD', provider: 'Demo', opening: 0, currency: 'USD' }],
+    movements: [
+      {
+        id: 'm1',
+        account: 'usd',
+        date: '2026-12-02',
+        label: 'Libri',
+        cents: -2_000,
+        kind: 'expense',
+        categoryId: 'c1',
+      },
+    ],
+    spaces: [],
+    categories: [{ id: 'c1', name: 'Cultura' }],
+  }
+  const filters = {
+    query: '',
+    account: 'usd',
+    kind: '' as const,
+    from: '2026-12-01',
+    through: '2026-12-31',
+  }
+  const context = (current: Ledger) => {
+    const derived = derivePeriodMovements(current.movements, filters)
+    return buildPrivateLedgerCopilotContext({
+      page: 'Spese',
+      ledger: current,
+      from: filters.from,
+      through: filters.through,
+      filters,
+      periodCount: derived.period.length,
+      periodIncome: derived.periodIncome,
+      periodExpenses: derived.periodExpenses,
+      periodNet: derived.periodNet,
+      periodExpensesCurrency: 'USD',
+      sortedPeriod: derived.sortedPeriod,
+      accountName: () => 'Conto USD',
+      balance: (_id, opening) => opening,
+      money: (cents) => `${cents} €`,
+    })
+  }
+  assert.match(context(ledger), /manca il tasso di cambio USD\/EUR/)
+  assert.doesNotMatch(
+    context({ ...ledger, fxRatesToEur: { USD: { rate: 0.9, updatedAt: '2026-12-01' } } }),
+    /manca il tasso di cambio/,
+  )
+})

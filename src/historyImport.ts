@@ -13,7 +13,7 @@ import type {
 import { matchPreparedPayeeRule, preparePayeeRules } from './categoriesBudgets.ts'
 import { isOppositeLeg } from './ledgerOperations.ts'
 import { MAX_MOVEMENT_NOTES_LENGTH } from './transactionTags.ts'
-import { normalizeCurrency } from './formatters.ts'
+import { normalizeCurrency, SUPPORTED_CURRENCIES } from './formatters.ts'
 
 export type RawCsvRow = {
   lineNumber: number
@@ -501,12 +501,31 @@ export function detectDateFormat(sampleValues: string[]): CsvDateFormat {
   return 'YYYY-MM-DD'
 }
 
+const SYMBOL_CURRENCIES: Record<string, readonly string[]> = {
+  '€': ['EUR'],
+  $: ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN', 'ARS', 'CLP', 'COP'],
+  '£': ['GBP'],
+  '¥': ['JPY', 'CNY'],
+  '￥': ['JPY', 'CNY'],
+  kr: ['SEK', 'NOK', 'DKK', 'ISK'],
+}
+
+// Symbols, "kr" and the codes the app knows, when they stand on their own: "CHF -12.50", "-12,50 kr".
+const CURRENCY_MARKS = new RegExp(
+  `[€$£¥￥]|(?<![A-Za-z])(?:kr(?:\\.(?!\\d))?|${SUPPORTED_CURRENCIES.map(({ code }) => code).join('|')})(?![A-Za-z])`,
+  'g',
+)
+
+function withoutCurrencyMarks(raw: string): string {
+  return raw.replace(CURRENCY_MARKS, '').replace(/\s/g, '')
+}
+
 export function detectNumberFormat(sampleValues: string[]): CsvNumberFormat {
   let euScore = 0
   let usScore = 0
 
   for (const raw of sampleValues.slice(0, 40)) {
-    const cleaned = raw.replace(/[€$£¥\s]/g, '')
+    const cleaned = withoutCurrencyMarks(raw)
     if (!cleaned) continue
     if (/^[+-]?\d{1,3}(?:\.\d{3})+,\d{1,2}$/.test(cleaned)) euScore += 4
     else if (/^[+-]?\d{1,3}(?:,\d{3})+\.\d{1,2}$/.test(cleaned)) usScore += 4
@@ -559,7 +578,7 @@ export function parseFormattedDate(raw: string, format: CsvDateFormat): string |
 }
 
 export function parseFormattedMoney(raw: string, format: CsvNumberFormat): number {
-  const cleaned = raw.replace(/[€$£¥\s]/g, '')
+  const cleaned = withoutCurrencyMarks(raw)
   if (!cleaned) return NaN
 
   let normalized: string
@@ -577,16 +596,11 @@ export function parseFormattedMoney(raw: string, format: CsvNumberFormat): numbe
   return Number.isSafeInteger(cents) ? cents : NaN
 }
 
-const SYMBOL_CURRENCIES: Record<string, readonly string[]> = {
-  '€': ['EUR'],
-  $: ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN', 'ARS', 'CLP', 'COP'],
-  '£': ['GBP'],
-  '¥': ['JPY', 'CNY'],
-}
-
-/** The currency symbol written in an amount that cannot belong to an account in `currency`. */
+/** The currency symbol or code written in an amount that cannot belong to an account in `currency`. */
 function foreignCurrencySymbol(raw: string, currency: string): string | undefined {
-  return raw.match(/[€$£¥]/g)?.find((symbol) => !SYMBOL_CURRENCIES[symbol].includes(currency))
+  return raw
+    .match(CURRENCY_MARKS)
+    ?.find((mark) => !(SYMBOL_CURRENCIES[mark.replace('.', '')] ?? [mark]).includes(currency))
 }
 
 export function headerLabel(headers: string[], index: number, fallback: string): string {
@@ -926,6 +940,11 @@ export async function prepareHistoryWithOptions(
     )
   }
 
+  // Saved movements that cannot be an old import of another row's Memo: this file already has their
+  // own row, or they have notes, which old imports never wrote.
+  const notFromMemo = new Set(ids.filter((id) => existingIds.has(id)))
+  for (const m of existing) if (m.notes) notFromMemo.add(m.id)
+
   for (const [
     index,
     { cells, rawDateCell, date, label, cents, category, typeVal, extId },
@@ -947,11 +966,14 @@ export async function prepareHistoryWithOptions(
         cents,
         category || typeVal,
       ])
-      const legacyOccurrence = (legacyOccurrences.get(legacyFingerprint) ?? 0) + 1
+      let legacyOccurrence = legacyOccurrences.get(legacyFingerprint) ?? 0
+      let legacyId: string
+      do {
+        legacyOccurrence++
+        legacyId = await movementId(account, ['content', legacyFingerprint, legacyOccurrence])
+      } while (notFromMemo.has(legacyId))
       legacyOccurrences.set(legacyFingerprint, legacyOccurrence)
-      if (
-        existingIds.has(await movementId(account, ['content', legacyFingerprint, legacyOccurrence]))
-      ) {
+      if (existingIds.has(legacyId)) {
         duplicates++
         continue
       }

@@ -494,7 +494,37 @@ function monthDate(start: Date, months: number) {
   date.setUTCDate(Math.min(start.getUTCDate(), last))
   return date.toISOString().slice(0, 10)
 }
+
+const DEFAULT_SCENARIO_YEARS = 5
+// Same limit as forecasting/scenarios.py.
+const MAX_SCENARIO_YEARS = 50
+
+/** Whole years covered by the scenarios of a report; five when it has none or they cover less than a year. */
+export function scenarioYears(results?: Record<string, Scenario>): number {
+  let months = 0
+  for (const { path } of Object.values(results ?? {})) {
+    if (!path.length) continue
+    const first = new Date(path[0].date)
+    const last = new Date(path[path.length - 1].date)
+    months = Math.max(
+      months,
+      (last.getUTCFullYear() - first.getUTCFullYear()) * 12 +
+        last.getUTCMonth() -
+        first.getUTCMonth(),
+    )
+  }
+  if (months < 12) return DEFAULT_SCENARIO_YEARS
+  return Math.min(MAX_SCENARIO_YEARS, Math.round(months / 12))
+}
+
+/** "un anno", "cinque anni", "10 anni". */
+export function formatScenarioYears(years: number): string {
+  if (years === 1) return 'un anno'
+  return years === DEFAULT_SCENARIO_YEARS ? 'cinque anni' : `${years} anni`
+}
+
 // Same convention as forecasting/scenarios.py: ACT/365.25, contributions at day end.
+// The scenarios keep the length they already had, counted from the new start.
 export function recalculateScenarios(
   accounts: Record<string, Account>,
   startDate: string,
@@ -505,8 +535,9 @@ export function recalculateScenarios(
   const accountKeys = Object.keys(accounts)
   if (!accountKeys.length) throw new Error('Nessun conto disponibile per calcolare gli scenari.')
   const start = new Date(startDate)
-  const end = monthDate(start, 60)
-  const checkpoints = new Set(Array.from({ length: 61 }, (_, i) => monthDate(start, i)))
+  const months = scenarioYears(existingResults) * 12
+  const end = monthDate(start, months)
+  const checkpoints = new Set(Array.from({ length: months + 1 }, (_, i) => monthDate(start, i)))
   const events: Record<string, Record<string, number>> = {}
   for (const [key, account] of Object.entries(accounts)) {
     if (
@@ -516,7 +547,7 @@ export function recalculateScenarios(
     )
       throw new Error('Saldo o PAC non valido.')
     events[key] = {}
-    for (let i = 1; i <= 60; i++) events[key][monthDate(start, i)] = account.monthly_eur ?? 0
+    for (let i = 1; i <= months; i++) events[key][monthDate(start, i)] = account.monthly_eur ?? 0
     for (let t = +start + 7 * day; t <= Date.parse(end); t += 7 * day) {
       const date = new Date(t).toISOString().slice(0, 10)
       events[key][date] = (events[key][date] ?? 0) + (account.weekly_eur ?? 0)
