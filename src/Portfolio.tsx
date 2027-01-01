@@ -9,6 +9,7 @@ import { formatItalianDate } from './formatDate'
 import { buildForecastChartGeometry } from './forecastChart'
 import { parsePortfolioReport, portfolioTotalCents } from './portfolioReport'
 import type { Report } from './portfolioReport'
+import { todayIsoDate } from './recurringSchedules'
 import {
   computeHoldingMetrics,
   parseDecimalInput,
@@ -40,7 +41,6 @@ const signedPercent = new Intl.NumberFormat('it-IT', {
   signDisplay: 'exceptZero',
 })
 const quantityFormat = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 6 })
-const todayIso = () => new Date().toISOString().slice(0, 10)
 const labels: Record<string, string> = {
   directa: 'Directa',
   revolut: 'Revolut',
@@ -104,7 +104,7 @@ function newAccountDraft(): AccountFormDraft {
   return {
     mode: 'create',
     name: '',
-    as_of: todayIso(),
+    as_of: todayIsoDate(),
     cash_eur: '0',
     pac_frequency: 'none',
     pac_amount_eur: '0',
@@ -552,6 +552,13 @@ export function Portfolio({
   // The total to review includes the accounts that the import keeps.
   const pendingTotalCents = pendingReplace
     ? portfolioTotalCents(mergeImportedReport(pendingReplace.next, report, manualAccounts).report)
+    : 0
+  const directaUpdate: Report | undefined = preview?.directa_history && {
+    ...preview,
+    config: { ...preview.config, currency: 'EUR' },
+  }
+  const directaTotalCents = directaUpdate
+    ? portfolioTotalCents(mergeImportedReport(directaUpdate, report, manualAccounts).report)
     : 0
   const accountsWithCostBasis = accounts.filter(
     ([, account]) => account.cost_basis_eur !== undefined,
@@ -1973,18 +1980,31 @@ export function Portfolio({
                             {preview.directa_history.valuations} valorizzazioni ·{' '}
                             {preview.directa_history.movements.length} movimenti
                           </p>
+                          <p>
+                            {report && (
+                              <>
+                                Totale investimenti attuale: <strong>{formatEur(initial)}</strong>{' '}
+                                ·{' '}
+                              </>
+                            )}
+                            Nuovo totale: <strong>{formatEur(directaTotalCents / 100)}</strong>
+                            {report && (
+                              <>
+                                {' '}
+                                (variazione{' '}
+                                {formatSignedEur((directaTotalCents - initialCents) / 100)})
+                              </>
+                            )}
+                            . I conti manuali e gli altri conti restano.
+                          </p>
                           <div className="drawer-inline-actions">
                             <button
                               type="button"
                               className="connect"
                               disabled={busy}
                               onClick={() => {
-                                const payload = {
-                                  ...preview,
-                                  config: { ...preview.config, currency: 'EUR' },
-                                }
                                 void importReport(
-                                  async () => JSON.stringify(payload),
+                                  async () => JSON.stringify(directaUpdate),
                                   false,
                                   true,
                                   'Aggiornamento Directa confermato e salvato nell’archivio privato.',

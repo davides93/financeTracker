@@ -614,3 +614,16 @@ test('editing a legacy space and expense preserves IDs, original participants an
   assert.equal(normalized.expenses[0].date, undefined)
   assert.equal(computeSpaceBalances(normalized).myNetCents, 2_500)
 })
+
+test('space CSV neutralizes formulas in text and keeps negative amounts as numbers', () => {
+  const space = createSpace('Casa', ['=Alex'])
+  const other = space.participants![1].id
+  const csv = exportSpaceCsv({
+    ...space,
+    expenses: [{ id: 'e-1', label: '=1+1', cents: 1_000, payer: other, date: '2026-12-01' }],
+  })
+  const rows = csv.split('\r\n')
+  assert.ok(rows[1].startsWith("Spesa,2026-12-01,'=1+1,'=Alex,,10.00,"))
+  assert.ok(!/(^|[,;"]\s*)=/m.test(csv))
+  assert.match(csv, /,-5\.00,/)
+})

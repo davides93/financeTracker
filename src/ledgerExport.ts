@@ -2,13 +2,17 @@ import { accountCurrency } from './formatters.ts'
 import type { Ledger } from './ledgerVault.ts'
 
 const FORMULA_PREFIX = /^[\t\r ]*[=+\-@]|^[\t\r]/
+// Spreadsheets that split on `;` (Italian Excel) ignore quotes that do not open a cell, so text
+// after a separator or a line break can start a new cell of its own.
+const FORMULA_AFTER_SEPARATOR = /([;\t\r\n]\s*)(?=[=+\-@])/g
 
 export function sanitizeCsvText(value: string): string {
-  return FORMULA_PREFIX.test(value) ? `'${value}` : value
+  const safe = value.replace(FORMULA_AFTER_SEPARATOR, "$1'")
+  return FORMULA_PREFIX.test(value) ? `'${safe}` : safe
 }
 
 export function escapeCsvField(value: string): string {
-  if (/[",\n\r]/.test(value)) {
+  if (/[",;\n\r]/.test(value)) {
     return `"${value.replace(/"/g, '""')}"`
   }
   return value

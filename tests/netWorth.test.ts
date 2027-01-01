@@ -362,7 +362,7 @@ test('derives monthly net worth trend backward in integer cents with gap months,
   // 2026-10: 0 (xfer) -> 1_760_000
   // 2026-11: +150_000 -> 1_910_000
   // 2026-12: +124_000 -> 2_034_000
-  const summary = computeNetWorth(ledger)
+  const summary = computeNetWorth(ledger, undefined, '2026-12-20')
   assert.equal(summary.totalNetWorthCents, 2_034_000)
   assert.equal(summary.trend.points.length, 6)
   assert.deepEqual(summary.trend.points, [
@@ -438,7 +438,7 @@ test('returns empty trend when fewer than two months of dated movements exist an
     ],
     spaces: [],
   }
-  const zeroSummary = computeNetWorth(zeroPriorLedger)
+  const zeroSummary = computeNetWorth(zeroPriorLedger, undefined, '2026-12-20')
   assert.equal(zeroSummary.trend.points.length, 2)
   assert.equal(zeroSummary.trend.momChangeCents, 50_000)
   assert.equal(zeroSummary.trend.momChangePct, null)
@@ -474,7 +474,7 @@ test('returns empty trend when fewer than two months of dated movements exist an
     ],
     spaces: [],
   }
-  const negSummary = computeNetWorth(negativePriorLedger)
+  const negSummary = computeNetWorth(negativePriorLedger, undefined, '2026-12-20')
   // 2026-11: -120_000, 2026-12: -60_000 -> +60_000 (+50%)
   assert.equal(negSummary.trend.momChangeCents, 60_000)
   assert.equal(negSummary.trend.momChangePct, 50)
@@ -834,4 +834,42 @@ test('odd cents on saved two-person data differ from the previous formula by one
     current - previous,
     expenses.filter((e) => e.payer === 'other' && e.cents % 2 === 1).length,
   )
+})
+
+test('month change follows the calendar month, not the last month with movements', () => {
+  const movement = (id: string, date: string, cents: number) => ({
+    id,
+    account: 'acc-1',
+    date,
+    label: 'Movimento',
+    kind: cents < 0 ? ('expense' as const) : ('income' as const),
+    cents,
+  })
+  const ledger: Ledger = {
+    accounts: [{ id: 'acc-1', name: 'ING', provider: 'ING', opening: 100_000 }],
+    movements: [movement('m-1', '2026-02-10', 10_000), movement('m-2', '2026-03-10', 50_000)],
+    spaces: [],
+  }
+
+  const quiet = computeNetWorth(ledger, undefined, '2026-06-15').trend
+  assert.equal(quiet.momChangeCents, 0)
+  assert.equal(quiet.momChangePct, 0)
+  assert.equal(quiet.points[quiet.points.length - 1].month, '2026-06')
+  assert.equal(quiet.points[quiet.points.length - 1].netWorthCents, 160_000)
+
+  const withFuture = computeNetWorth(
+    {
+      ...ledger,
+      movements: [
+        ...ledger.movements,
+        movement('m-3', '2026-06-05', -16_000),
+        movement('m-4', '2026-09-01', 99_000),
+      ],
+    },
+    undefined,
+    '2026-06-15',
+  ).trend
+  assert.equal(withFuture.momChangeCents, -16_000)
+  assert.equal(withFuture.momChangePct, -10)
+  assert.equal(withFuture.points[withFuture.points.length - 1].month, '2026-09')
 })

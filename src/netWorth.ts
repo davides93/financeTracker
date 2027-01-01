@@ -12,7 +12,12 @@ import type {
   Ledger,
   Space,
 } from './ledgerVault'
-import { computeSpaceBalances, LOCAL_PARTICIPANT_ID, normalizeSpace } from './sharedSpaces.ts'
+import {
+  computeSpaceBalances,
+  LOCAL_PARTICIPANT_ID,
+  normalizeSpace,
+  todayIsoDate,
+} from './sharedSpaces.ts'
 
 const investmentLabels: Record<string, string> = {
   directa: 'Directa',
@@ -231,6 +236,7 @@ export function deriveMonthlyNetWorthTrend(
     hasPortfolio?: boolean
     precomputedMonthlyByAccount?: ReadonlyMap<string, ReadonlyMap<string, number>>
     skipMovementScan?: boolean
+    today?: string
   },
 ): NetWorthTrend {
   const hasConstantInvestments =
@@ -273,7 +279,9 @@ export function deriveMonthlyNetWorthTrend(
   }
 
   const firstMonth = distinctMonths[0]
-  const lastMonth = distinctMonths[distinctMonths.length - 1]
+  const currentMonth = (options?.today ?? todayIsoDate()).slice(0, 7)
+  const lastMovementMonth = distinctMonths[distinctMonths.length - 1]
+  const lastMonth = lastMovementMonth > currentMonth ? lastMovementMonth : currentMonth
   const allMonths = enumerateMonths(firstMonth, lastMonth)
   const windowMonths = allMonths.slice(-MAX_TREND_MONTHS)
 
@@ -292,9 +300,12 @@ export function deriveMonthlyNetWorthTrend(
     netWorthCents: balancesDescending[idx],
   }))
 
-  const latest = points[points.length - 1].netWorthCents
-  const previous = points[points.length - 2].netWorthCents
-  const momChangeCents = latest - previous
+  // "This month" is the calendar month: neither the last month with movements nor a future one.
+  let previous = currentTotalNetWorthCents
+  for (const [month, cents] of monthlyDelta) {
+    if (month >= currentMonth) previous -= cents
+  }
+  const momChangeCents = monthlyDelta.get(currentMonth) ?? 0
   const momChangePct = previous !== 0 ? (momChangeCents / Math.abs(previous)) * 100 : null
 
   return {
@@ -309,6 +320,7 @@ export function deriveMonthlyNetWorthTrend(
 export function computeNetWorth(
   ledger: Ledger,
   accountMovementTotals?: ReadonlyMap<string, number>,
+  today: string = todayIsoDate(),
 ): NetWorthSummary {
   let movementsByAccount: ReadonlyMap<string, number>
   let precomputedMonthly: ReadonlyMap<string, ReadonlyMap<string, number>> | undefined
@@ -445,6 +457,7 @@ export function computeNetWorth(
     hasPortfolio,
     precomputedMonthlyByAccount: precomputedMonthly,
     skipMovementScan,
+    today,
   })
 
   return {

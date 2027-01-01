@@ -7,6 +7,7 @@ import {
   formatIsoDateIt,
   isValidIsoDate,
 } from './formatters'
+import { DestructiveConfirm } from './DestructiveConfirm'
 import { FormErrorSummary, FormField } from './FormField'
 import type {
   Account,
@@ -46,6 +47,7 @@ import {
 } from './sharedSpaces'
 import type { SimplifiedTransfer } from './sharedSpaces'
 import { useFieldErrors } from './useFieldErrors'
+import { useFocusHandoff } from './useFocusHandoff'
 import type { FieldErrors } from './useFieldErrors'
 
 const money = formatCents
@@ -165,6 +167,12 @@ function SpaceCard({
   const accountNameById = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts])
 
   const [editingSpace, setEditingSpace] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
+  const deleteSpaceRef = useRef<HTMLButtonElement>(null)
+  const deleteFocusHandoff = useFocusHandoff({
+    targetRef: deleteSpaceRef,
+    ready: !confirmingDelete && !busy,
+  })
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null)
   const editingExpense = normalized.expenses.find((e) => e.id === editingExpenseId)
   const [activeTab, setActiveTab] = useState<'expense' | 'settlement'>('expense')
@@ -658,6 +666,33 @@ function SpaceCard({
             </button>
           </div>
         </form>
+      ) : confirmingDelete ? (
+        <DestructiveConfirm
+          title={`Eliminare lo spazio «${normalized.name}»?`}
+          description={
+            <p>
+              Spese, regolamenti e saldi dello spazio vengono eliminati.
+              {hasLinkedMovements
+                ? ' I movimenti collegati restano in Spese come movimenti normali; quelli a 0,00 € vengono rimossi.'
+                : ''}
+            </p>
+          }
+          confirmLabel="Elimina spazio"
+          cancelLabel="Annulla"
+          busy={busy}
+          onConfirm={() =>
+            onSaveLedger(
+              (current) => deleteSpace(current, normalized.id),
+              hasLinkedMovements
+                ? 'Spazio condiviso eliminato. I movimenti collegati restano in Spese come movimenti normali; quelli a 0,00 € sono stati rimossi.'
+                : 'Spazio condiviso eliminato.',
+            )
+          }
+          onCancel={() => {
+            deleteFocusHandoff.arm()
+            setConfirmingDelete(false)
+          }}
+        />
       ) : (
         <div className="inline-actions">
           <button
@@ -672,14 +707,8 @@ function SpaceCard({
             type="button"
             className="quiet-button danger-button"
             disabled={busy}
-            onClick={() =>
-              onSaveLedger(
-                (current) => deleteSpace(current, normalized.id),
-                hasLinkedMovements
-                  ? 'Spazio condiviso eliminato. I movimenti collegati restano in Spese come movimenti normali; quelli a 0,00 € sono stati rimossi.'
-                  : 'Spazio condiviso eliminato.',
-              )
-            }
+            ref={deleteSpaceRef}
+            onClick={() => setConfirmingDelete(true)}
           >
             Elimina spazio
           </button>

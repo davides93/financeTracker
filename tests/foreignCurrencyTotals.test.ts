@@ -186,7 +186,7 @@ test('net worth converts foreign liabilities and monthly trend, and leaves unpri
     ],
     fxRatesToEur: { USD: { rate: 0.9, updatedAt: '2026-12-01T00:00:00.000Z' } },
   }
-  const priced = computeNetWorth(base)
+  const priced = computeNetWorth(base, undefined, '2026-12-20')
   assert.equal(priced.liabilitiesCents, 9000)
   assert.equal(priced.totalNetWorthCents, 90000)
   assert.equal(priced.trend.momChangeCents, -9000)

@@ -313,6 +313,16 @@ export function deleteAccount(
     if (!target || target === accountId || !remainingAccounts.some((a) => a.id === target)) {
       throw new Error('Scegli un altro conto valido su cui spostare i movimenti.')
     }
+    if (
+      currencyForAccount(ledger.accounts, target) !== currencyForAccount(ledger.accounts, accountId)
+    ) {
+      throw new Error('Scegli un conto nella stessa valuta: gli importi non vengono convertiti.')
+    }
+    const closing = ledger.accounts.find((a) => a.id === accountId)
+    // The opening balance is money too: without it the total would change with the move.
+    const accountsAfterMove = remainingAccounts.map((a) =>
+      a.id === target ? { ...a, opening: a.opening + (closing?.opening ?? 0) } : a,
+    )
     const reassigned = ledger.movements.map((m) =>
       m.account === accountId ? { ...m, account: target } : m,
     )
@@ -345,8 +355,8 @@ export function deleteAccount(
     }))
     return {
       ...ledger,
-      accounts: remainingAccounts,
-      movements: cleanupOrphanTransfers(reassigned, remainingAccounts),
+      accounts: accountsAfterMove,
+      movements: cleanupOrphanTransfers(reassigned, accountsAfterMove),
       spaces,
       ...(reassignedSchedules !== undefined ? { recurringSchedules: reassignedSchedules } : {}),
     }

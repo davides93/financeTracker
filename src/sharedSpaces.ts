@@ -9,6 +9,7 @@ import type {
   SplitMode,
 } from './ledgerVault.ts'
 import { isValidIsoDate } from './formatters.ts'
+import { escapeCsvField, formatCsvTextCell } from './ledgerExport.ts'
 import { releaseSharedMovements } from './movementLinks.ts'
 
 export const LOCAL_PARTICIPANT_ID = 'me'
@@ -773,13 +774,6 @@ function formatCentsDecimal(cents: number): string {
   return `${sign}${euros}.${rem}`
 }
 
-function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
-  }
-  return value
-}
-
 function formatSplitDetails(space: NormalizedSpace, expense: SharedExpense): string {
   const splits = resolveExpenseSplits(expense, space.participants)
   return splits
@@ -875,7 +869,17 @@ export function exportSpaceCsv(space: Space): string {
     ])
   }
 
-  return rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n')
+  // Amounts are the only cells that may start with a minus sign.
+  const amountColumn = header.indexOf('Importo EUR')
+  return rows
+    .map((row) =>
+      row
+        .map((cell, column) =>
+          column === amountColumn ? escapeCsvField(cell) : formatCsvTextCell(cell),
+        )
+        .join(','),
+    )
+    .join('\r\n')
 }
 
 /**
